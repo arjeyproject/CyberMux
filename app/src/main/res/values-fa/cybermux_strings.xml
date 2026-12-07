@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmx_tagline">آزادی، با یک لمس.</string>
+    <string name="cmx_subscribe">عضویت در کانال یوتیوب CyberMux</string>
+    <string name="cmx_continue">ورود به CyberMux</string>
+    <string name="cmx_hub">ابزارها و زنجیره‌ی پروکسی</string>
+    <string name="cmx_hub_title">مرکز پروکسی</string>
+    <string name="cmx_hub_note">فهرست پروکسی عمومی را که انتخاب می‌کنی تست می‌کند. هنگام تست VPN را خاموش کن. پروکسی‌ای که پاسخ می‌دهد لزوماً کار نمی‌کند و پروکسی رایگان می‌تواند ترافیک بدون رمزنگاری را ببیند. با آن‌ها وارد حساب‌ها نشو. روی هر پروکسی بزن تا کپی شود و بعد در تنظیمات ← کانفیگ‌های سفارشی جایگذاری کن.</string>
+    <string name="cmx_list_url">نشانی فهرست پروکسی (هر خط ip:port)</string>
+    <string name="cmx_fetch_test">دریافت و تست</string>
+    <string name="cmx_fetching">در حال دانلود فهرست…</string>
+    <string name="cmx_testing">در حال تست %1$d پروکسی…</string>
+    <string name="cmx_found">%1$d از %2$d پروکسی پاسخ دادند</string>
+    <string name="cmx_copy_all">کپی همه به‌صورت لینک socks5://</string>
+    <string name="cmx_copied">کپی شد</string>
+    <string name="cmx_open_ai">باز کردن سایت‌های هوش مصنوعی (با تونل روشن)</string>
+</resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cmx_tagline">Freedom, in one tap.</string>
+    <string name="cmx_subscribe">Subscribe to CyberMux on YouTube</string>
+    <string name="cmx_continue">Open CyberMux</string>
+    <string name="cmx_hub">Tools and proxy chain</string>
+    <string name="cmx_hub_title">Proxy Hub</string>
+    <string name="cmx_hub_note">Tests a public proxy list you choose. Turn the VPN off while testing. A proxy that answers is not guaranteed to work, and free proxies can read unencrypted traffic. Never sign in to accounts through them. Tap a proxy to copy it, then paste it in Settings → Custom configs.</string>
+    <string name="cmx_list_url">Proxy list URL (ip:port per line)</string>
+    <string name="cmx_fetch_test">Fetch and test</string>
+    <string name="cmx_fetching">Downloading list…</string>
+    <string name="cmx_testing">Testing %1$d proxies…</string>
+    <string name="cmx_found">%1$d of %2$d proxies answered</string>
+    <string name="cmx_copy_all">Copy all as socks5:// links</string>
+    <string name="cmx_copied">Copied</string>
+    <string name="cmx_open_ai">Open AI sites (use with the tunnel on)</string>
+</resources>

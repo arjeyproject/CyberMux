@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- CyberMux "M" monogram with signal accent -->
+    <group android:scaleX="0.62" android:scaleY="0.62" android:pivotX="54" android:pivotY="54">
+        <path
+            android:fillColor="#22D3EE"
+            android:pathData="M26,86L26,34L38,34L54,62L70,34L82,34L82,86L70,86L70,56L58,80L50,80L38,56L38,86Z" />
+        <path
+            android:fillColor="#8B7CF6"
+            android:pathData="M54,44L64,70L44,70Z" />
+    </group>
+</vector>
