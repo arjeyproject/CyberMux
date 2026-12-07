@@ -4459,7 +4459,7 @@ a3040c1bba8932facf05000847852033206bdd85cb1335717a00efe2da4a0d32  ./scripts/audi
 5d19faaf0b2287af81f19165f80025de9437eb7dbfdfde450a2a59b4f15986fa  ./scripts/fetch-natives.sh
 f3e0b93ac95df9564b581d12d6b7ebd1fd9ae89a9d42d923979c7666694c3eb1  ./scripts/fix-fa-bidi.py
 e914d711b138898573af14ef026a1739ef9c481589214b783048691bba0e3486  ./scripts/generate-keystore.sh
-62f9783633ee072e28c2048ee961585da44579978160ed92fe46bb7cd6aa8775  ./scripts/patch-engine-dependencies.py
+2cf66c26ab84609a2919b42adce5d361135f5fa51ef9e8019b25a71b1fa56050  ./scripts/patch-engine-dependencies.py
 d25bf448f6b1691a1df0dc75b6ceaab8026cf616bc9531282fc04a33a65927b2  ./scripts/purge-stale-sources.sh
 216f8a4685b12d0dc393361dfa62892b2c45fdb8874037e1e790621eb3952cf5  ./scripts/sync-core.sh
 5e10d9fbbd3c0d4d59d906c51526e89a681fe7bf52dd01e2ddd122ff737655d2  ./scripts/test-ai-settings-coverage.py

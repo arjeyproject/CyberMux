@@ -23,7 +23,7 @@ FIXES = (("quinn-proto", (0, 11), (0, 11, 19), "RUSTSEC-2026-0338/0523/0524"),
          ("zstd-sys", (2, 1), (2, 1, 2), "RUSTSEC-2026-0410"),
          ("ctutils", (0, 4), (0, 4, 4), "RUSTSEC-2026-0385"),
          # 2.4.0 core (2026-12-07): curve25519-dalek AVX-512 scalar-multiplication bug.
-         ("curve25519-dalek", (4, 1), (4, 1, 4), "RUSTSEC-2026-0620"))
+         ("curve25519-dalek", (4, 1), (4, 2, 0), "RUSTSEC-2026-0620"))
 
 
 def patch(crate):
