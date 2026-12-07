@@ -1,6 +1,6 @@
 # Written by scripts/enforce-release-tree.sh - do not edit.
 # The repository was reduced to exactly the files of this release.
 version=1.7.0
-manifest=d87985f4c5e979e899e522f1a7da2ee58c6319c88c2fdcd35bd77f1d6f584808
+manifest=fe8d271a620e5fcbf51db846552f21227f768f75d3f1a066cf62c33e3a59d715
 removed=0
 differing=0
