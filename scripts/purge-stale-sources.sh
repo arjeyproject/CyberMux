@@ -105,7 +105,9 @@ fi
 # ---------------------------------------------------------------------------
 STRINGS="app/src/main/res/values/strings.xml"
 if [ -f "$STRINGS" ] && [ -d app/src/main/java ]; then
-	sed -n 's/.*<string[[:space:]][^>]*name="\([^"]*\)".*/\1/p' "$STRINGS" | sort -u > /tmp/aether-defined-strings.txt
+	sed -n 's/.*<string[[:space:]][^>]*name="\([^"]*\)".*/\1/p' "$STRINGS" \
+		| cat - <(sed -n 's/.*<string[[:space:]][^>]*name="\([^"]*\)".*/\1/p' app/src/main/res/values/cybermux_strings.xml 2>/dev/null || true) \
+		| sort -u > /tmp/aether-defined-strings.txt
 	# NOTE: only the app's OWN resources are checked. Framework resources
 	# (android.R.string.cancel, ...) are never declared in strings.xml and must
 	# not be reported as missing.
