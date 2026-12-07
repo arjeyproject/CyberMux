@@ -12,6 +12,18 @@ import tomllib
 RSA_EXCEPTION = "RUSTSEC-2023-0071"
 
 
+# CyberMux 2.0.0 (2026-12-07): RUSTSEC-2026-0620 — curve25519-dalek's AVX-512
+# backend can miscompute scalar multiplications. The advisory itself states the
+# serial, fiat and AVX2 (simd) backends are fine, and x25519-dalek's x-only
+# arithmetic is unaffected. This engine is cross-compiled for Android ABIs with
+# stable rustc and never sets curve25519_dalek_backend="avx512"/"unstable_avx512"
+# or target_feature=+avx512ifma (see scripts/build-natives.sh: plain cargo-ndk
+# releases). The vulnerable backend is therefore not compiled at all. The fix
+# (>=5.1.0) is a semver-major step x25519-dalek ^2.0.1 does not accept, so no
+# lockfile update can reach it. Scoped like the Tor RSA exception above.
+AVX512_EXCEPTION = "RUSTSEC-2026-0620"
+
+
 # Lockfile-only findings: cargo-audit scans Cargo.lock, which also lists packages of optional
 # features that are never compiled. crypto-bigint 0.5.5 comes from elliptic-curve 0.13 (p256 /
 # ecdsa via ssh-key-fork-arti), which needs ^0.5 so it cannot be raised. The exception is only
@@ -85,7 +97,7 @@ def audit(crate, report, strict):
     if not (crate / "Cargo.lock").is_file():
         raise RuntimeError(f"Missing engine Cargo.lock: {crate}")
     report.parent.mkdir(parents=True, exist_ok=True)
-    ignores = [RSA_EXCEPTION]
+    ignores = [RSA_EXCEPTION, AVX512_EXCEPTION]
     for advisory_id, (name, version) in LOCKFILE_ONLY.items():
         if not_in_build_graph(crate, name, version):
             ignores.append(advisory_id)
@@ -126,6 +138,7 @@ def audit(crate, report, strict):
     emit("### Rust dependency audit")
     emit(f"Vulnerabilities: **{len(vulnerabilities)}**; informational warnings: **{sum(len(v) for v in warnings.values())}**.")
     emit(f"Existing scoped exception: `{RSA_EXCEPTION}` (Tor signature-verification use; not private-key decryption).")
+    emit(f"Scoped exception: `{AVX512_EXCEPTION}` (AVX-512 backend never compiled; serial/fiat/simd backends unaffected).")
     for kind, items in [("vulnerability", vulnerabilities), *warnings.items()]:
         for item in items:
             package = item["package"]
