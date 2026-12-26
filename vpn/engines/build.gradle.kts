@@ -33,10 +33,7 @@ dependencies {
     compileOnly(files("libs/hev-socks5-tunnel.aar"))
     testImplementation(files("libs/hev-socks5-tunnel.aar"))
 
-    // Official WireGuard Android tunnel library (Apache 2.0)
-    implementation(libs.wireguard.tunnel)
-
-    // Official Guardian Project Tor Android library (BSD-3-Clause, bundles libtor.so + geoip)
+    // Official Guardian Project Tor Android library (BSD-3-Clause, bundles libtor.so)
     implementation(libs.tor.android)
 
     implementation(libs.androidx.core.ktx)

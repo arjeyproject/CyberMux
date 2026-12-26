@@ -30,15 +30,15 @@ Guardian Project, or CluvexStudio.
 - **Copyright:** Copyright (c) 2022 hev
 - **Usage:** Native Android TUN-to-SOCKS5 bridge (`hev-socks5-tunnel.aar`) used to route Android `VpnService` TUN traffic through local SOCKS5 engines (Aether Core, sing-box, Tor).
 
-## 5. WireGuard for Android (`com.wireguard.android:tunnel`)
-- **Source:** https://git.zx2c4.com/wireguard-android
-- **License:** Apache License 2.0
-- **Usage:** Official WireGuard Android tunnel library for standard `.conf` WireGuard profiles.
-
-## 6. Tor Android (`info.guardianproject:tor-android`)
+## 5. Tor Android (`info.guardianproject:tor-android`)
 - **Source:** https://github.com/guardianproject/tor-android / https://gitlab.torproject.org/tpo/mobile/tor-android
 - **License:** 3-Clause BSD License (Tor, libevent, zlib, zstd) and Apache License 2.0 (OpenSSL 3.5)
-- **Usage:** Official Guardian Project `tor-android` library (`libtor.so`, `TorService`, `jtorctl`, `geoip`) powering CyberMux's Tor module.
+- **Usage:** Official Guardian Project `tor-android` library (`libtor.so`) powering CyberMux's Tor module.
+
+## 6. ZXing Core (`com.google.zxing:core`)
+- **Source:** https://github.com/zxing/zxing
+- **License:** Apache License 2.0
+- **Usage:** On-device QR code image decoding for importing sing-box configurations from gallery screenshots without requiring camera permission.
 
 ## 7. BouncyCastle Crypto APIs (`org.bouncycastle:bcprov-jdk18on`)
 - **Source:** https://www.bouncycastle.org/

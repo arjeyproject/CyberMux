@@ -13,8 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -36,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.cybermux.core.designsystem.CyberIcons
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.MetricTile
@@ -101,7 +100,7 @@ fun AdminScreen(
                 }
                 if (state.session != null) {
                     IconButton(onClick = onSignOut) {
-                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = strings.adminSignOutBtn, tint = cyber.error)
+                        Icon(CyberIcons.Logout, contentDescription = strings.adminSignOutBtn, tint = cyber.error)
                     }
                 }
             }
@@ -160,7 +159,7 @@ fun AdminScreen(
                         enabled = !state.isLoading && workerUrl.startsWith("https://") && accessCode.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.Rounded.AdminPanelSettings, contentDescription = null)
+                        Icon(CyberIcons.AdminShield, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(strings.adminSignInBtn)
                     }

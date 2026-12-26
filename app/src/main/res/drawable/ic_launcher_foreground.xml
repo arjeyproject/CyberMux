@@ -7,7 +7,7 @@
     android:viewportHeight="108">
     <!-- Outer Hexagonal Cyber Shield -->
     <path
-        android:fillColor="#2600E5FF"
+        android:fillColor="#24FF6B1A"
         android:pathData="M54,22 L81.7,38 L81.7,70 L54,86 L26.3,70 L26.3,38 Z"
         android:strokeLineJoin="round"
         android:strokeWidth="3.6">
@@ -18,8 +18,8 @@
                 android:startX="26"
                 android:startY="22"
                 android:type="linear">
-                <item android:color="#FF00E5FF" android:offset="0.0" />
-                <item android:color="#FF6C63FF" android:offset="1.0" />
+                <item android:color="#FFFF8C42" android:offset="0.0" />
+                <item android:color="#FFFF6B1A" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
@@ -36,13 +36,13 @@
                 android:startX="36"
                 android:startY="54"
                 android:type="linear">
-                <item android:color="#FF00E5FF" android:offset="0.0" />
-                <item android:color="#FF00E676" android:offset="1.0" />
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FFFF8C42" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
     <!-- Core Active Node -->
     <path
-        android:fillColor="#FF00E676"
+        android:fillColor="#FFFF6B1A"
         android:pathData="M54,67.5 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
 </vector>

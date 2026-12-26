@@ -9,13 +9,21 @@ android {
     namespace = "com.cybermux.app"
     compileSdk = 36
 
+    val baseVersionCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 10100
+    val resolvedVersionName = System.getenv("CYBERMUX_VERSION_NAME") ?: "1.1.0"
+
     defaultConfig {
         applicationId = "com.cybermux.vpn"
         minSdk = 29
         targetSdk = 35
-        versionCode = (System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 10000)
-        versionName = (System.getenv("CYBERMUX_VERSION_NAME") ?: "1.0.0")
+        versionCode = baseVersionCode
+        versionName = resolvedVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    androidResources {
+        // Strip 80+ unused AndroidX translations; CyberMux officially ships English & Persian
+        localeFilters += listOf("en", "fa")
     }
 
     val keystorePath = System.getenv("CYBERMUX_KEYSTORE_PATH")
@@ -29,6 +37,11 @@ android {
         !keyPassword.isNullOrBlank()
 
     signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
         if (hasSigningSecrets) {
             create("release") {
                 storeFile = file(keystorePath!!)
@@ -85,13 +98,19 @@ android {
     packaging {
         jniLibs {
             useLegacyPackaging = true
+            // Exclude x86 (32-bit) where upstream Aether/sing-box have no binary, preventing universal APK leaks & crashes
+            excludes += setOf("**/x86/**")
         }
         resources {
             excludes += setOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
                 "META-INF/LICENSE*",
-                "META-INF/NOTICE*"
+                "META-INF/NOTICE*",
+                "META-INF/androidx/**",
+                "org/bouncycastle/pqc/**",
+                "org/bouncycastle/x509/**",
+                "DebugProbesKt.bin"
             )
         }
     }
@@ -100,6 +119,26 @@ android {
         abortOnError = true
         checkReleaseBuilds = false
         disable += setOf("ObsoleteLintCustomCheck", "GradleDependency", "NewerVersionAvailable")
+    }
+}
+
+// Assign deterministic, distinct versionCode per ABI split so upgrades & split installs never collide
+val abiVersionOffsets = mapOf(
+    "armeabi-v7a" to 1,
+    "arm64-v8a" to 2,
+    "x86_64" to 3
+)
+
+androidComponents {
+    onVariants { variant ->
+        val baseCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 10100
+        variant.outputs.forEach { output ->
+            val abiFilter = output.filters.find {
+                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }?.identifier
+            val offset = abiVersionOffsets[abiFilter] ?: 0
+            output.versionCode.set(baseCode + offset)
+        }
     }
 }
 
@@ -135,7 +174,7 @@ dependencies {
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.compose.material.icons.core)
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

@@ -13,8 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -27,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.cybermux.core.designsystem.CyberIcons
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.StatusPill
@@ -97,7 +96,7 @@ fun AiConnectivityScreen(
                     enabled = !isTestingAll,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
+                    Icon(CyberIcons.Sparkle, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(strings.aiRunAllTestsBtn)
                 }
@@ -168,7 +167,7 @@ fun AiConnectivityScreen(
                         onClick = { onOpenService(res.target.openUrl) },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null)
+                        Icon(CyberIcons.OpenExternal, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(strings.aiOpenServiceBtn)
                     }

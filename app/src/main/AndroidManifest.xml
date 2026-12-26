@@ -48,5 +48,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="vpn_tunnel" />
         </service>
+
+        <!-- CyberMux launches libtor.so directly via TorEngineRunner; remove unused upstream service without exported flag -->
+        <service
+            android:name="org.torproject.jni.TorService"
+            tools:ignore="MissingClass"
+            tools:node="remove" />
     </application>
 </manifest>

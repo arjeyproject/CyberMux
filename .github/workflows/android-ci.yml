@@ -89,6 +89,22 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/cybermux-release.jks"
 
+      - name: Verify APK package integrity, ABI splits, zipalign & signing
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2="$SDK_ROOT/build-tools/35.0.0/aapt2"
+          ZIPALIGN="$SDK_ROOT/build-tools/35.0.0/zipalign"
+          APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
+          for apk in app/build/outputs/apk/release/*.apk; do
+            echo "=== Inspecting $(basename "$apk") ==="
+            "$AAPT2" dump badging "$apk" | grep -E "^package:|^targetSdkVersion:|^native-code:|^locales:"
+          done
+          "$ZIPALIGN" -c 4 app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          "$APKSIGNER" verify --verbose app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
+            "$APKSIGNER" verify --verbose app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          fi
+
       - name: Upload Debug & Release APK Artifacts
         uses: actions/upload-artifact@v4
         with:

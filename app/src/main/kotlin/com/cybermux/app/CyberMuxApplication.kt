@@ -7,6 +7,7 @@ import com.cybermux.core.network.AdminApiClient
 import com.cybermux.core.network.AiConnectivityTester
 import com.cybermux.core.network.CloudflareApiClient
 import com.cybermux.core.network.CyberHttpFactory
+import com.cybermux.core.network.EndpointPingTester
 import com.cybermux.core.network.NetworkTransportInspector
 import com.cybermux.core.network.PublicIpDetector
 import com.cybermux.core.security.KeystoreSecureVault
@@ -23,6 +24,7 @@ class CyberMuxContainer(app: Application) {
     val vault: SecureVault = KeystoreSecureVault(app)
     val httpClient: OkHttpClient = CyberHttpFactory.createBaseClient()
     val ipDetector: PublicIpDetector = PublicIpDetector(httpClient)
+    val pingTester: EndpointPingTester = EndpointPingTester(httpClient)
     val transportInspector: NetworkTransportInspector = NetworkTransportInspector(app)
     val aiTester: AiConnectivityTester = AiConnectivityTester(httpClient, ipDetector)
     val cloudflareApi: CloudflareApiClient = CloudflareApiClient(httpClient)

@@ -63,23 +63,58 @@ class NetworkAndCloudflareTest {
             server.enqueue(MockResponse().setResponseCode(200).setBody("ip=198.51.100.77\ncolo=AMS\nwarp=on\nloc=NL\n"))
             // 2. ipwho.is fails 500
             server.enqueue(MockResponse().setResponseCode(500).setBody("error"))
-            // 3. ipapi.co fails 429
+            // 3. ipinfo.io fails 503
+            server.enqueue(MockResponse().setResponseCode(503).setBody("error"))
+            // 4. ipapi.co fails 429
             server.enqueue(MockResponse().setResponseCode(429).setBody("rate limited"))
+            // 5. ip.sb fails 500
+            server.enqueue(MockResponse().setResponseCode(500).setBody("error"))
 
             val detector = PublicIpDetector(
                 baseClient = OkHttpClient(),
                 traceUrl = server.url("/trace").toString(),
+                traceFallbackUrl = server.url("/trace2").toString(),
                 ipWhoIsBaseUrl = server.url("/whois/").toString(),
-                ipApiCoUrl = server.url("/ipapi").toString()
+                ipInfoUrl = server.url("/ipinfo").toString(),
+                ipApiCoUrl = server.url("/ipapi").toString(),
+                ipSbUrl = server.url("/ipsb").toString()
             )
             val result = detector.detectCurrentIp()
             assertTrue(result.isAvailable)
             assertEquals("198.51.100.77", result.ip)
             assertEquals("AMS", result.colo)
+            assertEquals("NL", result.countryCode)
+            assertEquals("Netherlands", result.countryName)
             assertEquals("cloudflare-trace", result.source)
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun countryFlagHelper_returnsExactFlagOnlyForVerifiedIsoCodes() {
+        assertEquals("🇩🇪", com.cybermux.core.model.CountryFlagHelper.toFlagEmoji("DE"))
+        assertEquals("🇮🇷", com.cybermux.core.model.CountryFlagHelper.toFlagEmoji("ir"))
+        assertEquals("", com.cybermux.core.model.CountryFlagHelper.toFlagEmoji(""))
+        assertEquals("", com.cybermux.core.model.CountryFlagHelper.toFlagEmoji("USA"))
+        assertEquals("", com.cybermux.core.model.CountryFlagHelper.toFlagEmoji("12"))
+    }
+
+    @Test
+    fun endpointPingTester_measuresRealLocalTcpLatencyAndHandlesUnreachable() = runTest {
+        val pingTester = EndpointPingTester(OkHttpClient())
+        java.net.ServerSocket(0).use { listener ->
+            val res = pingTester.measureTcp("127.0.0.1", listener.localPort, timeoutMs = 1500, targetLabel = "Local Test")
+            assertEquals(com.cybermux.core.model.PingTestStatus.SUCCESS, res.status)
+            assertNotNull(res.latencyMs)
+            assertTrue(res.latencyMs!! >= 1)
+            assertEquals("TCP", res.methodLabel)
+        }
+
+        // Closed port on loopback should report FAILED cleanly
+        val unusedPort = java.net.ServerSocket(0).use { it.localPort }
+        val failRes = pingTester.measureTcp("127.0.0.1", unusedPort, timeoutMs = 800, targetLabel = "Closed")
+        assertEquals(com.cybermux.core.model.PingTestStatus.FAILED, failRes.status)
     }
 
     @Test

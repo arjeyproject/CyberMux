@@ -135,3 +135,56 @@ data class ScanSessionSummary(
     val bestLatencyMs: Int?,
     val bestScore: Double?
 )
+
+@Serializable
+enum class NetworkTransportType {
+    WIFI,
+    CELLULAR,
+    ETHERNET,
+    OTHER,
+    OFFLINE
+}
+
+@Serializable
+data class NetworkEnvironmentInfo(
+    val transportType: NetworkTransportType = NetworkTransportType.OFFLINE,
+    val isMetered: Boolean = false,
+    val isVpnActive: Boolean = false,
+    val hasValidatedInternet: Boolean = false,
+    val detectedAtEpochMs: Long = 0L
+) {
+    val transportKey: String
+        get() = transportType.name.lowercase()
+}
+
+@Serializable
+enum class PingTestStatus {
+    IDLE,
+    TESTING,
+    SUCCESS,
+    FAILED
+}
+
+@Serializable
+data class PingTestResult(
+    val status: PingTestStatus = PingTestStatus.IDLE,
+    val targetLabel: String = "",
+    val latencyMs: Int? = null,
+    val methodLabel: String = "",
+    val errorMessage: String? = null,
+    val testedAtEpochMs: Long = 0L
+)
+
+object CountryFlagHelper {
+    /**
+     * Converts a verified ISO-3166-1 alpha-2 country code (e.g. "DE", "US", "IR") into its Unicode flag emoji.
+     * Returns empty string if the input is not a valid 2-letter ASCII country code — never guesses flags.
+     */
+    fun toFlagEmoji(countryCode: String): String {
+        val clean = countryCode.trim().uppercase()
+        if (clean.length != 2 || clean[0] !in 'A'..'Z' || clean[1] !in 'A'..'Z') return ""
+        val first = 0x1F1E6 + (clean[0] - 'A')
+        val second = 0x1F1E6 + (clean[1] - 'A')
+        return String(Character.toChars(first)) + String(Character.toChars(second))
+    }
+}

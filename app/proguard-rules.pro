@@ -1,9 +1,7 @@
-# CyberMux R8 / ProGuard Keep Rules
+# CyberMux R8 / ProGuard Keep Rules (Minimal & Precision-Targeted)
 
-# Keep JNI native bridges
+# Keep JNI native bridge for hev-socks5-tunnel (invoked from native C code)
 -keep class hev.htproxy.TProxyService { *; }
--keep class com.wireguard.android.backend.** { *; }
--keep class org.torproject.jni.** { *; }
 
 # Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses
@@ -22,8 +20,14 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# BouncyCastle crypto primitives used dynamically
--keep class org.bouncycastle.crypto.** { *; }
+# Remove verbose Android Log.d/v calls in release builds for privacy and smaller DEX
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+
+# BouncyCastle & OkHttp optional platform class warnings (R8 still tree-shakes 95%+ unused BouncyCastle classes)
 -dontwarn org.bouncycastle.**
 -dontwarn javax.naming.**
 -dontwarn java.lang.management.**

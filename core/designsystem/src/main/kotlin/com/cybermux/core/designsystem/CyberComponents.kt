@@ -37,17 +37,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Subscriptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -80,14 +75,20 @@ import com.cybermux.core.localization.LocalCyberStrings
 import com.cybermux.core.model.TunnelState
 
 /**
- * Original CyberMux vector brand mark: hexagonal quantum-shield with multiplexed signal arcs.
+ * Original CyberMux hexagonal quantum-shield vector brand mark.
+ * Adapts seamlessly to Black + Orange (dark) and White + Bubblegum Green (light).
  */
 @Composable
 fun CyberMuxLogoMark(
     modifier: Modifier = Modifier,
-    size: Dp = 40.dp
+    size: Dp = 38.dp,
+    forceDarkPalette: Boolean = false
 ) {
     val cyber = LocalCyberColors.current
+    val primary = if (forceDarkPalette) CyberPalette.CyberOrange else cyber.accentPrimary
+    val secondary = if (forceDarkPalette) CyberPalette.CyberOrangeGlow else cyber.accentSecondary
+    val innerStroke = if (forceDarkPalette || cyber.isDark) Color.White else CyberPalette.TextPrimaryLight
+
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
@@ -108,7 +109,7 @@ fun CyberMuxLogoMark(
         drawPath(
             path = hex,
             brush = Brush.linearGradient(
-                colors = listOf(cyber.accentCyan.copy(alpha = 0.22f), cyber.accentIndigo.copy(alpha = 0.30f)),
+                colors = listOf(primary.copy(alpha = 0.22f), secondary.copy(alpha = 0.12f)),
                 start = Offset(0f, 0f),
                 end = Offset(w, h)
             )
@@ -116,73 +117,68 @@ fun CyberMuxLogoMark(
         drawPath(
             path = hex,
             brush = Brush.linearGradient(
-                colors = listOf(cyber.accentCyan, cyber.accentIndigo),
+                colors = listOf(secondary, primary),
                 start = Offset(0f, 0f),
                 end = Offset(w, h)
             ),
-            style = Stroke(width = w * 0.065f, join = StrokeJoin.Round)
+            style = Stroke(width = w * 0.068f, join = StrokeJoin.Round)
         )
 
-        // Multiplexed signal chevron ("M" / dual-stream nexus) inside the shield
         val mux = Path().apply {
-            moveTo(cx - r * 0.46f, cy + r * 0.28f)
-            lineTo(cx - r * 0.22f, cy - r * 0.28f)
-            lineTo(cx, cy + r * 0.08f)
-            lineTo(cx + r * 0.22f, cy - r * 0.28f)
-            lineTo(cx + r * 0.46f, cy + r * 0.28f)
+            moveTo(cx - r * 0.45f, cy + r * 0.27f)
+            lineTo(cx - r * 0.21f, cy - r * 0.27f)
+            lineTo(cx, cy + r * 0.07f)
+            lineTo(cx + r * 0.21f, cy - r * 0.27f)
+            lineTo(cx + r * 0.45f, cy + r * 0.27f)
         }
         drawPath(
             path = mux,
-            brush = Brush.horizontalGradient(listOf(cyber.accentCyan, cyber.connected)),
-            style = Stroke(width = w * 0.075f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            brush = Brush.horizontalGradient(listOf(innerStroke, primary)),
+            style = Stroke(width = w * 0.076f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
 
-        // Core quantum node dot
         drawCircle(
-            color = cyber.connected,
-            radius = w * 0.065f,
+            color = primary,
+            radius = w * 0.068f,
             center = Offset(cx, cy + r * 0.34f)
         )
     }
 }
 
+/**
+ * Clean, minimalist elevated card respecting Dark (Charcoal + hairline border) and Light (White + soft shadow) themes.
+ */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     accentBorder: Color? = null,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    contentPadding: PaddingValues = PaddingValues(14.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
     val cyber = LocalCyberColors.current
-    val shape = RoundedCornerShape(22.dp)
-    val borderColor = accentBorder ?: cyber.glassBorder
-    val bgBrush = if (cyber.isDark) {
-        Brush.verticalGradient(
-            listOf(
-                cyber.glassSurface.copy(alpha = 0.86f),
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = 0.96f),
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.60f)
-            )
-        )
-    }
+    val shape = RoundedCornerShape(18.dp)
+    val borderColor = accentBorder ?: cyber.cardBorder
 
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(bgBrush)
-            .border(BorderStroke(1.dp, borderColor), shape)
-            .padding(contentPadding)
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = cyber.cardSurface,
+        border = BorderStroke(1.dp, borderColor),
+        shadowElevation = if (cyber.isDark) 0.dp else 2.dp
     ) {
-        Column(modifier = Modifier.fillMaxWidth(), content = content)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            content = content
+        )
     }
 }
 
+/**
+ * Compact, tactile Connect button with purposeful motion: subtle glow at rest, orbital ring while connecting,
+ * emerald pulse when connected.
+ */
 @Composable
 fun AnimatedConnectOrb(
     tunnelState: TunnelState,
@@ -202,25 +198,25 @@ fun AnimatedConnectOrb(
         isConnected -> cyber.connected
         isConnecting -> cyber.connecting
         isError -> cyber.error
-        else -> cyber.disconnected
+        else -> cyber.accentPrimary
     }
     val accentColor by animateColorAsState(
         targetValue = targetColor,
-        animationSpec = tween(420),
+        animationSpec = tween(320),
         label = "orbColor"
     )
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 0.93f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "orbScale"
     )
 
-    val infiniteTransition = rememberInfiniteTransition(label = "orbPulse")
+    val infiniteTransition = rememberInfiniteTransition(label = "orbAnim")
     val pulse by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isConnecting) 1100 else 2400, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = if (isConnecting) 1200 else 2600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "pulsePhase"
@@ -229,7 +225,7 @@ fun AnimatedConnectOrb(
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            animation = tween(durationMillis = 1300, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "orbitSweep"
@@ -237,7 +233,7 @@ fun AnimatedConnectOrb(
 
     val actionLabel = when {
         isConnected -> strings.tapToDisconnect
-        isConnecting -> strings.connectingLabel
+        isConnecting -> strings.statusConnecting
         else -> strings.tapToConnect
     }
     val stateDesc = when (tunnelState) {
@@ -250,7 +246,7 @@ fun AnimatedConnectOrb(
 
     Box(
         modifier = modifier
-            .size(216.dp)
+            .size(172.dp)
             .scale(pressScale)
             .semantics {
                 role = Role.Button
@@ -266,59 +262,64 @@ fun AnimatedConnectOrb(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width / 2f, size.height / 2f)
-            val baseRadius = size.minDimension * 0.34f
+            val baseRadius = size.minDimension * 0.36f
 
-            // Expanding pulse halo
-            val haloRadius = baseRadius + (size.minDimension * 0.16f * pulse)
-            val haloAlpha = (1f - pulse) * if (isConnected || isConnecting) 0.40f else 0.18f
-            drawCircle(
-                color = accentColor.copy(alpha = haloAlpha),
-                radius = haloRadius,
-                center = center,
-                style = Stroke(width = 3.dp.toPx())
-            )
-
-            // Soft radial glow
+            // Subtle ambient glow
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(accentColor.copy(alpha = 0.28f), Color.Transparent),
+                    colors = listOf(
+                        accentColor.copy(alpha = if (cyber.isDark) 0.24f else 0.16f),
+                        Color.Transparent
+                    ),
                     center = center,
-                    radius = size.minDimension * 0.49f
+                    radius = size.minDimension * 0.50f
                 ),
-                radius = size.minDimension * 0.49f,
+                radius = size.minDimension * 0.50f,
                 center = center
             )
 
-            // Outer ring
+            // Active expanding ring only when connecting or connected
+            if (isConnected || isConnecting) {
+                val haloRadius = baseRadius + (size.minDimension * 0.13f * pulse)
+                val haloAlpha = (1f - pulse) * 0.42f
+                drawCircle(
+                    color = accentColor.copy(alpha = haloAlpha),
+                    radius = haloRadius,
+                    center = center,
+                    style = Stroke(width = 2.5.dp.toPx())
+                )
+            }
+
+            // Crisp outer boundary ring
             drawCircle(
-                color = accentColor.copy(alpha = 0.32f),
-                radius = baseRadius + 10.dp.toPx(),
+                color = accentColor.copy(alpha = 0.28f),
+                radius = baseRadius + 8.dp.toPx(),
                 center = center,
-                style = Stroke(width = 1.5.dp.toPx())
+                style = Stroke(width = 1.25.dp.toPx())
             )
 
-            // Orbital sweep arc while connecting
+            // Orbital progress sweep while connecting
             if (isConnecting) {
-                val arcRadius = baseRadius + 10.dp.toPx()
+                val arcRadius = baseRadius + 8.dp.toPx()
                 drawArc(
                     color = accentColor,
                     startAngle = sweepAngle,
-                    sweepAngle = 100f,
+                    sweepAngle = 96f,
                     useCenter = false,
                     topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
                     size = Size(arcRadius * 2f, arcRadius * 2f),
-                    style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
         }
 
-        // Core tactile orb
+        // Tactile center disk
         Surface(
-            modifier = Modifier.size(144.dp),
+            modifier = Modifier.size(120.dp),
             shape = CircleShape,
-            color = if (cyber.isDark) Color(0xFF0E1A2F) else Color.White,
-            border = BorderStroke(2.5.dp, accentColor),
-            shadowElevation = 14.dp
+            color = if (cyber.isDark) CyberPalette.CharcoalSurface else Color.White,
+            border = BorderStroke(2.2.dp, accentColor),
+            shadowElevation = if (cyber.isDark) 10.dp else 6.dp
         ) {
             Column(
                 modifier = Modifier
@@ -326,7 +327,7 @@ fun AnimatedConnectOrb(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                accentColor.copy(alpha = 0.20f),
+                                accentColor.copy(alpha = if (isConnected) 0.18f else 0.10f),
                                 Color.Transparent
                             )
                         )
@@ -335,19 +336,20 @@ fun AnimatedConnectOrb(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PowerSettingsNew,
+                    imageVector = CyberIcons.Power,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(46.dp)
+                    modifier = Modifier.size(38.dp)
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
         }
@@ -362,7 +364,8 @@ data class NavDestinationItem(
 )
 
 /**
- * Water-drop-inspired floating translucent pill navigation bar for compact screens.
+ * Rebuilt sleek floating capsule bottom navigation bar for 3 primary sections (Home, Settings, About).
+ * Smooth animated pill indicator, generous 48dp+ touch targets, zero lag, debounced selection.
  */
 @Composable
 fun WaterDropNavigationBar(
@@ -372,64 +375,57 @@ fun WaterDropNavigationBar(
     modifier: Modifier = Modifier
 ) {
     val cyber = LocalCyberColors.current
-    val pillShape = RoundedCornerShape(28.dp)
+    val barShape = RoundedCornerShape(26.dp)
+    val barBg = if (cyber.isDark) CyberPalette.CharcoalSurface.copy(alpha = 0.96f) else Color.White.copy(alpha = 0.98f)
+    val barBorder = if (cyber.isDark) CyberPalette.DarkHairline else CyberPalette.LightHairline
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center
     ) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
-                .clip(pillShape)
-                .background(
-                    if (cyber.isDark) {
-                        Brush.horizontalGradient(
-                            listOf(Color(0xEE0D1628), Color(0xEE13203A), Color(0xEE0D1628))
-                        )
-                    } else {
-                        Brush.horizontalGradient(
-                            listOf(Color(0xF5FFFFFF), Color(0xF5EFF6FF), Color(0xF5FFFFFF))
-                        )
-                    }
+                .height(64.dp)
+                .shadow(
+                    elevation = if (cyber.isDark) 12.dp else 8.dp,
+                    shape = barShape,
+                    ambientColor = if (cyber.isDark) Color.Black else cyber.accentPrimary.copy(alpha = 0.22f),
+                    spotColor = if (cyber.isDark) Color.Black else cyber.accentPrimary.copy(alpha = 0.18f)
                 )
-                .border(BorderStroke(1.dp, cyber.glassBorder), pillShape)
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .clip(barShape)
+                .background(barBg)
+                .border(BorderStroke(1.dp, barBorder), barShape)
+                .padding(6.dp)
         ) {
             val itemCount = items.size.coerceAtLeast(1)
+            val safeIndex = selectedIndex.coerceIn(0, itemCount - 1)
             val slotWidth = maxWidth / itemCount
-            val dropletOffset by animateDpAsState(
-                targetValue = slotWidth * selectedIndex,
+            val indicatorOffset by animateDpAsState(
+                targetValue = slotWidth * safeIndex,
                 animationSpec = spring(
-                    dampingRatio = 0.72f,
-                    stiffness = Spring.StiffnessMediumLow
+                    dampingRatio = 0.80f,
+                    stiffness = Spring.StiffnessMedium
                 ),
-                label = "waterDropOffset"
+                label = "navPillOffset"
             )
 
-            // Animated liquid water-drop indicator
+            // Smooth sliding active capsule
             Box(
                 modifier = Modifier
-                    .offset(x = dropletOffset)
+                    .offset(x = indicatorOffset)
                     .width(slotWidth)
-                    .height(54.dp)
+                    .height(52.dp)
                     .padding(horizontal = 2.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                cyber.accentCyan.copy(alpha = if (cyber.isDark) 0.28f else 0.20f),
-                                cyber.accentIndigo.copy(alpha = if (cyber.isDark) 0.16f else 0.10f)
-                            )
-                        )
-                    )
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cyber.accentPrimary.copy(alpha = if (cyber.isDark) 0.18f else 0.16f))
                     .border(
                         width = 1.dp,
-                        color = cyber.accentCyan.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(22.dp)
+                        color = cyber.accentPrimary.copy(alpha = if (cyber.isDark) 0.45f else 0.35f),
+                        shape = RoundedCornerShape(20.dp)
                     )
             )
 
@@ -438,30 +434,41 @@ fun WaterDropNavigationBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 items.forEachIndexed { index, item ->
-                    val selected = index == selectedIndex
+                    val selected = index == safeIndex
                     val tint by animateColorAsState(
-                        targetValue = if (selected) cyber.accentCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                        label = "navTint"
+                        targetValue = if (selected) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = tween(180),
+                        label = "navTint_$index"
                     )
-                    Column(
+                    Row(
                         modifier = Modifier
                             .weight(1f)
-                            .height(54.dp)
+                            .height(52.dp)
                             .clip(RoundedCornerShape(20.dp))
-                            .clickable(onClick = { onSelect(index) }),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .semantics {
+                                role = Role.Tab
+                                contentDescription = item.label
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    if (!selected) onSelect(index)
+                                }
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = item.icon,
-                            contentDescription = item.label,
+                            contentDescription = null,
                             tint = tint,
-                            modifier = Modifier.size(if (selected) 22.dp else 20.dp)
+                            modifier = Modifier.size(21.dp)
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = item.label,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = tint,
                             maxLines = 1,
@@ -484,17 +491,25 @@ fun CyberNavigationRail(
     val cyber = LocalCyberColors.current
     NavigationRail(
         modifier = modifier,
-        containerColor = if (cyber.isDark) CyberPalette.DeepNavySurface else Color.White,
+        containerColor = cyber.cardSurface,
         header = {
-            CyberMuxLogoMark(size = 38.dp, modifier = Modifier.padding(vertical = 12.dp))
+            CyberMuxLogoMark(size = 36.dp, modifier = Modifier.padding(vertical = 14.dp))
         }
     ) {
         items.forEachIndexed { index, item ->
+            val selected = index == selectedIndex
             NavigationRailItem(
-                selected = index == selectedIndex,
-                onClick = { onSelect(index) },
-                icon = { Icon(item.icon, contentDescription = item.label) },
-                label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                selected = selected,
+                onClick = { if (!selected) onSelect(index) },
+                icon = { Icon(item.icon, contentDescription = item.label, modifier = Modifier.size(22.dp)) },
+                label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = cyber.accentPrimary,
+                    selectedTextColor = cyber.accentPrimary,
+                    indicatorColor = cyber.accentPrimary.copy(alpha = 0.16f),
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             )
         }
     }
@@ -509,17 +524,17 @@ fun StatusPill(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = color.copy(alpha = 0.16f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
+        color = color.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.38f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(color)
             )
@@ -539,103 +554,104 @@ fun MetricTile(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
-    accent: Color = LocalCyberColors.current.accentCyan
+    accent: Color = LocalCyberColors.current.accentPrimary
 ) {
-    GlassCard(
+    val cyber = LocalCyberColors.current
+    Surface(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+        shape = RoundedCornerShape(14.dp),
+        color = cyber.cardSecondary,
+        border = BorderStroke(1.dp, cyber.cardBorder)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleSmall,
-            color = accent,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
 @Composable
-fun YouTubeChannelCard(
-    onSubscribeClick: () -> Unit,
-    onOpenChannelClick: () -> Unit,
-    modifier: Modifier = Modifier
+fun SettingsNavRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    badge: String? = null,
+    iconTint: Color = LocalCyberColors.current.accentPrimary
 ) {
-    val strings = LocalCyberStrings.current
     val cyber = LocalCyberColors.current
-
-    GlassCard(
-        modifier = modifier.fillMaxWidth(),
-        accentBorder = cyber.youtubeAccent.copy(alpha = 0.45f)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = iconTint.copy(alpha = 0.13f),
+            modifier = Modifier.size(36.dp)
         ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (!badge.isNullOrBlank()) {
             Surface(
-                shape = CircleShape,
-                color = cyber.youtubeAccent.copy(alpha = 0.18f),
-                modifier = Modifier.size(44.dp)
+                shape = RoundedCornerShape(8.dp),
+                color = cyber.cardSecondary,
+                border = BorderStroke(1.dp, cyber.cardBorder)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = cyber.youtubeAccent,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = strings.youtubeTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = strings.youtubeSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cyber.accentPrimary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
         }
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = onSubscribeClick,
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = cyber.youtubeAccent,
-                    contentColor = Color.White
-                )
-            ) {
-                Icon(Icons.Rounded.Subscriptions, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(strings.youtubeSubscribeBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            OutlinedButton(
-                onClick = onOpenChannelClick,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(strings.youtubeOpenChannelBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = strings.youtubeDisclaimer,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+        Icon(
+            imageVector = CyberIcons.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
         )
     }
 }

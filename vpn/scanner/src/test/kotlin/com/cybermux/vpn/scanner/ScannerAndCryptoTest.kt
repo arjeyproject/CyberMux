@@ -61,13 +61,20 @@ class ScannerAndCryptoTest {
     }
 
     @Test
-    fun warpEndpointPool_stratifiedSamplingCoversMultiplePrefixesAndPorts() {
-        val pool = WarpEndpointPool.generateStratified(count = 60, seed = 42L)
-        assertEquals(60, pool.size)
+    fun warpEndpointPool_stratifiedSamplingCoversMultiplePrefixesPortsAndFull24Octets() {
+        val pool = WarpEndpointPool.generateStratified(
+            count = 80,
+            seed = 42L,
+            preferredPrefixes = listOf("188.114.99")
+        )
+        assertEquals(80, pool.size)
         val distinctPrefixes = pool.map { it.ip.substringBeforeLast('.') }.toSet()
         val distinctPorts = pool.map { it.port }.toSet()
+        val maxOctet = pool.maxOf { it.ip.substringAfterLast('.').toInt() }
         assertTrue("Expected stratified pool to cover >= 6 prefixes", distinctPrefixes.size >= 6)
         assertTrue("Expected stratified pool to cover >= 10 ports", distinctPorts.size >= 10)
+        assertTrue("Expected pool to sample beyond octet 1..10 (found max $maxOctet)", maxOctet > 32)
+        assertTrue("Expected preferred prefix to appear early", pool.take(15).any { it.ip.startsWith("188.114.99.") })
     }
 
     @Test

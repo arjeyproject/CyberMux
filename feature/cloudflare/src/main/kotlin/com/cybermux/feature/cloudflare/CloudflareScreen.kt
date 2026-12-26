@@ -10,16 +10,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BugReport
-import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.VpnKey
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.cybermux.core.designsystem.CyberIcons
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.StatusPill
@@ -74,6 +74,7 @@ fun CloudflareScreen(
     onDeleteWorker: (String) -> Unit,
     onTestWorkerHealth: (CloudflareWorkerSummary) -> Unit,
     onAnalyzeErrorCode: (String) -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -113,9 +114,7 @@ fun CloudflareScreen(
                         pendingDeleteWorker = null
                         deleteConfirmationText = ""
                     }
-                ) {
-                    Text(strings.deleteAction)
-                }
+                ) { Text(strings.deleteAction) }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -128,17 +127,25 @@ fun CloudflareScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "header") {
-            Column {
-                Text(strings.cfTitle, style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    strings.cfSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.closeAction)
+                }
+                Column {
+                    Text(strings.cfTitle, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        strings.cfSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -161,9 +168,8 @@ fun CloudflareScreen(
             }
         }
 
-        // Account Connection Card
         item(key = "account_card") {
-            GlassCard(accentBorder = cyber.accentCyan.copy(alpha = 0.4f)) {
+            GlassCard(accentBorder = cyber.accentPrimary.copy(alpha = 0.4f)) {
                 if (state.account == null) {
                     Text(strings.cfNoGlobalKeyNotice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(10.dp))
@@ -174,7 +180,7 @@ fun CloudflareScreen(
                         label = { Text(strings.cfConnectTokenLabel) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        leadingIcon = { Icon(Icons.Rounded.VpnKey, contentDescription = null) }
+                        leadingIcon = { Icon(CyberIcons.Key, contentDescription = null, modifier = Modifier.size(19.dp)) }
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
@@ -183,7 +189,8 @@ fun CloudflareScreen(
                             tokenInput = ""
                         },
                         enabled = !state.isLoading && tokenInput.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(strings.cfVerifyConnectBtn)
                     }
@@ -200,7 +207,7 @@ fun CloudflareScreen(
                                     "Account: ${state.account.accountId.take(12)}… • ${state.account.workersSubdomain ?: "no workers.dev"}"
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = cyber.accentCyan
+                                color = cyber.accentPrimary
                             )
                         }
                         StatusPill(text = state.account.tokenStatus.uppercase(), color = cyber.connected)
@@ -208,7 +215,7 @@ fun CloudflareScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onRefreshWorkers, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null)
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(strings.retryAction)
                         }
@@ -220,7 +227,6 @@ fun CloudflareScreen(
             }
         }
 
-        // Honest Platform Limitation Notice
         item(key = "infra_notice") {
             GlassCard(accentBorder = cyber.connecting.copy(alpha = 0.4f)) {
                 Text(
@@ -231,7 +237,6 @@ fun CloudflareScreen(
             }
         }
 
-        // Create / Deploy Worker Template Card (when authenticated)
         if (state.account != null) {
             item(key = "deploy_card") {
                 GlassCard {
@@ -266,9 +271,10 @@ fun CloudflareScreen(
                     Button(
                         onClick = { onDeployWorker(workerNameInput, selectedTemplate) },
                         enabled = !state.isLoading && workerNameInput.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.CloudUpload, contentDescription = null)
+                        Icon(CyberIcons.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(strings.cfDeployBtn)
                     }
@@ -297,7 +303,7 @@ fun CloudflareScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(worker.name, style = MaterialTheme.typography.titleSmall, color = cyber.accentCyan)
+                                Text(worker.name, style = MaterialTheme.typography.titleSmall, color = cyber.accentPrimary)
                                 worker.subdomainUrl?.let { url ->
                                     Text(
                                         AppLocaleManager.ltrIsolate(url),
@@ -317,7 +323,7 @@ fun CloudflareScreen(
                             }
                             Row {
                                 IconButton(onClick = { onTestWorkerHealth(worker) }) {
-                                    Icon(Icons.Rounded.HealthAndSafety, contentDescription = strings.cfTestHealthBtn, tint = cyber.connected)
+                                    Icon(CyberIcons.HeartPulse, contentDescription = strings.cfTestHealthBtn, tint = cyber.connected, modifier = Modifier.size(20.dp))
                                 }
                                 IconButton(onClick = { pendingDeleteWorker = worker }) {
                                     Icon(Icons.Rounded.Delete, contentDescription = strings.cfDeleteBtn, tint = cyber.error)
@@ -329,11 +335,10 @@ fun CloudflareScreen(
             }
         }
 
-        // Cloudflare Error Diagnostics (1101 / 1102 / 1027 / 1016 / 52x)
         item(key = "error_diagnostics") {
-            GlassCard(accentBorder = cyber.accentIndigo.copy(alpha = 0.4f)) {
+            GlassCard(accentBorder = cyber.accentSecondary.copy(alpha = 0.4f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.BugReport, contentDescription = null, tint = cyber.accentIndigo)
+                    Icon(CyberIcons.Bug, contentDescription = null, tint = cyber.accentSecondary, modifier = Modifier.size(19.dp))
                     Text(strings.cfErrorDiagnosticsTitle, style = MaterialTheme.typography.titleSmall)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -375,7 +380,7 @@ fun CloudflareScreen(
                     Text(
                         text = if (strings.language == AppLanguage.PERSIAN) report.summaryFa else report.summaryEn,
                         style = MaterialTheme.typography.titleSmall,
-                        color = if (report.isPlatformLimitation) cyber.connecting else cyber.accentCyan
+                        color = if (report.isPlatformLimitation) cyber.connecting else cyber.accentPrimary
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     report.rootCauses.forEach { cause ->

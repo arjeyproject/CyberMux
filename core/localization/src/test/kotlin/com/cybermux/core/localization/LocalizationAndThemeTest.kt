@@ -21,16 +21,26 @@ class LocalizationAndThemeTest {
 
         // Ensure every critical screen string is populated in both English and Persian
         val enSamples = listOf(
-            en.appName, en.navHome, en.navCleanIp, en.navCloudflare, en.navAether, en.navTor, en.navSettings,
-            en.youtubeTitle, en.scannerTitle, en.cfTitle, en.aetherTitle, en.torTitle, en.aiTitle, en.adminTitle, en.settingsTitle
+            en.appName, en.navHome, en.navSettings, en.navAbout, en.navCleanIp, en.navCloudflare, en.navAether, en.navTor,
+            en.subscribeToUnlockBtn, en.testPingBtn, en.scanStartBtn, en.scanStopBtn,
+            en.singboxTitle, en.singboxClipboardBtn, en.singboxImportFileBtn, en.singboxImportQrBtn,
+            en.aboutTitle, en.aboutTelegramTitle, en.youtubeTitle, en.scannerTitle, en.cfTitle,
+            en.aetherTitle, en.torTitle, en.aiTitle, en.adminTitle, en.settingsTitle,
+            en.settingsSectionGeneral, en.settingsSectionEngines, en.settingsSectionAdvanced, en.settingsSectionApplication
         )
         val faSamples = listOf(
-            fa.appName, fa.navHome, fa.navCleanIp, fa.navCloudflare, fa.navAether, fa.navTor, fa.navSettings,
-            fa.youtubeTitle, fa.scannerTitle, fa.cfTitle, fa.aetherTitle, fa.torTitle, fa.aiTitle, fa.adminTitle, fa.settingsTitle
+            fa.appName, fa.navHome, fa.navSettings, fa.navAbout, fa.navCleanIp, fa.navCloudflare, fa.navAether, fa.navTor,
+            fa.subscribeToUnlockBtn, fa.testPingBtn, fa.scanStartBtn, fa.scanStopBtn,
+            fa.singboxTitle, fa.singboxClipboardBtn, fa.singboxImportFileBtn, fa.singboxImportQrBtn,
+            fa.aboutTitle, fa.aboutTelegramTitle, fa.youtubeTitle, fa.scannerTitle, fa.cfTitle,
+            fa.aetherTitle, fa.torTitle, fa.aiTitle, fa.adminTitle, fa.settingsTitle,
+            fa.settingsSectionGeneral, fa.settingsSectionEngines, fa.settingsSectionAdvanced, fa.settingsSectionApplication
         )
         assertTrue(enSamples.all { it.isNotBlank() })
         assertTrue(faSamples.all { it.isNotBlank() })
         assertTrue(fa.navHome != en.navHome)
+        assertTrue(fa.navAbout != en.navAbout)
+        assertTrue(fa.subscribeToUnlockBtn != en.subscribeToUnlockBtn)
         assertTrue(fa.settingsTitle != en.settingsTitle)
     }
 

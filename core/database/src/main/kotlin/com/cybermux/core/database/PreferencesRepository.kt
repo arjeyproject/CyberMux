@@ -28,6 +28,8 @@ class PreferencesRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val AUTO_RECONNECT = booleanPreferencesKey("auto_reconnect")
+        val AUTO_CONNECT_ON_LAUNCH = booleanPreferencesKey("auto_connect_on_launch")
+        val AUTO_SCAN_ON_NETWORK_CHANGE = booleanPreferencesKey("auto_scan_on_network_change")
         val ENABLE_IPV6 = booleanPreferencesKey("enable_ipv6")
         val MTU = intPreferencesKey("mtu")
         val DNS_PRESET = stringPreferencesKey("dns_preset")
@@ -41,6 +43,10 @@ class PreferencesRepository(private val context: Context) {
         val SELECTED_ENGINE = stringPreferencesKey("selected_engine")
         val SELECTED_AETHER_MODE = stringPreferencesKey("selected_aether_mode")
         val SELECTED_ENDPOINT = stringPreferencesKey("selected_endpoint_address")
+        val ACTIVE_SINGBOX_PROFILE_ID = stringPreferencesKey("active_singbox_profile_id")
+        val SCANNER_TIMEOUT_MS = intPreferencesKey("scanner_timeout_ms")
+        val SCANNER_CONCURRENCY = intPreferencesKey("scanner_concurrency")
+        val SCANNER_PROBES = intPreferencesKey("scanner_probes_per_endpoint")
         val TOR_VPN_MODE = booleanPreferencesKey("tor_vpn_mode")
         val TOR_AUTO_RETRY = booleanPreferencesKey("tor_auto_retry")
         val ADMIN_WORKER_URL = stringPreferencesKey("admin_worker_url")
@@ -54,6 +60,8 @@ class PreferencesRepository(private val context: Context) {
                 ?: AppThemeMode.DARK,
             dynamicColor = p[Keys.DYNAMIC_COLOR] ?: false,
             autoReconnect = p[Keys.AUTO_RECONNECT] ?: true,
+            autoConnectOnLaunch = p[Keys.AUTO_CONNECT_ON_LAUNCH] ?: false,
+            autoScanOnNetworkChange = p[Keys.AUTO_SCAN_ON_NETWORK_CHANGE] ?: false,
             enableIpv6 = p[Keys.ENABLE_IPV6] ?: false,
             mtu = (p[Keys.MTU] ?: 1280).coerceIn(1200, 1480),
             dnsPreset = p[Keys.DNS_PRESET]?.let { runCatching { DnsPreset.valueOf(it) }.getOrNull() }
@@ -71,6 +79,10 @@ class PreferencesRepository(private val context: Context) {
             selectedAetherMode = p[Keys.SELECTED_AETHER_MODE]?.let { runCatching { AetherProtocolMode.valueOf(it) }.getOrNull() }
                 ?: AetherProtocolMode.MASQUE_H3,
             selectedEndpointAddress = p[Keys.SELECTED_ENDPOINT] ?: "",
+            activeSingBoxProfileId = p[Keys.ACTIVE_SINGBOX_PROFILE_ID] ?: "",
+            scannerTimeoutMs = (p[Keys.SCANNER_TIMEOUT_MS] ?: 1200).coerceIn(400, 4000),
+            scannerConcurrency = (p[Keys.SCANNER_CONCURRENCY] ?: 20).coerceIn(4, 40),
+            scannerProbesPerEndpoint = (p[Keys.SCANNER_PROBES] ?: 4).coerceIn(2, 6),
             torVpnMode = p[Keys.TOR_VPN_MODE] ?: true,
             torAutoRetry = p[Keys.TOR_AUTO_RETRY] ?: true,
             adminWorkerUrl = p[Keys.ADMIN_WORKER_URL] ?: DEFAULT_ADMIN_WORKER_URL
@@ -81,6 +93,8 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setThemeMode(mode: AppThemeMode) = edit { it[Keys.THEME_MODE] = mode.name }
     suspend fun setDynamicColor(enabled: Boolean) = edit { it[Keys.DYNAMIC_COLOR] = enabled }
     suspend fun setAutoReconnect(enabled: Boolean) = edit { it[Keys.AUTO_RECONNECT] = enabled }
+    suspend fun setAutoConnectOnLaunch(enabled: Boolean) = edit { it[Keys.AUTO_CONNECT_ON_LAUNCH] = enabled }
+    suspend fun setAutoScanOnNetworkChange(enabled: Boolean) = edit { it[Keys.AUTO_SCAN_ON_NETWORK_CHANGE] = enabled }
     suspend fun setEnableIpv6(enabled: Boolean) = edit { it[Keys.ENABLE_IPV6] = enabled }
     suspend fun setMtu(mtu: Int) = edit { it[Keys.MTU] = mtu.coerceIn(1200, 1480) }
     suspend fun setDnsPreset(preset: DnsPreset) = edit { it[Keys.DNS_PRESET] = preset.name }
@@ -98,9 +112,23 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setSelectedEngine(engine: VpnEngineType) = edit { it[Keys.SELECTED_ENGINE] = engine.name }
     suspend fun setSelectedAetherMode(mode: AetherProtocolMode) = edit { it[Keys.SELECTED_AETHER_MODE] = mode.name }
     suspend fun setSelectedEndpointAddress(address: String) = edit { it[Keys.SELECTED_ENDPOINT] = address.trim() }
+    suspend fun setActiveSingBoxProfileId(id: String) = edit { it[Keys.ACTIVE_SINGBOX_PROFILE_ID] = id.trim() }
+    suspend fun setScannerConfig(timeoutMs: Int, concurrency: Int, probes: Int) = edit {
+        it[Keys.SCANNER_TIMEOUT_MS] = timeoutMs.coerceIn(400, 4000)
+        it[Keys.SCANNER_CONCURRENCY] = concurrency.coerceIn(4, 40)
+        it[Keys.SCANNER_PROBES] = probes.coerceIn(2, 6)
+    }
     suspend fun setTorVpnMode(vpnMode: Boolean) = edit { it[Keys.TOR_VPN_MODE] = vpnMode }
     suspend fun setTorAutoRetry(enabled: Boolean) = edit { it[Keys.TOR_AUTO_RETRY] = enabled }
     suspend fun setAdminWorkerUrl(url: String) = edit { it[Keys.ADMIN_WORKER_URL] = url.trim() }
+
+    suspend fun resetToDefaults(keepOnboarding: Boolean = true) = edit { prefs ->
+        val onboarding = prefs[Keys.ONBOARDING_DISMISSED] ?: false
+        prefs.clear()
+        if (keepOnboarding && onboarding) {
+            prefs[Keys.ONBOARDING_DISMISSED] = true
+        }
+    }
 
     private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
         context.cyberMuxDataStore.edit(block)

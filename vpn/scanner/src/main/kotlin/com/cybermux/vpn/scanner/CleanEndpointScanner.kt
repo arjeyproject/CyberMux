@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.sync.Semaphore
@@ -39,8 +40,8 @@ data class EndpointCandidate(
 }
 
 /**
- * Stratified Cloudflare WARP candidate pool across official documented prefixes and UDP ports.
- * Stratified sampling ensures scans span diverse subnets & ports rather than clustering in a single blocked /24.
+ * Stratified Cloudflare WARP candidate pool across official documented prefixes (full 1..254 host space)
+ * and UDP ports. Supports ISP-aware seeding from previously verified subnets on the active network.
  */
 object WarpEndpointPool {
     val warpPrefixes: List<String> = listOf(
@@ -62,22 +63,23 @@ object WarpEndpointPool {
     val warpPorts: List<Int> = listOf(
         2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894,
         903, 908, 928, 934, 939, 942, 943, 945, 946, 955, 968, 987,
-        988, 1002, 1010, 1014, 1018, 1070, 1074, 1180, 1387, 2506,
-        3138, 3476, 3581, 3854, 4177, 4198, 4233, 5279, 5956, 7103,
+        988, 1002, 1010, 1014, 1018, 1070, 1074, 1180, 1387, 1843, 2371,
+        2506, 3138, 3476, 3581, 3854, 4177, 4198, 4233, 5279, 5956, 7103,
         7152, 7156, 7281, 7559, 8319, 8742, 8854, 8886
     )
 
     fun generateStratified(
         count: Int,
         seed: Long = System.currentTimeMillis(),
-        customCandidates: List<EndpointCandidate> = emptyList()
+        customCandidates: List<EndpointCandidate> = emptyList(),
+        preferredPrefixes: List<String> = emptyList()
     ): List<EndpointCandidate> {
         val target = count.coerceIn(1, 2000)
         val rng = Random(seed)
         val out = LinkedHashMap<String, EndpointCandidate>(target)
-        customCandidates.forEach { out[it.id] = it }
+        customCandidates.forEach { if (out.size < target) out.putIfAbsent(it.id, it) }
 
-        // Always include well-known anchor endpoints first across diverse ports
+        // Always include well-known anchor endpoints spanning distinct /24 ranges & UDP ports
         val anchors = listOf(
             EndpointCandidate("162.159.192.1", 2408),
             EndpointCandidate("162.159.193.1", 2408),
@@ -85,19 +87,33 @@ object WarpEndpointPool {
             EndpointCandidate("188.114.96.1", 2408),
             EndpointCandidate("188.114.97.1", 1701),
             EndpointCandidate("188.114.98.1", 4500),
-            EndpointCandidate("188.114.99.1", 894)
+            EndpointCandidate("188.114.99.1", 894),
+            EndpointCandidate("162.159.192.8", 854),
+            EndpointCandidate("188.114.96.7", 942)
         )
         for (a in anchors) {
             if (out.size >= target) break
             out.putIfAbsent(a.id, a)
         }
 
-        // Stratified round-robin across prefixes × ports
+        // Prioritize prefixes that previously succeeded on this user's ISP/transport first
+        val validPreferred = preferredPrefixes
+            .map { it.trim() }
+            .filter { it.count { c -> c == '.' } == 2 }
+            .distinct()
+        val orderedPrefixes = (validPreferred + warpPrefixes).distinct()
+
+        // Stratified round-robin across prefixes × full 1..254 host octets × ports
         var round = 0
-        while (out.size < target && round < 4000) {
-            val prefix = warpPrefixes[round % warpPrefixes.size]
+        while (out.size < target && round < 8000) {
+            val prefix = orderedPrefixes[round % orderedPrefixes.size]
             val port = warpPorts[(round + rng.nextInt(warpPorts.size)) % warpPorts.size]
-            val octet = 1 + rng.nextInt(10) // octets 1..10 per Cloudflare anycast /24
+            val octet = if (round < orderedPrefixes.size * 2) {
+                // Early rounds cover low anycast octets + mid/high octets evenly
+                1 + rng.nextInt(32)
+            } else {
+                1 + rng.nextInt(254)
+            }
             val candidate = EndpointCandidate("$prefix.$octet", port)
             out.putIfAbsent(candidate.id, candidate)
             round++
@@ -180,14 +196,17 @@ interface EndpointProber {
 }
 
 /**
- * Real WireGuard Noise_IKpsk2 UDP handshake prober.
- * Sends authentic 148-byte Handshake Initiation packets and validates cryptographic
- * Handshake Response (92 bytes) or Cookie Reply (64 bytes) — distinguishing ICMP Port Unreachable
- * from silent drops. Never fabricates results and never calls a ping-only host "verified".
+ * Two-stage WireGuard Noise_IKpsk2 UDP handshake prober:
+ * - Stage 1 (Fast discovery): sends 1 authentic 148-byte Noise_IKpsk2 Handshake Initiation.
+ *   Fast-fails unreachable/filtered endpoints instead of wasting multiple full timeouts & battery.
+ * - Stage 2 (Multi-probe verification): when a cryptographic Handshake Response (92B) or
+ *   Cookie Reply (64B) is confirmed, sends remaining probes to measure genuine median RTT, jitter,
+ *   and packet loss %. Never fabricates results and never marks a ping-only host as verified.
  */
 class RealWarpHandshakeProber(
-    private val probesPerEndpoint: Int = 3,
-    private val timeoutMs: Int = 950,
+    private val probesPerEndpoint: Int = 4,
+    private val timeoutMs: Int = 1200,
+    private val fastFailOnFirstTimeout: Boolean = true,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : EndpointProber {
 
@@ -202,8 +221,10 @@ class RealWarpHandshakeProber(
         val now = System.currentTimeMillis()
         val rtts = mutableListOf<Int>()
         var cookieReplied = false
-        var icmpClosed = false
+        var probesSent = 0
         var lastError: String? = null
+        val totalAttempts = probesPerEndpoint.coerceIn(1, 8)
+        val effectiveTimeout = timeoutMs.coerceIn(350, 5000)
 
         val inetAddr = try {
             InetAddress.getByName(candidate.ip)
@@ -213,14 +234,16 @@ class RealWarpHandshakeProber(
 
         DatagramSocket().use { socket ->
             try {
-                socket.soTimeout = timeoutMs
+                socket.soTimeout = effectiveTimeout
                 socket.connect(InetSocketAddress(inetAddr, candidate.port))
             } catch (e: Exception) {
                 return@withContext unavailableEndpoint(candidate, ispFingerprint, now, "Socket error: ${e.message}")
             }
 
             val rxBuf = ByteArray(512)
-            for (attempt in 0 until probesPerEndpoint) {
+            for (attempt in 0 until totalAttempts) {
+                if (attempt > 0) delay(35L)
+                probesSent++
                 val senderIndex = WgCrypto.random.nextInt()
                 val initiation = NoiseWireGuard.buildInitiation(
                     localStaticPrivate = localPrivateKey,
@@ -244,25 +267,27 @@ class RealWarpHandshakeProber(
                         }
                         NoiseWireGuard.ResponseKind.MALFORMED, NoiseWireGuard.ResponseKind.MISMATCH -> {
                             lastError = "Unexpected UDP reply (${replyBytes.size}B)"
+                            if (attempt == 0 && fastFailOnFirstTimeout) break
                         }
                     }
                 } catch (_: PortUnreachableException) {
-                    icmpClosed = true
                     lastError = "ICMP port unreachable"
                     break
                 } catch (_: SocketTimeoutException) {
-                    lastError = "Handshake timed out (${timeoutMs}ms)"
+                    lastError = "Handshake timed out (${effectiveTimeout}ms)"
+                    if (attempt == 0 && fastFailOnFirstTimeout) break
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     lastError = e.javaClass.simpleName
+                    if (attempt == 0) break
                 }
             }
         }
 
-        val probesSent = if (icmpClosed) 1 else probesPerEndpoint
+        val sent = probesSent.coerceAtLeast(1)
         val succeeded = rtts.size
-        val lossPercent = ((probesSent - succeeded).toDouble() / probesSent.toDouble()) * 100.0
+        val lossPercent = ((sent - succeeded).toDouble() / sent.toDouble()) * 100.0
         val sorted = rtts.sorted()
         val minLatency = sorted.firstOrNull()
         val medianLatency = sorted.takeIf { it.isNotEmpty() }?.let { it[it.size / 2] }
@@ -305,7 +330,7 @@ class RealWarpHandshakeProber(
             medianLatencyMs = medianLatency,
             jitterMs = if (succeeded > 0) jitter else null,
             packetLossPercent = (lossPercent * 10.0).roundToInt() / 10.0,
-            probesSent = probesSent,
+            probesSent = sent,
             probesSucceeded = succeeded,
             qualityScore = qualityScore,
             ispFingerprint = ispFingerprint,
@@ -315,9 +340,9 @@ class RealWarpHandshakeProber(
             reputationGrade = reputation,
             lastTestedEpochMs = now,
             errorReason = when {
-                succeeded > 0 && cookieReplied -> "Verified via WARP cookie reply"
+                succeeded > 0 && cookieReplied -> "Verified via WARP Noise cookie reply"
                 succeeded > 0 -> null
-                else -> lastError ?: "No handshake response"
+                else -> lastError ?: "No WireGuard handshake response"
             }
         )
     }
@@ -351,29 +376,51 @@ sealed interface ScanEvent {
 
 class CleanEndpointScanner(
     private val prober: EndpointProber = RealWarpHandshakeProber(),
-    private val concurrency: Int = 24
+    private val concurrency: Int = 20
 ) {
+    suspend fun probeSingle(
+        ip: String,
+        port: Int,
+        ispFingerprint: String = "manual",
+        timeoutMs: Int = 1200,
+        probes: Int = 2,
+        localPrivateKeyBase64: String? = null,
+        peerPublicKeyBase64: String = NoiseWireGuard.CLOUDFLARE_WARP_PUBLIC_KEY
+    ): ScannedEndpoint {
+        val (privKey, pubKey) = resolveKeyPair(localPrivateKeyBase64)
+        val peerPub = WgCrypto.unBase64(peerPublicKeyBase64)
+        val singleProber = RealWarpHandshakeProber(
+            probesPerEndpoint = probes.coerceIn(1, 5),
+            timeoutMs = timeoutMs.coerceIn(400, 4000),
+            fastFailOnFirstTimeout = true
+        )
+        return singleProber.probe(
+            candidate = EndpointCandidate(ip = ip, port = port),
+            ispFingerprint = ispFingerprint,
+            localPrivateKey = privKey,
+            localPublicKey = pubKey,
+            peerPublicKey = peerPub,
+            weights = ScoreWeights()
+        )
+    }
+
     fun scan(
         candidates: List<EndpointCandidate>,
         ispFingerprint: String,
         localPrivateKeyBase64: String? = null,
         peerPublicKeyBase64: String = NoiseWireGuard.CLOUDFLARE_WARP_PUBLIC_KEY,
-        weights: ScoreWeights = ScoreWeights()
+        weights: ScoreWeights = ScoreWeights(),
+        concurrencyOverride: Int? = null,
+        proberOverride: EndpointProber? = null
     ): Flow<ScanEvent> = channelFlow {
         val startedAt = System.currentTimeMillis()
-        val (privKey, pubKey) = if (!localPrivateKeyBase64.isNullOrBlank()) {
-            val priv = runCatching { WgCrypto.unBase64(localPrivateKeyBase64) }.getOrNull()
-                ?.takeIf { it.size == NoiseWireGuard.KEY_LEN }
-            if (priv != null) priv to WgCrypto.publicOf(priv)
-            else WgCrypto.generateKeyPair().let { it.privateKey to it.publicKey }
-        } else {
-            WgCrypto.generateKeyPair().let { it.privateKey to it.publicKey }
-        }
+        val (privKey, pubKey) = resolveKeyPair(localPrivateKeyBase64)
         val peerPub = WgCrypto.unBase64(peerPublicKeyBase64)
+        val activeProber = proberOverride ?: prober
 
         val scanned = AtomicInteger(0)
         val verified = AtomicInteger(0)
-        val sem = Semaphore(concurrency.coerceIn(1, 48))
+        val sem = Semaphore((concurrencyOverride ?: concurrency).coerceIn(1, 48))
 
         send(
             ScanEvent.Progress(
@@ -393,7 +440,7 @@ class CleanEndpointScanner(
             candidates.map { candidate ->
                 async {
                     sem.withPermit {
-                        val result = prober.probe(
+                        val result = activeProber.probe(
                             candidate = candidate,
                             ispFingerprint = ispFingerprint,
                             localPrivateKey = privKey,
@@ -433,5 +480,14 @@ class CleanEndpointScanner(
                 .thenBy { it.medianLatencyMs ?: Int.MAX_VALUE }
         )
         send(ScanEvent.Completed(ranked, ispFingerprint))
+    }
+
+    private fun resolveKeyPair(localPrivateKeyBase64: String?): Pair<ByteArray, ByteArray> {
+        if (!localPrivateKeyBase64.isNullOrBlank()) {
+            val priv = runCatching { WgCrypto.unBase64(localPrivateKeyBase64) }.getOrNull()
+                ?.takeIf { it.size == NoiseWireGuard.KEY_LEN }
+            if (priv != null) return priv to WgCrypto.publicOf(priv)
+        }
+        return WgCrypto.generateKeyPair().let { it.privateKey to it.publicKey }
     }
 }

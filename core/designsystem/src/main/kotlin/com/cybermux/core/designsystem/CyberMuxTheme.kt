@@ -23,129 +23,159 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cybermux.core.model.AppThemeMode
 
+/**
+ * CyberMux signature dual-theme palette:
+ * - Dark Mode: Deep Black & Charcoal + Premium Cyber Orange
+ * - Light Mode: Crisp Pure White + Soft Modern Bubblegum Green
+ */
 object CyberPalette {
-    // Dark Obsidian Cybersecurity Palette (Original CyberMux Identity)
-    val ObsidianBg = Color(0xFF060A13)
-    val DeepNavySurface = Color(0xFF0D1526)
-    val GlassSurfaceDark = Color(0xFF132038)
-    val GlassBorderDark = Color(0x2200E5FF)
+    // ----------------------------------------------------------------- Dark Mode: Black + Orange
+    val PitchBlack = Color(0xFF08080A)
+    val CharcoalSurface = Color(0xFF121216)
+    val ElevatedDarkCard = Color(0xFF1B1B21)
+    val DarkHairline = Color(0xFF2B2B34)
+    val DarkOrangeBorder = Color(0x40FF6B1A)
 
-    val ElectricCyan = Color(0xFF00E5FF)
-    val CyberEmerald = Color(0xFF00E676)
-    val QuantumIndigo = Color(0xFF6C63FF)
-    val PulseAmber = Color(0xFFFFB300)
-    val AlertCoral = Color(0xFFFF5252)
+    val CyberOrange = Color(0xFFFF6B1A)
+    val CyberOrangeGlow = Color(0xFFFF8E47)
+    val CyberOrangeMuted = Color(0xFF33190A)
+
+    val DarkConnected = Color(0xFF22C55E)
+    val DarkConnecting = Color(0xFFF59E0B)
+    val DarkError = Color(0xFFEF4444)
+
+    val TextPrimaryDark = Color(0xFFF6F6F9)
+    val TextSecondaryDark = Color(0xFF9E9FA9)
+
+    // ----------------------------------------------------------------- Light Mode: White + Bubblegum Green
+    val CrispWhiteBg = Color(0xFFF8FCFA)
+    val PureWhiteSurface = Color(0xFFFFFFFF)
+    val MintSoftSurface = Color(0xFFECF8F2)
+    val LightHairline = Color(0xFFD6EDE1)
+    val LightMintBorder = Color(0x552BB67D)
+
+    // Soft, pleasant modern bubblegum green (not fluorescent)
+    val BubblegumGreen = Color(0xFF2BB67D)
+    val BubblegumGreenSoft = Color(0xFF47C992)
+    val BubblegumContainer = Color(0xFFD9F4E8)
+
+    val LightConnected = Color(0xFF1D9A66)
+    val LightConnecting = Color(0xFFD97706)
+    val LightError = Color(0xFFDC2626)
+
+    val TextPrimaryLight = Color(0xFF111A16)
+    val TextSecondaryLight = Color(0xFF53665E)
+
+    // Brand Social Accents
     val YouTubeRed = Color(0xFFFF0033)
-
-    val TextPrimaryDark = Color(0xFFF1F6FF)
-    val TextSecondaryDark = Color(0xFF9FB2CC)
-
-    // Light Crisp Technical Palette
-    val IceBg = Color(0xFFF3F7FC)
-    val PureSurface = Color(0xFFFFFFFF)
-    val GlassSurfaceLight = Color(0xFFE9F1FA)
-    val GlassBorderLight = Color(0x33007799)
-
-    val SapphireTeal = Color(0xFF007799)
-    val EmeraldDeep = Color(0xFF008F4C)
-    val IndigoDeep = Color(0xFF4B42D6)
-    val AmberDeep = Color(0xFFC77C00)
-    val CoralDeep = Color(0xFFD32F2F)
-
-    val TextPrimaryLight = Color(0xFF0B1424)
-    val TextSecondaryLight = Color(0xFF4D607A)
+    val TelegramBlue = Color(0xFF26A5E4)
 }
 
 @Immutable
 data class CyberExtendedColors(
     val isDark: Boolean,
-    val glassSurface: Color,
-    val glassBorder: Color,
+    val canvasBackground: Color,
+    val cardSurface: Color,
+    val cardSecondary: Color,
+    val cardBorder: Color,
+    val accentPrimary: Color,
+    val accentSecondary: Color,
     val connected: Color,
     val connecting: Color,
     val disconnected: Color,
     val error: Color,
-    val accentCyan: Color,
-    val accentIndigo: Color,
     val youtubeAccent: Color,
+    val telegramAccent: Color,
     val heroGlowStart: Color,
     val heroGlowEnd: Color
-)
+) {
+    // Compatibility aliases so every module cleanly resolves to the new palette
+    val glassSurface: Color get() = cardSurface
+    val glassBorder: Color get() = cardBorder
+    val accentCyan: Color get() = accentPrimary
+    val accentIndigo: Color get() = accentSecondary
+}
 
 private val DarkExtended = CyberExtendedColors(
     isDark = true,
-    glassSurface = CyberPalette.GlassSurfaceDark,
-    glassBorder = CyberPalette.GlassBorderDark,
-    connected = CyberPalette.CyberEmerald,
-    connecting = CyberPalette.PulseAmber,
-    disconnected = CyberPalette.ElectricCyan,
-    error = CyberPalette.AlertCoral,
-    accentCyan = CyberPalette.ElectricCyan,
-    accentIndigo = CyberPalette.QuantumIndigo,
+    canvasBackground = CyberPalette.PitchBlack,
+    cardSurface = CyberPalette.CharcoalSurface,
+    cardSecondary = CyberPalette.ElevatedDarkCard,
+    cardBorder = CyberPalette.DarkHairline,
+    accentPrimary = CyberPalette.CyberOrange,
+    accentSecondary = CyberPalette.CyberOrangeGlow,
+    connected = CyberPalette.DarkConnected,
+    connecting = CyberPalette.DarkConnecting,
+    disconnected = CyberPalette.CyberOrange,
+    error = CyberPalette.DarkError,
     youtubeAccent = CyberPalette.YouTubeRed,
-    heroGlowStart = Color(0xFF0B1A33),
-    heroGlowEnd = Color(0xFF060A13)
+    telegramAccent = CyberPalette.TelegramBlue,
+    heroGlowStart = Color(0xFF1A100A),
+    heroGlowEnd = CyberPalette.PitchBlack
 )
 
 private val LightExtended = CyberExtendedColors(
     isDark = false,
-    glassSurface = CyberPalette.PureSurface,
-    glassBorder = CyberPalette.GlassBorderLight,
-    connected = CyberPalette.EmeraldDeep,
-    connecting = CyberPalette.AmberDeep,
-    disconnected = CyberPalette.SapphireTeal,
-    error = CyberPalette.CoralDeep,
-    accentCyan = CyberPalette.SapphireTeal,
-    accentIndigo = CyberPalette.IndigoDeep,
+    canvasBackground = CyberPalette.CrispWhiteBg,
+    cardSurface = CyberPalette.PureWhiteSurface,
+    cardSecondary = CyberPalette.MintSoftSurface,
+    cardBorder = CyberPalette.LightHairline,
+    accentPrimary = CyberPalette.BubblegumGreen,
+    accentSecondary = CyberPalette.BubblegumGreenSoft,
+    connected = CyberPalette.LightConnected,
+    connecting = CyberPalette.LightConnecting,
+    disconnected = CyberPalette.BubblegumGreen,
+    error = CyberPalette.LightError,
     youtubeAccent = CyberPalette.YouTubeRed,
-    heroGlowStart = Color(0xFFE3F2FD),
-    heroGlowEnd = Color(0xFFF3F7FC)
+    telegramAccent = CyberPalette.TelegramBlue,
+    heroGlowStart = Color(0xFFEAF8F1),
+    heroGlowEnd = CyberPalette.CrispWhiteBg
 )
 
 val LocalCyberColors = staticCompositionLocalOf { DarkExtended }
 
 private val CyberDarkScheme = darkColorScheme(
-    primary = CyberPalette.ElectricCyan,
-    onPrimary = Color(0xFF002026),
-    primaryContainer = Color(0xFF003845),
-    onPrimaryContainer = Color(0xFF9DF0FF),
-    secondary = CyberPalette.QuantumIndigo,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFF252159),
-    onSecondaryContainer = Color(0xFFDAD7FF),
-    tertiary = CyberPalette.CyberEmerald,
-    onTertiary = Color(0xFF002914),
-    background = CyberPalette.ObsidianBg,
+    primary = CyberPalette.CyberOrange,
+    onPrimary = Color(0xFF140800),
+    primaryContainer = CyberPalette.CyberOrangeMuted,
+    onPrimaryContainer = Color(0xFFFFD6BF),
+    secondary = CyberPalette.CyberOrangeGlow,
+    onSecondary = Color(0xFF1A0A00),
+    secondaryContainer = Color(0xFF261D18),
+    onSecondaryContainer = Color(0xFFF3DDD1),
+    tertiary = CyberPalette.DarkConnected,
+    onTertiary = Color(0xFF00210E),
+    background = CyberPalette.PitchBlack,
     onBackground = CyberPalette.TextPrimaryDark,
-    surface = CyberPalette.DeepNavySurface,
+    surface = CyberPalette.CharcoalSurface,
     onSurface = CyberPalette.TextPrimaryDark,
-    surfaceVariant = CyberPalette.GlassSurfaceDark,
+    surfaceVariant = CyberPalette.ElevatedDarkCard,
     onSurfaceVariant = CyberPalette.TextSecondaryDark,
-    error = CyberPalette.AlertCoral,
+    error = CyberPalette.DarkError,
     onError = Color.White,
-    outline = Color(0xFF263854)
+    outline = CyberPalette.DarkHairline
 )
 
 private val CyberLightScheme = lightColorScheme(
-    primary = CyberPalette.SapphireTeal,
+    primary = CyberPalette.BubblegumGreen,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFCDEEFF),
-    onPrimaryContainer = Color(0xFF002633),
-    secondary = CyberPalette.IndigoDeep,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFE4E2FF),
-    onSecondaryContainer = Color(0xFF1A1466),
-    tertiary = CyberPalette.EmeraldDeep,
+    primaryContainer = CyberPalette.BubblegumContainer,
+    onPrimaryContainer = Color(0xFF0A3D28),
+    secondary = CyberPalette.BubblegumGreenSoft,
+    onSecondary = Color(0xFF083120),
+    secondaryContainer = CyberPalette.MintSoftSurface,
+    onSecondaryContainer = Color(0xFF124631),
+    tertiary = CyberPalette.LightConnected,
     onTertiary = Color.White,
-    background = CyberPalette.IceBg,
+    background = CyberPalette.CrispWhiteBg,
     onBackground = CyberPalette.TextPrimaryLight,
-    surface = CyberPalette.PureSurface,
+    surface = CyberPalette.PureWhiteSurface,
     onSurface = CyberPalette.TextPrimaryLight,
-    surfaceVariant = CyberPalette.GlassSurfaceLight,
+    surfaceVariant = CyberPalette.MintSoftSurface,
     onSurfaceVariant = CyberPalette.TextSecondaryLight,
-    error = CyberPalette.CoralDeep,
+    error = CyberPalette.LightError,
     onError = Color.White,
-    outline = Color(0xFFC5D5E8)
+    outline = CyberPalette.LightHairline
 )
 
 val CyberTypography = Typography(
@@ -160,19 +190,20 @@ val CyberTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
-        lineHeight = 26.sp
+        lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp
     ),
     titleMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp
+        fontSize = 15.sp,
+        lineHeight = 21.sp
     ),
     titleSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
+        fontSize = 13.5.sp,
+        lineHeight = 19.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
@@ -184,14 +215,14 @@ val CyberTypography = Typography(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 17.sp
     ),
     labelMedium = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
         lineHeight = 16.sp,
-        letterSpacing = 0.3.sp
+        letterSpacing = 0.2.sp
     ),
     labelSmall = TextStyle(
         fontFamily = FontFamily.Monospace,
@@ -203,9 +234,9 @@ val CyberTypography = Typography(
 
 val CyberShapes = Shapes(
     small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable

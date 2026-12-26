@@ -18,6 +18,10 @@ import com.cybermux.core.model.CloudflareWorkerSummary
 import com.cybermux.core.model.DnsPreset
 import com.cybermux.core.model.EndpointStatus
 import com.cybermux.core.model.IpIntelligence
+import com.cybermux.core.model.NetworkEnvironmentInfo
+import com.cybermux.core.model.NetworkTransportType
+import com.cybermux.core.model.PingTestResult
+import com.cybermux.core.model.PingTestStatus
 import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.ScanProgress
 import com.cybermux.core.model.ScanSessionSummary
@@ -36,25 +40,32 @@ import com.cybermux.feature.admin.AdminUiState
 import com.cybermux.feature.cloudflare.CloudflareUiState
 import com.cybermux.vpn.config.ConfigParseResult
 import com.cybermux.vpn.config.ProxyUriParser
+import com.cybermux.vpn.config.WireGuardConfigParser
 import com.cybermux.vpn.engines.CyberMuxVpnRuntime
 import com.cybermux.vpn.engines.CyberMuxVpnService
 import com.cybermux.vpn.engines.VpnStartRequest
+import com.cybermux.vpn.scanner.RealWarpHandshakeProber
 import com.cybermux.vpn.scanner.ScanEvent
 import com.cybermux.vpn.scanner.WarpEndpointPool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.net.InetSocketAddress
-import java.net.Socket
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Request
+import java.io.File
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -66,11 +77,19 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     val engineLogs: StateFlow<List<String>> = CyberMuxVpnRuntime.stateMachine.logs
     val torStatus: StateFlow<TorStatus> = c.torRunner.status
 
-    val preferences: StateFlow<AppPreferences> = c.preferences.preferences.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = AppPreferences()
-    )
+    private val _preferencesLoaded = MutableStateFlow(false)
+    val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
+
+    val preferences: StateFlow<AppPreferences> = c.preferences.preferences
+        .onEach { _preferencesLoaded.value = true }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = AppPreferences()
+        )
+
+    private val _networkEnv = MutableStateFlow(c.transportInspector.currentEnvironment())
+    val networkEnvironment: StateFlow<NetworkEnvironmentInfo> = _networkEnv.asStateFlow()
 
     private val _ipIntelligence = MutableStateFlow(IpIntelligence())
     val ipIntelligence: StateFlow<IpIntelligence> = _ipIntelligence.asStateFlow()
@@ -80,6 +99,9 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
 
     private val _activeIspFingerprint = MutableStateFlow("AS_UNKNOWN|isp_unknown|unknown")
     val activeIspFingerprint: StateFlow<String> = _activeIspFingerprint.asStateFlow()
+
+    private val _pingResult = MutableStateFlow(PingTestResult())
+    val pingResult: StateFlow<PingTestResult> = _pingResult.asStateFlow()
 
     val allEndpoints: StateFlow<List<ScannedEndpoint>> = c.database.endpointDao().observeAll()
         .map { list -> list.map { it.toDomain() } }
@@ -122,35 +144,171 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     private val _profileFeedback = MutableStateFlow<String?>(null)
     val profileFeedback: StateFlow<String?> = _profileFeedback.asStateFlow()
 
+    private val _settingsFeedback = MutableStateFlow<String?>(null)
+    val settingsFeedback: StateFlow<String?> = _settingsFeedback.asStateFlow()
+
+    private val _updateStatus = MutableStateFlow<String?>(null)
+    val updateStatus: StateFlow<String?> = _updateStatus.asStateFlow()
+
+    private val _isCheckingUpdates = MutableStateFlow(false)
+    val isCheckingUpdates: StateFlow<Boolean> = _isCheckingUpdates.asStateFlow()
+
     private var scanJob: Job? = null
     private var torProxyJob: Job? = null
+    private var pingJob: Job? = null
 
     /** Pending VPN request held briefly while awaiting Android VpnService.prepare() consent. */
     var pendingVpnRequest: VpnStartRequest? = null
 
     init {
+        observeNetworkTransitions()
         refreshIpIntelligence()
         restoreCloudflareAccountIfStored()
         restoreAdminSessionIfValid()
     }
 
-    // ------------------------------------------------------------------ IP & ISP Detection
+    // ------------------------------------------------------------------ Network Transitions & IP Detection
+
+    private fun observeNetworkTransitions() {
+        viewModelScope.launch {
+            var lastTransport: NetworkTransportType? = null
+            c.transportInspector.observeEnvironment().collect { env ->
+                _networkEnv.value = env
+                val changed = lastTransport != null && lastTransport != env.transportType
+                lastTransport = env.transportType
+                if (changed && env.transportType != NetworkTransportType.OFFLINE) {
+                    refreshIpIntelligence()
+                }
+            }
+        }
+    }
 
     fun refreshIpIntelligence() {
         viewModelScope.launch {
             _isRefreshingIp.value = true
+            val env = c.transportInspector.currentEnvironment()
+            _networkEnv.value = env
             val socksPort = (tunnelState.value as? TunnelState.Connected)?.localSocksPort
             val intel = c.ipDetector.detectCurrentIp(localSocksPort = socksPort)
             _ipIntelligence.value = intel
             if (intel.isAvailable) {
-                val transport = c.transportInspector.activeTransportLabel()
-                _activeIspFingerprint.value = intel.ispFingerprint(transport)
+                _activeIspFingerprint.value = intel.ispFingerprint(env.transportKey)
+            } else {
+                _activeIspFingerprint.value = "AS_UNKNOWN|isp_unknown|${env.transportKey}"
             }
             _isRefreshingIp.value = false
         }
     }
 
+    // ------------------------------------------------------------------ Real Ping Testing
+
+    fun testHomePing() {
+        pingJob?.cancel()
+        pingJob = viewModelScope.launch {
+            val connected = tunnelState.value as? TunnelState.Connected
+            val prefs = preferences.value
+
+            // Determine real target based on active connection or selected engine
+            if (connected != null) {
+                val label = "${connected.protocolLabel} (${connected.endpointLabel})"
+                _pingResult.value = PingTestResult(status = PingTestStatus.TESTING, targetLabel = label)
+                _pingResult.value = c.pingTester.measureHttpsRtt(
+                    localSocksPort = connected.localSocksPort,
+                    targetLabel = connected.endpointLabel
+                )
+                return@launch
+            }
+
+            if (prefs.selectedEngine == VpnEngineType.SING_BOX) {
+                val activeProfile = resolveActiveSingBoxProfile()
+                if (activeProfile != null && activeProfile.host.isNotBlank() && activeProfile.port in 1..65535) {
+                    _pingResult.value = PingTestResult(
+                        status = PingTestStatus.TESTING,
+                        targetLabel = "${activeProfile.name} (${activeProfile.host}:${activeProfile.port})"
+                    )
+                    val res = c.pingTester.measureTcp(
+                        host = activeProfile.host,
+                        port = activeProfile.port,
+                        targetLabel = activeProfile.name
+                    )
+                    _pingResult.value = res
+                    c.database.proxyProfileDao().updateLatency(activeProfile.id, res.latencyMs)
+                    return@launch
+                }
+            }
+
+            // If user selected (or scanned) a WARP endpoint, test genuine WireGuard Noise_IKpsk2 handshake latency!
+            val candidateAddr = prefs.selectedEndpointAddress.ifBlank {
+                recommendedForIsp.value.firstOrNull()?.address.orEmpty()
+            }
+            val parsedPair = WireGuardConfigParser.splitHostPort(candidateAddr)
+            if (parsedPair != null && (prefs.selectedEngine == VpnEngineType.WARP_WIREGUARD || prefs.selectedEngine == VpnEngineType.AUTO_BEST)) {
+                _pingResult.value = PingTestResult(
+                    status = PingTestStatus.TESTING,
+                    targetLabel = candidateAddr
+                )
+                val cachedWarp = c.warpEnrollment.loadCached()
+                val ep = c.scanner.probeSingle(
+                    ip = parsedPair.first,
+                    port = parsedPair.second,
+                    ispFingerprint = _activeIspFingerprint.value,
+                    timeoutMs = prefs.scannerTimeoutMs,
+                    probes = 2,
+                    localPrivateKeyBase64 = cachedWarp?.privateKeyBase64
+                )
+                _pingResult.value = if (ep.medianLatencyMs != null) {
+                    PingTestResult(
+                        status = PingTestStatus.SUCCESS,
+                        targetLabel = candidateAddr,
+                        latencyMs = ep.medianLatencyMs,
+                        methodLabel = "WARP Noise",
+                        testedAtEpochMs = System.currentTimeMillis()
+                    )
+                } else {
+                    PingTestResult(
+                        status = PingTestStatus.FAILED,
+                        targetLabel = candidateAddr,
+                        methodLabel = "WARP Noise",
+                        errorMessage = ep.errorReason ?: "Handshake timed out",
+                        testedAtEpochMs = System.currentTimeMillis()
+                    )
+                }
+                return@launch
+            }
+
+            // Default real HTTPS RTT probe to Cloudflare / Google 204 edge
+            _pingResult.value = PingTestResult(
+                status = PingTestStatus.TESTING,
+                targetLabel = "Cloudflare Edge"
+            )
+            _pingResult.value = c.pingTester.measureHttpsRtt(targetLabel = "Cloudflare Edge")
+        }
+    }
+
+    fun pingScannedEndpoint(endpoint: ScannedEndpoint) {
+        viewModelScope.launch {
+            val prefs = preferences.value
+            val cachedWarp = c.warpEnrollment.loadCached()
+            val refreshed = c.scanner.probeSingle(
+                ip = endpoint.ip,
+                port = endpoint.port,
+                ispFingerprint = _activeIspFingerprint.value,
+                timeoutMs = prefs.scannerTimeoutMs,
+                probes = 3,
+                localPrivateKeyBase64 = cachedWarp?.privateKeyBase64
+            ).copy(isFavorite = endpoint.isFavorite)
+            c.database.endpointDao().upsert(refreshed.toEntity())
+        }
+    }
+
     // ------------------------------------------------------------------ VPN Control
+
+    fun resolveActiveSingBoxProfile(): ProxyProfile? {
+        val sbProfiles = profiles.value.filter { it.engineType == VpnEngineType.SING_BOX }
+        if (sbProfiles.isEmpty()) return null
+        val activeId = preferences.value.activeSingBoxProfileId
+        return sbProfiles.firstOrNull { it.id == activeId } ?: sbProfiles.first()
+    }
 
     fun buildStartRequest(
         engineOverride: VpnEngineType? = null,
@@ -162,15 +320,16 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     ): VpnStartRequest {
         val prefs = preferences.value
         val engine = engineOverride ?: profile?.engineType ?: prefs.selectedEngine
+        val effectiveProfile = profile ?: if (engine == VpnEngineType.SING_BOX) resolveActiveSingBoxProfile() else null
         val bestSavedEndpoint = recommendedForIsp.value.firstOrNull()?.address
             ?: prefs.selectedEndpointAddress
         return VpnStartRequest(
             engine = engine,
-            endpointAddress = endpointOverride ?: profile?.endpointOverride?.takeIf { it.isNotBlank() } ?: bestSavedEndpoint,
-            aetherMode = aetherModeOverride ?: profile?.aetherMode ?: prefs.selectedAetherMode,
+            endpointAddress = endpointOverride ?: effectiveProfile?.endpointOverride?.takeIf { it.isNotBlank() } ?: bestSavedEndpoint,
+            aetherMode = aetherModeOverride ?: effectiveProfile?.aetherMode ?: prefs.selectedAetherMode,
             nat64Country = nat64Country,
             exitLocationFilter = exitLocationFilter,
-            profileJson = profile?.let { CyberHttpFactory.json.encodeToString(ProxyProfile.serializer(), it) }.orEmpty(),
+            profileJson = effectiveProfile?.let { CyberHttpFactory.json.encodeToString(ProxyProfile.serializer(), it) }.orEmpty(),
             dnsPrimary = prefs.activeDnsPrimary,
             dnsSecondary = prefs.activeDnsSecondary,
             mtu = prefs.mtu,
@@ -199,54 +358,106 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     fun startEndpointScan(deep: Boolean) {
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
-            val count = if (deep) 140 else 48
-            if (!_ipIntelligence.value.isAvailable) {
-                refreshIpIntelligence()
+            val prefs = preferences.value
+            val env = c.transportInspector.currentEnvironment()
+            _networkEnv.value = env
+
+            if (env.transportType == NetworkTransportType.OFFLINE) {
+                _scanProgress.value = ScanProgress(
+                    isScanning = false,
+                    statusMessage = "Offline — connect to Wi-Fi or Mobile Data to scan."
+                )
+                return@launch
             }
-            val transport = c.transportInspector.activeTransportLabel()
-            val fp = _ipIntelligence.value.ispFingerprint(transport)
+
+            val count = if (deep) 140 else 56
+            if (!_ipIntelligence.value.isAvailable) {
+                val intel = c.ipDetector.detectCurrentIp()
+                _ipIntelligence.value = intel
+            }
+
+            val fp = _ipIntelligence.value.ispFingerprint(env.transportKey)
             _activeIspFingerprint.value = fp
-            val ispName = _ipIntelligence.value.isp.ifBlank { fp }
+            val ispName = listOfNotNull(
+                _ipIntelligence.value.isp.takeIf { it.isNotBlank() },
+                env.transportType.name
+            ).joinToString(" • ").ifBlank { fp }
             val startedAt = System.currentTimeMillis()
-            val candidates = WarpEndpointPool.generateStratified(count = count)
+
+            // Prioritize prefixes that previously succeeded on this user's ISP & transport
+            val preferredPrefixes = recommendedForIsp.value
+                .map { it.ip.substringBeforeLast('.') }
+                .distinct()
+                .take(4)
+
+            val candidates = WarpEndpointPool.generateStratified(
+                count = count,
+                preferredPrefixes = preferredPrefixes
+            )
             val cachedWarp = c.warpEnrollment.loadCached()
             val favoritesMap = favoriteEndpoints.value.associateBy { it.id }
             val batch = mutableListOf<ScannedEndpoint>()
+            val prober = RealWarpHandshakeProber(
+                probesPerEndpoint = prefs.scannerProbesPerEndpoint,
+                timeoutMs = prefs.scannerTimeoutMs,
+                fastFailOnFirstTimeout = true
+            )
 
-            c.scanner.scan(
-                candidates = candidates,
-                ispFingerprint = fp,
-                localPrivateKeyBase64 = cachedWarp?.privateKeyBase64
-            ).collect { ev ->
-                when (ev) {
-                    is ScanEvent.Progress -> _scanProgress.value = ev.progress
-                    is ScanEvent.EndpointTested -> {
-                        val preserved = ev.endpoint.copy(isFavorite = favoritesMap.containsKey(ev.endpoint.id))
-                        batch += preserved
-                        if (batch.size >= 8) {
-                            c.database.endpointDao().upsertAll(batch.map { it.toEntity() })
-                            batch.clear()
+            try {
+                c.scanner.scan(
+                    candidates = candidates,
+                    ispFingerprint = fp,
+                    localPrivateKeyBase64 = cachedWarp?.privateKeyBase64,
+                    concurrencyOverride = prefs.scannerConcurrency,
+                    proberOverride = prober
+                ).collect { ev ->
+                    when (ev) {
+                        is ScanEvent.Progress -> _scanProgress.value = ev.progress
+                        is ScanEvent.EndpointTested -> {
+                            val preserved = ev.endpoint.copy(
+                                isFavorite = favoritesMap.containsKey(ev.endpoint.id),
+                                countryCode = _ipIntelligence.value.countryCode
+                            )
+                            batch += preserved
+                            if (batch.size >= 6) {
+                                c.database.endpointDao().upsertAll(batch.map { it.toEntity() })
+                                batch.clear()
+                            }
+                        }
+                        is ScanEvent.Completed -> {
+                            if (batch.isNotEmpty()) {
+                                c.database.endpointDao().upsertAll(batch.map { it.toEntity() })
+                                batch.clear()
+                            }
+                            val best = ev.results.firstOrNull { it.status == EndpointStatus.VERIFIED }
+                            if (best != null && preferences.value.selectedEndpointAddress.isBlank()) {
+                                c.preferences.setSelectedEndpointAddress(best.address)
+                            }
+                            val summary = ScanSessionSummary(
+                                id = UUID.randomUUID().toString(),
+                                startedAtEpochMs = startedAt,
+                                completedAtEpochMs = System.currentTimeMillis(),
+                                ispFingerprint = fp,
+                                ispDisplayName = ispName,
+                                totalTested = ev.results.size,
+                                verifiedCount = ev.results.count { it.status == EndpointStatus.VERIFIED },
+                                bestEndpointAddress = best?.address,
+                                bestLatencyMs = best?.medianLatencyMs,
+                                bestScore = best?.qualityScore
+                            )
+                            c.database.scanSessionDao().insert(summary.toEntity())
+                            _scanProgress.value = _scanProgress.value.copy(isScanning = false)
                         }
                     }
-                    is ScanEvent.Completed -> {
-                        if (batch.isNotEmpty()) {
-                            c.database.endpointDao().upsertAll(batch.map { it.toEntity() })
-                            batch.clear()
-                        }
-                        val best = ev.results.firstOrNull { it.status == EndpointStatus.VERIFIED }
-                        val summary = ScanSessionSummary(
-                            id = UUID.randomUUID().toString(),
-                            startedAtEpochMs = startedAt,
-                            completedAtEpochMs = System.currentTimeMillis(),
-                            ispFingerprint = fp,
-                            ispDisplayName = ispName,
-                            totalTested = ev.results.size,
-                            verifiedCount = ev.results.count { it.status == EndpointStatus.VERIFIED },
-                            bestEndpointAddress = best?.address,
-                            bestLatencyMs = best?.medianLatencyMs,
-                            bestScore = best?.qualityScore
-                        )
-                        c.database.scanSessionDao().insert(summary.toEntity())
+                }
+            } finally {
+                // Flush any partial scan results safely if user tapped STOP SCAN mid-way
+                withContext(NonCancellable) {
+                    if (batch.isNotEmpty()) {
+                        c.database.endpointDao().upsertAll(batch.map { it.toEntity() })
+                        batch.clear()
+                    }
+                    if (_scanProgress.value.isScanning) {
                         _scanProgress.value = _scanProgress.value.copy(isScanning = false)
                     }
                 }
@@ -270,7 +481,17 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { c.preferences.setSelectedEndpointAddress(address) }
     }
 
-    // ------------------------------------------------------------------ Profiles (Aether / sing-box / WG)
+    // ------------------------------------------------------------------ Profiles (sing-box & WireGuard)
+
+    fun saveValidatedProfile(profile: ProxyProfile) {
+        viewModelScope.launch {
+            c.database.proxyProfileDao().upsert(profile.toEntity())
+            if (profile.engineType == VpnEngineType.SING_BOX) {
+                c.preferences.setActiveSingBoxProfileId(profile.id)
+            }
+            _profileFeedback.value = "Saved profile: ${profile.name} (${profile.protocol.name})"
+        }
+    }
 
     fun importProfile(name: String, rawConfig: String) {
         viewModelScope.launch {
@@ -278,6 +499,9 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                 is ConfigParseResult.Error -> _profileFeedback.value = parsed.message
                 is ConfigParseResult.Ok -> {
                     c.database.proxyProfileDao().upsert(parsed.value.toEntity())
+                    if (parsed.value.engineType == VpnEngineType.SING_BOX) {
+                        c.preferences.setActiveSingBoxProfileId(parsed.value.id)
+                    }
                     _profileFeedback.value = "Saved profile: ${parsed.value.name} (${parsed.value.protocol.name})"
                 }
             }
@@ -301,31 +525,39 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setActiveSingBoxProfile(profileId: String) {
+        viewModelScope.launch {
+            c.preferences.setActiveSingBoxProfileId(profileId)
+        }
+    }
+
     fun deleteProfile(id: String) {
-        viewModelScope.launch { c.database.proxyProfileDao().deleteById(id) }
+        viewModelScope.launch {
+            c.database.proxyProfileDao().deleteById(id)
+            if (preferences.value.activeSingBoxProfileId == id) {
+                c.preferences.setActiveSingBoxProfileId("")
+            }
+            _profileFeedback.value = "Profile deleted."
+        }
     }
 
     fun testProfileLatency(profile: ProxyProfile) {
         viewModelScope.launch {
-            val ms = withContext(Dispatchers.IO) {
-                val start = System.nanoTime()
-                runCatching {
-                    Socket().use { s ->
-                        s.connect(InetSocketAddress(profile.host, profile.port), 4_000)
-                    }
-                    ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
-                }.getOrNull()
-            }
-            c.database.proxyProfileDao().updateLatency(profile.id, ms)
-            _profileFeedback.value = if (ms != null) {
-                "${profile.name}: TCP reachable in ${ms}ms"
+            val res = c.pingTester.measureTcp(
+                host = profile.host,
+                port = profile.port,
+                targetLabel = profile.name
+            )
+            c.database.proxyProfileDao().updateLatency(profile.id, res.latencyMs)
+            _profileFeedback.value = if (res.status == PingTestStatus.SUCCESS) {
+                "${profile.name}: TCP reachable in ${res.latencyMs}ms"
             } else {
-                "${profile.name}: TCP connection to ${profile.host}:${profile.port} timed out"
+                "${profile.name}: ${res.errorMessage ?: "TCP timed out"}"
             }
         }
     }
 
-    // ------------------------------------------------------------------ Tor Proxy-Only Mode & Controls
+    // ------------------------------------------------------------------ Tor Controls
 
     fun startTorProxyOnly() {
         torProxyJob?.cancel()
@@ -479,7 +711,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         _cloudflareState.value = _cloudflareState.value.copy(analyzedDiagnostic = report)
     }
 
-    // ------------------------------------------------------------------ AI Connectivity Diagnostics
+    // ------------------------------------------------------------------ AI & Connection Diagnostics
 
     fun runAllAiConnectivityTests() {
         viewModelScope.launch {
@@ -590,7 +822,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         _adminState.value = AdminUiState(statusMessage = "Signed out.")
     }
 
-    // ------------------------------------------------------------------ Settings & Preferences
+    // ------------------------------------------------------------------ Settings, Cache & Updates
 
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
@@ -602,11 +834,17 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { c.preferences.setThemeMode(mode) }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { c.preferences.setDynamicColor(enabled) }
     fun setAutoReconnect(enabled: Boolean) = viewModelScope.launch { c.preferences.setAutoReconnect(enabled) }
+    fun setAutoConnectOnLaunch(enabled: Boolean) = viewModelScope.launch { c.preferences.setAutoConnectOnLaunch(enabled) }
+    fun setAutoScanOnNetworkChange(enabled: Boolean) = viewModelScope.launch { c.preferences.setAutoScanOnNetworkChange(enabled) }
     fun setEnableIpv6(enabled: Boolean) = viewModelScope.launch { c.preferences.setEnableIpv6(enabled) }
+    fun setMtu(mtu: Int) = viewModelScope.launch { c.preferences.setMtu(mtu) }
     fun setDnsPreset(preset: DnsPreset) = viewModelScope.launch { c.preferences.setDnsPreset(preset) }
     fun setCustomDns(p: String, s: String) = viewModelScope.launch { c.preferences.setCustomDns(p, s) }
     fun setSplitTunnelMode(mode: SplitTunnelMode) = viewModelScope.launch {
         c.preferences.setSplitTunnel(mode, preferences.value.splitTunnelPackages)
+    }
+    fun setScannerConfig(timeoutMs: Int, concurrency: Int, probes: Int) = viewModelScope.launch {
+        c.preferences.setScannerConfig(timeoutMs, concurrency, probes)
     }
     fun setNotificationsEnabled(enabled: Boolean) = viewModelScope.launch { c.preferences.setNotificationsEnabled(enabled) }
     fun setPrivacyMinimalLogs(enabled: Boolean) = viewModelScope.launch { c.preferences.setPrivacyMinimalLogs(enabled) }
@@ -616,9 +854,73 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     fun setTorVpnMode(vpnMode: Boolean) = viewModelScope.launch { c.preferences.setTorVpnMode(vpnMode) }
     fun setTorAutoRetry(enabled: Boolean) = viewModelScope.launch { c.preferences.setTorAutoRetry(enabled) }
 
+    fun resetWarpIdentity() {
+        c.vault.removeSecret(KeystoreSecureVault.KEY_WARP_ACCOUNT_JSON)
+        _profileFeedback.value = "Cached WARP keys cleared. A fresh identity will enroll on next connect."
+    }
+
+    fun clearCache() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.endpointDao().clearNonFavorites()
+            c.database.scanSessionDao().clearAll()
+            runCatching {
+                File(app.cacheDir, "cybermux_tmp").deleteRecursively()
+                app.cacheDir.listFiles()?.forEach { f ->
+                    if (f.name.endsWith(".json") || f.name.endsWith(".yaml")) f.delete()
+                }
+            }
+            _settingsFeedback.value = "Scan cache and temporary engine files cleared."
+        }
+    }
+
+    fun resetPreferences() {
+        viewModelScope.launch {
+            c.preferences.resetToDefaults(keepOnboarding = true)
+            _settingsFeedback.value = "Preferences reset to defaults."
+        }
+    }
+
     fun clearEncryptedVault() {
         c.vault.clearAll()
         _cloudflareState.value = CloudflareUiState()
         _adminState.value = AdminUiState()
+        _settingsFeedback.value = "Encrypted vault wiped."
+    }
+
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            _isCheckingUpdates.value = true
+            _updateStatus.value = "Checking latest CyberMux release…"
+            val status = withContext(Dispatchers.IO) {
+                runCatching {
+                    val req = Request.Builder()
+                        .url("https://api.github.com/repos/arjeyproject/CyberMux/releases/latest")
+                        .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "CyberMux/${BuildConfig.VERSION_NAME}")
+                        .get()
+                        .build()
+                    c.httpClient.newCall(req).execute().use { resp ->
+                        when (resp.code) {
+                            200 -> {
+                                val body = resp.body?.string().orEmpty()
+                                val tag = CyberHttpFactory.json.parseToJsonElement(body).jsonObject["tag_name"]
+                                    ?.jsonPrimitive?.contentOrNull.orEmpty()
+                                if (tag.isNotBlank() && tag.removePrefix("v") != BuildConfig.VERSION_NAME) {
+                                    "Update available: $tag (installed: v${BuildConfig.VERSION_NAME})"
+                                } else {
+                                    "You are running the latest version (v${BuildConfig.VERSION_NAME})."
+                                }
+                            }
+                            404 -> "Installed v${BuildConfig.VERSION_NAME}. Follow @Cyber_Mux on Telegram or @CyberMux on YouTube for release updates."
+                            else -> "Update check unavailable (HTTP ${resp.code})."
+                        }
+                    }
+                }.getOrElse {
+                    "Update check failed — check internet connection."
+                }
+            }
+            _updateStatus.value = status
+            _isCheckingUpdates.value = false
+        }
     }
 }

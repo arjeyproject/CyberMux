@@ -13,15 +13,15 @@
                 android:startX="0"
                 android:startY="0"
                 android:type="linear">
-                <item android:color="#FF070E1F" android:offset="0.0" />
-                <item android:color="#FF0E1D3B" android:offset="0.55" />
-                <item android:color="#FF09142B" android:offset="1.0" />
+                <item android:color="#FF09090B" android:offset="0.0" />
+                <item android:color="#FF141418" android:offset="0.55" />
+                <item android:color="#FF0A0A0D" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
     <!-- Subtle cyber circuit grid lines -->
     <path
         android:pathData="M0,27 L108,27 M0,54 L108,54 M0,81 L108,81 M27,0 L27,108 M54,0 L54,108 M81,0 L81,108"
-        android:strokeColor="#1400E5FF"
+        android:strokeColor="#14FF6B1A"
         android:strokeWidth="0.7" />
 </vector>

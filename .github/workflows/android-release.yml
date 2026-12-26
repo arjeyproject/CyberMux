@@ -105,6 +105,7 @@ jobs:
             base="$(basename "$apk")"
             cp "$apk" "release-dist/${base/#app-/CyberMux-${{ steps.meta.outputs.version }}-}"
           done
+          cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk "release-dist/CyberMux-${{ steps.meta.outputs.version }}-arm64-v8a-debug.apk" || true
           cp app/build/outputs/apk/debug/app-universal-debug.apk "release-dist/CyberMux-${{ steps.meta.outputs.version }}-universal-debug.apk" || true
           (cd release-dist && sha256sum *.apk > SHA256SUMS.txt)
           cat release-dist/SHA256SUMS.txt
@@ -124,8 +125,8 @@ jobs:
           body: |
             ## CyberMux ${{ steps.meta.outputs.tag }}
 
-            - **Signing status:** ${{ steps.signing.outputs.signed == 'true' && 'Signed with repository release keystore' || 'Unsigned release APKs (configure CYBERMUX_KEYSTORE_BASE64 / PASSWORD / ALIAS secrets for signed production release; debug universal APK also included for sideload testing)' }}
-            - **Included verified engines:** Pure-Kotlin WARP WireGuard (Noise IKpsk2) + official WireGuard Android Tunnel, CluvexStudio Aether Core v2.5.0 (MASQUE H3/H2/Gool/MiM), SagerNet sing-box v1.14.11, Guardian Project tor-android 0.4.9.5, and MIT hev-socks5-tunnel v2.21.0.
+            - **Signing status:** ${{ steps.signing.outputs.signed == 'true' && 'Signed with repository release keystore (V1/V2/V3 verified)' || 'Unsigned release APKs (configure CYBERMUX_KEYSTORE_BASE64 / PASSWORD / ALIAS secrets for signed production release; debug-signed arm64-v8a & universal APKs also included for direct sideloading)' }}
+            - **Included verified engines:** Pure-Kotlin WARP WireGuard (Noise IKpsk2), CluvexStudio Aether Core v2.5.0 (MASQUE H3/H2/Gool/MiM), SagerNet sing-box v1.14.11, Guardian Project tor-android 0.4.9.5, and MIT hev-socks5-tunnel v2.21.0.
             - **Verification:** Verify downloads against `SHA256SUMS.txt`.
           files: |
             release-dist/*.apk

@@ -1,5 +1,6 @@
 package com.cybermux.feature.settings
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,15 +12,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteForever
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -29,17 +34,18 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.cybermux.core.designsystem.CyberMuxLogoMark
+import com.cybermux.core.designsystem.CyberIcons
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
-import com.cybermux.core.designsystem.YouTubeChannelCard
+import com.cybermux.core.designsystem.SettingsNavRow
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.LocalCyberStrings
 import com.cybermux.core.model.AppLanguage
@@ -53,50 +59,66 @@ import com.cybermux.core.model.SplitTunnelMode
 fun SettingsScreen(
     preferences: AppPreferences,
     appVersionName: String,
+    singBoxProfileCount: Int,
+    wireGuardProfileCount: Int,
+    updateStatusMessage: String?,
+    isCheckingUpdates: Boolean,
+    settingsFeedback: String?,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectTheme: (AppThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
+    onToggleNotifications: (Boolean) -> Unit,
+    onToggleAutoConnectLaunch: (Boolean) -> Unit,
+    onToggleAutoScanNetwork: (Boolean) -> Unit,
     onToggleAutoReconnect: (Boolean) -> Unit,
     onToggleIpv6: (Boolean) -> Unit,
     onSelectDnsPreset: (DnsPreset) -> Unit,
     onSaveCustomDns: (String, String) -> Unit,
     onSelectSplitTunnelMode: (SplitTunnelMode) -> Unit,
-    onToggleNotifications: (Boolean) -> Unit,
+    onSaveScannerConfig: (timeoutMs: Int, concurrency: Int, probes: Int) -> Unit,
     onToggleMinimalLogs: (Boolean) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
+    onOpenAetherSettings: () -> Unit,
+    onOpenSingBoxImporter: () -> Unit,
+    onOpenWarpWgSettings: () -> Unit,
+    onOpenTorSettings: () -> Unit,
+    onOpenCleanIpScanner: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onOpenCloudflareManager: () -> Unit,
+    onClearCache: () -> Unit,
+    onResetPreferences: () -> Unit,
     onClearVaultSecrets: () -> Unit,
-    onOpenYouTubeSubscribe: () -> Unit,
-    onOpenYouTubeChannel: () -> Unit,
-    onOpenAdminConsole: () -> Unit,
+    onCheckForUpdates: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
     val cyber = LocalCyberColors.current
 
+    var expandDns by rememberSaveable { mutableStateOf(false) }
+    var expandScannerPrefs by rememberSaveable { mutableStateOf(false) }
+    var expandConnectionPrefs by rememberSaveable { mutableStateOf(false) }
+
     var customDns1 by remember(preferences.customDnsPrimary) { mutableStateOf(preferences.customDnsPrimary) }
     var customDns2 by remember(preferences.customDnsSecondary) { mutableStateOf(preferences.customDnsSecondary) }
-    var showLicensesDialog by remember { mutableStateOf(false) }
-    var showWipeConfirm by remember { mutableStateOf(false) }
-    var aboutTapCount by remember { mutableIntStateOf(0) }
 
-    if (showLicensesDialog) {
+    var showResetConfirm by remember { mutableStateOf(false) }
+    var showWipeConfirm by remember { mutableStateOf(false) }
+
+    if (showResetConfirm) {
         AlertDialog(
-            onDismissRequest = { showLicensesDialog = false },
-            title = { Text(strings.settingsLicenses) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("CyberMux — GNU AGPLv3", style = MaterialTheme.typography.titleSmall, color = cyber.accentCyan)
-                    Text("• Internal WireGuard Noise_IKpsk2 Scanner Core (MIT — full notices in THIRD_PARTY_NOTICES.md)", style = MaterialTheme.typography.bodySmall)
-                    Text("• CluvexStudio Aether Core v2.5.0 (GNU AGPLv3) — MASQUE H3/H2, WARP, Gool, MiM", style = MaterialTheme.typography.bodySmall)
-                    Text("• SagerNet sing-box v1.14.11 (GPLv3) — Universal proxy engine (independent, non-affiliated)", style = MaterialTheme.typography.bodySmall)
-                    Text("• heiher hev-socks5-tunnel v2.21.0 (MIT) — Native Android TUN-to-SOCKS5 bridge", style = MaterialTheme.typography.bodySmall)
-                    Text("• WireGuard Android Tunnel (Apache 2.0) — Official WireGuard config support", style = MaterialTheme.typography.bodySmall)
-                    Text("• Guardian Project tor-android 0.4.9.5 (BSD-3-Clause) — Official Tor Android binary", style = MaterialTheme.typography.bodySmall)
-                    Text("• BouncyCastle (MIT), OkHttp (Apache 2.0), Jetpack Compose & AndroidX (Apache 2.0)", style = MaterialTheme.typography.bodySmall)
-                }
-            },
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text(strings.settingsResetPreferences) },
+            text = { Text("Reset theme, DNS, scanner, and connection preferences to defaults? Your saved VPN profiles will stay intact.") },
             confirmButton = {
-                TextButton(onClick = { showLicensesDialog = false }) { Text(strings.closeAction) }
+                Button(
+                    onClick = {
+                        onResetPreferences()
+                        showResetConfirm = false
+                    }
+                ) { Text(strings.settingsResetPreferences) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) { Text(strings.cancelAction) }
             }
         )
     }
@@ -130,9 +152,21 @@ fun SettingsScreen(
             Text(strings.settingsTitle, style = MaterialTheme.typography.headlineSmall)
         }
 
-        // Language & Theme Personalization
-        item(key = "appearance") {
+        if (!settingsFeedback.isNullOrBlank()) {
+            item(key = "feedback") {
+                GlassCard(accentBorder = cyber.connected.copy(alpha = 0.5f), contentPadding = PaddingValues(12.dp)) {
+                    Text(settingsFeedback, style = MaterialTheme.typography.bodySmall, color = cyber.connected)
+                }
+            }
+        }
+
+        // ============================================================ 1. GENERAL
+        item(key = "section_general_label") {
+            SectionGroupHeader(strings.settingsSectionGeneral)
+        }
+        item(key = "section_general_card") {
             GlassCard {
+                // Language
                 Text(strings.settingsLanguage, style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -144,10 +178,18 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = cyber.cardBorder)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Theme (Black+Orange Dark / White+Bubblegum Green Light / System)
                 Text(strings.settingsTheme, style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     listOf(
                         AppThemeMode.DARK to strings.settingsThemeDark,
                         AppThemeMode.LIGHT to strings.settingsThemeLight,
@@ -160,164 +202,341 @@ fun SettingsScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+
+                Spacer(modifier = Modifier.height(6.dp))
                 SettingToggleRow(
                     label = strings.settingsDynamicColor,
                     checked = preferences.dynamicColor,
                     onCheckedChange = onToggleDynamicColor
                 )
-            }
-        }
-
-        // Connection, DNS, Split Tunnel & Kill Switch
-        item(key = "connection") {
-            GlassCard {
-                SettingToggleRow(
-                    label = strings.settingsAutoReconnect,
-                    checked = preferences.autoReconnect,
-                    onCheckedChange = onToggleAutoReconnect
-                )
-                SettingToggleRow(
-                    label = strings.settingsIpv6,
-                    checked = preferences.enableIpv6,
-                    onCheckedChange = onToggleIpv6
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(strings.settingsDns, style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    DnsPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = preferences.dnsPreset == preset,
-                            onClick = { onSelectDnsPreset(preset) },
-                            label = { Text(preset.displayName) }
-                        )
-                    }
-                }
-                if (preferences.dnsPreset == DnsPreset.CUSTOM) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = customDns1,
-                            onValueChange = { customDns1 = it },
-                            label = { Text("Primary DNS") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = customDns2,
-                            onValueChange = { customDns2 = it },
-                            label = { Text("Secondary DNS") },
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedButton(onClick = { onSaveCustomDns(customDns1, customDns2) }) {
-                        Text(strings.saveAction)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(strings.settingsSplitTunnel, style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SplitTunnelMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = preferences.splitTunnelMode == mode,
-                            onClick = { onSelectSplitTunnelMode(mode) },
-                            label = { Text(mode.name.replace('_', ' ')) }
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = onOpenSystemVpnSettings,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Security, contentDescription = null)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("  ${strings.settingsKillSwitchAction}")
-                }
-            }
-        }
-
-        // Notifications & Privacy
-        item(key = "privacy") {
-            GlassCard {
                 SettingToggleRow(
                     label = strings.settingsNotifications,
                     checked = preferences.notificationsEnabled,
                     onCheckedChange = onToggleNotifications
                 )
                 SettingToggleRow(
+                    label = strings.settingsAutoConnectLaunch,
+                    checked = preferences.autoConnectOnLaunch,
+                    onCheckedChange = onToggleAutoConnectLaunch
+                )
+                SettingToggleRow(
+                    label = strings.settingsAutoScanNetwork,
+                    checked = preferences.autoScanOnNetworkChange,
+                    onCheckedChange = onToggleAutoScanNetwork
+                )
+
+                HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
+
+                // Expandable Connection Preferences
+                ExpandableRowHeader(
+                    title = "${strings.settingsAutoReconnect} / ${strings.settingsSplitTunnel}",
+                    expanded = expandConnectionPrefs,
+                    onToggle = { expandConnectionPrefs = !expandConnectionPrefs }
+                )
+                AnimatedVisibility(visible = expandConnectionPrefs) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                        SettingToggleRow(
+                            label = strings.settingsAutoReconnect,
+                            checked = preferences.autoReconnect,
+                            onCheckedChange = onToggleAutoReconnect
+                        )
+                        SettingToggleRow(
+                            label = strings.settingsIpv6,
+                            checked = preferences.enableIpv6,
+                            onCheckedChange = onToggleIpv6
+                        )
+                        Text(strings.settingsSplitTunnel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SplitTunnelMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = preferences.splitTunnelMode == mode,
+                                    onClick = { onSelectSplitTunnelMode(mode) },
+                                    label = { Text(mode.name.replace('_', ' ')) }
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenSystemVpnSettings,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(CyberIcons.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.settingsKillSwitchAction)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ============================================================ 2. VPN ENGINES
+        item(key = "section_engines_label") {
+            SectionGroupHeader(strings.settingsSectionEngines)
+        }
+        item(key = "section_engines_card") {
+            GlassCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                SettingsNavRow(
+                    icon = CyberIcons.Layers,
+                    title = strings.singboxTitle,
+                    subtitle = strings.singboxSubtitle,
+                    badge = if (singBoxProfileCount > 0) "$singBoxProfileCount" else null,
+                    onClick = onOpenSingBoxImporter
+                )
+                HorizontalDivider(color = cyber.cardBorder)
+                SettingsNavRow(
+                    icon = CyberIcons.Hub,
+                    title = strings.aetherTitle,
+                    subtitle = preferences.selectedAetherMode.displayName,
+                    badge = "v2.5.0",
+                    onClick = onOpenAetherSettings
+                )
+                HorizontalDivider(color = cyber.cardBorder)
+                SettingsNavRow(
+                    icon = CyberIcons.Shield,
+                    title = strings.warpWgTitle,
+                    subtitle = strings.warpWgSubtitle,
+                    badge = if (wireGuardProfileCount > 0) "$wireGuardProfileCount" else "MTU ${preferences.mtu}",
+                    onClick = onOpenWarpWgSettings
+                )
+                HorizontalDivider(color = cyber.cardBorder)
+                SettingsNavRow(
+                    icon = CyberIcons.Globe,
+                    title = strings.torTitle,
+                    subtitle = strings.torSubtitle,
+                    badge = if (preferences.torVpnMode) "VPN" else "SOCKS5",
+                    onClick = onOpenTorSettings
+                )
+            }
+        }
+
+        // ============================================================ 3. ADVANCED NETWORK
+        item(key = "section_advanced_label") {
+            SectionGroupHeader(strings.settingsSectionAdvanced)
+        }
+        item(key = "section_advanced_card") {
+            GlassCard {
+                // DNS Configuration (expandable)
+                ExpandableRowHeader(
+                    title = "${strings.settingsDns} (${preferences.dnsPreset.displayName})",
+                    expanded = expandDns,
+                    onToggle = { expandDns = !expandDns }
+                )
+                AnimatedVisibility(visible = expandDns) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            DnsPreset.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = preferences.dnsPreset == preset,
+                                    onClick = { onSelectDnsPreset(preset) },
+                                    label = { Text(preset.displayName) }
+                                )
+                            }
+                        }
+                        if (preferences.dnsPreset == DnsPreset.CUSTOM) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = customDns1,
+                                    onValueChange = { customDns1 = it },
+                                    label = { Text("Primary") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = customDns2,
+                                    onValueChange = { customDns2 = it },
+                                    label = { Text("Secondary") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Button(onClick = { onSaveCustomDns(customDns1, customDns2) }, shape = RoundedCornerShape(10.dp)) {
+                                Text(strings.saveAction)
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
+
+                // Scanner Timeout & Concurrency Preferences (expandable)
+                ExpandableRowHeader(
+                    title = "${strings.scanTimeoutLabel}: ${preferences.scannerTimeoutMs}ms • ${preferences.scannerConcurrency}x",
+                    expanded = expandScannerPrefs,
+                    onToggle = { expandScannerPrefs = !expandScannerPrefs }
+                )
+                AnimatedVisibility(visible = expandScannerPrefs) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp, bottom = 6.dp)) {
+                        Text(strings.scanTimeoutLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(800, 1200, 1800, 2500).forEach { timeout ->
+                                FilterChip(
+                                    selected = preferences.scannerTimeoutMs == timeout,
+                                    onClick = { onSaveScannerConfig(timeout, preferences.scannerConcurrency, preferences.scannerProbesPerEndpoint) },
+                                    label = { Text("${timeout}ms") }
+                                )
+                            }
+                        }
+                        Text(strings.scanConcurrencyLabel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(10, 16, 20, 32).forEach { conc ->
+                                FilterChip(
+                                    selected = preferences.scannerConcurrency == conc,
+                                    onClick = { onSaveScannerConfig(preferences.scannerTimeoutMs, conc, preferences.scannerProbesPerEndpoint) },
+                                    label = { Text("${conc} parallel") }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
+
+                SettingsNavRow(
+                    icon = CyberIcons.Radar,
+                    title = strings.scannerTitle,
+                    subtitle = strings.scannerSubtitle,
+                    onClick = onOpenCleanIpScanner
+                )
+                HorizontalDivider(color = cyber.cardBorder)
+                SettingsNavRow(
+                    icon = CyberIcons.Sparkle,
+                    title = strings.openAiDiagnosticsAction,
+                    subtitle = strings.aiSubtitle,
+                    onClick = onOpenDiagnostics
+                )
+                HorizontalDivider(color = cyber.cardBorder)
+                SettingsNavRow(
+                    icon = CyberIcons.Cloud,
+                    title = strings.cfTitle,
+                    subtitle = strings.cfSubtitle,
+                    onClick = onOpenCloudflareManager
+                )
+                HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
+                SettingToggleRow(
                     label = strings.settingsPrivacyLogs,
                     checked = preferences.privacyMinimalLogs,
                     onCheckedChange = onToggleMinimalLogs
                 )
+            }
+        }
+
+        // ============================================================ 4. APPLICATION
+        item(key = "section_app_label") {
+            SectionGroupHeader(strings.settingsSectionApplication)
+        }
+        item(key = "section_app_card") {
+            GlassCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(strings.appName, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "${strings.settingsVersionTapHint}: ${AppLocaleManager.ltrIsolate("v$appVersionName")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cyber.accentPrimary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onCheckForUpdates,
+                        enabled = !isCheckingUpdates,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(strings.settingsCheckUpdates, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                if (!updateStatusMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = updateStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = cyber.cardBorder)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onClearCache,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(strings.settingsClearCache, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { showResetConfirm = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(strings.settingsResetPreferences, maxLines = 1)
+                    }
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { showWipeConfirm = true },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = cyber.error)
-                    Text("  ${strings.settingsClearSecrets}", color = cyber.error)
+                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = cyber.error, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.settingsClearSecrets, color = cyber.error)
                 }
             }
         }
+    }
+}
 
-        // YouTube Card
-        item(key = "youtube") {
-            YouTubeChannelCard(
-                onSubscribeClick = onOpenYouTubeSubscribe,
-                onOpenChannelClick = onOpenYouTubeChannel
-            )
-        }
+@Composable
+private fun SectionGroupHeader(title: String) {
+    Text(
+        text = title.uppercase(),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = LocalCyberColors.current.accentPrimary,
+        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+    )
+}
 
-        // About & Open-Source Licenses (7 taps on version opens hidden owner Admin auth screen)
-        item(key = "about") {
-            GlassCard(
-                modifier = Modifier.clickable {
-                    aboutTapCount++
-                    if (aboutTapCount >= 7) {
-                        aboutTapCount = 0
-                        onOpenAdminConsole()
-                    }
-                }
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    CyberMuxLogoMark(size = 44.dp)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(strings.settingsAbout, style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "${strings.settingsVersionTapHint}: ${AppLocaleManager.ltrIsolate(appVersionName)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cyber.accentCyan
-                        )
-                        Text(
-                            text = "youtube.com/@CyberMux • GNU AGPLv3",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = { showLicensesDialog = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Description, contentDescription = null)
-                    Text("  ${strings.settingsLicenses}")
-                }
-            }
-        }
+@Composable
+private fun ExpandableRowHeader(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = if (expanded) "▲" else "▼",
+            style = MaterialTheme.typography.labelSmall,
+            color = LocalCyberColors.current.accentPrimary
+        )
     }
 }
 

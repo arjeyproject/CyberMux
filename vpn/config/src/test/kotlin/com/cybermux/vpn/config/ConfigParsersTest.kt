@@ -108,4 +108,58 @@ class ConfigParsersTest {
         assertTrue(yaml.contains("port: 9050"))
         assertTrue(yaml.contains("udp: 'tcp'"))
     }
+
+    @Test
+    fun singBoxValidator_validatesSchemaDetectsDeprecatedAndPreservesUserJson() {
+        val validJson = """
+            {
+              "dns": { "servers": [{ "tag": "dns-cf", "type": "https", "server": "1.1.1.1" }] },
+              "outbounds": [
+                {
+                  "type": "vless",
+                  "tag": "proxy",
+                  "server": "edge.example.com",
+                  "server_port": 443,
+                  "uuid": "11111111-2222-3333-4444-555555555555",
+                  "tls": { "enabled": true, "server_name": "edge.example.com" }
+                },
+                { "type": "direct", "tag": "direct" }
+              ],
+              "route": { "final": "proxy" }
+            }
+        """.trimIndent()
+
+        val report = SingBoxConfigValidator.validateAndInspect(validJson, customName = "My VLESS JSON")
+        assertTrue(report.isValid)
+        assertEquals("edge.example.com", report.preview?.serverHost)
+        assertEquals(443, report.preview?.serverPort)
+        assertEquals(2, report.preview?.outboundCount)
+        assertEquals(validJson, report.profile?.rawConfig)
+
+        // Runtime generation must preserve user dns & route sections verbatim
+        val runtime = SingBoxConfigGenerator.buildConfigJson(report.profile!!, socksPort = 2080)
+        assertTrue(runtime is ConfigParseResult.Ok)
+        val runtimeJson = (runtime as ConfigParseResult.Ok).value
+        assertTrue(runtimeJson.contains("\"dns-cf\""))
+        assertTrue(runtimeJson.contains("\"route\""))
+
+        // Malformed JSON rejected clearly
+        val badSyntax = SingBoxConfigValidator.validateAndInspect("{ not-valid-json")
+        assertFalse(badSyntax.isValid)
+        assertTrue(badSyntax.errors.first().contains("syntax", ignoreCase = true))
+
+        // Unsupported outbound type rejected clearly
+        val unsupported = SingBoxConfigValidator.validateAndInspect(
+            """{"outbounds":[{"type":"fakeproto","tag":"p","server":"a.com","server_port":443}]}"""
+        )
+        assertFalse(unsupported.isValid)
+        assertTrue(unsupported.errors.any { it.contains("Unsupported outbound type") })
+
+        // Deprecated geoip warning detected cleanly
+        val legacyRoute = SingBoxConfigValidator.validateAndInspect(
+            """{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"geoip":{"path":"x"}}}"""
+        )
+        assertTrue(legacyRoute.isValid)
+        assertTrue(legacyRoute.warnings.any { it.contains("geoip") })
+    }
 }

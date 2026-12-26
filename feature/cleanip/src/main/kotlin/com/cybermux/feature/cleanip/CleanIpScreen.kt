@@ -1,5 +1,6 @@
 package com.cybermux.feature.cleanip
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,16 +10,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,15 +36,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.cybermux.core.designsystem.CyberIcons
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.StatusPill
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.LocalCyberStrings
+import com.cybermux.core.model.CountryFlagHelper
 import com.cybermux.core.model.EndpointStatus
 import com.cybermux.core.model.IpIntelligence
+import com.cybermux.core.model.NetworkEnvironmentInfo
+import com.cybermux.core.model.NetworkTransportType
 import com.cybermux.core.model.ScanProgress
 import com.cybermux.core.model.ScanSessionSummary
 import com.cybermux.core.model.ScannedEndpoint
@@ -55,6 +61,7 @@ import java.util.Locale
 fun CleanIpScreen(
     scanProgress: ScanProgress,
     ipIntelligence: IpIntelligence,
+    networkEnv: NetworkEnvironmentInfo,
     activeIspFingerprint: String,
     allEndpoints: List<ScannedEndpoint>,
     recommendedForIsp: List<ScannedEndpoint>,
@@ -65,7 +72,9 @@ fun CleanIpScreen(
     onStartDeepScan: () -> Unit,
     onStopScan: () -> Unit,
     onToggleFavorite: (ScannedEndpoint) -> Unit,
+    onPingEndpoint: (ScannedEndpoint) -> Unit,
     onUseAndConnect: (ScannedEndpoint) -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -73,7 +82,6 @@ fun CleanIpScreen(
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
 
     val sections = listOf(
-        strings.tabScanEndpoints,
         strings.tabBestEndpoint,
         strings.tabRecommendedIsp,
         strings.tabAllEndpoints,
@@ -84,39 +92,94 @@ fun CleanIpScreen(
 
     val bestEndpoint = recommendedForIsp.firstOrNull()
         ?: allEndpoints.firstOrNull { it.status == EndpointStatus.VERIFIED }
-    val recentResults = allEndpoints.sortedByDescending { it.lastTestedEpochMs }.take(25)
+    val recentResults = allEndpoints.sortedByDescending { it.lastTestedEpochMs }.take(30)
+    val latestTimestamp = scanHistory.firstOrNull()?.completedAtEpochMs
+        ?: recentResults.firstOrNull()?.lastTestedEpochMs
+
+    val (netIcon, netLabel) = when (networkEnv.transportType) {
+        NetworkTransportType.WIFI -> CyberIcons.Wifi to strings.networkWifiLabel
+        NetworkTransportType.CELLULAR -> CyberIcons.SignalCellular to strings.networkCellularLabel
+        NetworkTransportType.ETHERNET -> CyberIcons.Hub to strings.networkEthernetLabel
+        NetworkTransportType.OTHER -> CyberIcons.Globe to strings.networkWifiLabel
+        NetworkTransportType.OFFLINE -> CyberIcons.Globe to strings.networkOfflineLabel
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "title") {
-            Column {
-                Text(strings.scannerTitle, style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    strings.scannerSubtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        // Top Header with Back navigation
+        item(key = "top_bar") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.closeAction)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.scannerTitle, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        strings.scannerSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
-        // ISP-aware Context & Scan Controls
+        // Network Environment & Start/Stop Scan Controls
         item(key = "controls") {
-            GlassCard(accentBorder = cyber.accentCyan.copy(alpha = 0.4f)) {
+            GlassCard(accentBorder = cyber.accentPrimary.copy(alpha = 0.35f)) {
+                val flag = CountryFlagHelper.toFlagEmoji(ipIntelligence.countryCode)
+                val countryText = listOfNotNull(
+                    flag.takeIf { it.isNotBlank() },
+                    ipIntelligence.countryName.takeIf { it.isNotBlank() } ?: ipIntelligence.countryCode.takeIf { it.isNotBlank() }
+                ).joinToString(" ")
                 val ispDisplay = listOfNotNull(
                     ipIntelligence.isp.takeIf { it.isNotBlank() },
-                    ipIntelligence.asn.takeIf { it.isNotBlank() },
-                    ipIntelligence.countryCode.takeIf { it.isNotBlank() }
+                    ipIntelligence.asn.takeIf { it.isNotBlank() }
                 ).joinToString(" • ").ifBlank { activeIspFingerprint }
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = cyber.cardSecondary,
+                        border = BorderStroke(1.dp, cyber.cardBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(netIcon, contentDescription = null, tint = cyber.accentPrimary, modifier = Modifier.size(14.dp))
+                            Text(netLabel, style = MaterialTheme.typography.labelSmall, color = cyber.accentPrimary)
+                        }
+                    }
+                    if (countryText.isNotBlank()) {
+                        Text(countryText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "${strings.ispLabel}: ${AppLocaleManager.ltrIsolate(ispDisplay)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cyber.accentCyan
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                if (latestTimestamp != null && latestTimestamp > 0L) {
+                    Text(
+                        text = "${strings.lastScanTimeLabel}: ${AppLocaleManager.ltrIsolate(formatTimestamp(latestTimestamp))}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = strings.ispAwareNotice,
                     style = MaterialTheme.typography.bodySmall,
@@ -128,7 +191,7 @@ fun CleanIpScreen(
                     LinearProgressIndicator(
                         progress = { scanProgress.fraction },
                         modifier = Modifier.fillMaxWidth(),
-                        color = cyber.accentCyan
+                        color = cyber.accentPrimary
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -138,27 +201,36 @@ fun CleanIpScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = cyber.connecting
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     Button(
                         onClick = onStopScan,
                         colors = ButtonDefaults.buttonColors(containerColor = cyber.error),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.Stop, contentDescription = null)
+                        Icon(CyberIcons.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.scanStopBtn)
+                        Text(strings.scanStopBtn, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Button(onClick = onStartQuickScan, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Rounded.Radar, contentDescription = null)
+                        Button(
+                            onClick = onStartQuickScan,
+                            modifier = Modifier.weight(1.2f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(CyberIcons.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.scanQuickBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(strings.scanStartBtn, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
                         }
-                        OutlinedButton(onClick = onStartDeepScan, modifier = Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = onStartDeepScan,
+                            modifier = Modifier.weight(0.8f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
                             Text(strings.scanDeepBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -166,7 +238,27 @@ fun CleanIpScreen(
             }
         }
 
-        // All 7 Clean IP Sections
+        // Best Endpoint Highlight
+        if (bestEndpoint != null) {
+            item(key = "best_highlight") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = strings.tabBestEndpoint,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cyber.connected
+                    )
+                    EndpointRowCard(
+                        endpoint = bestEndpoint,
+                        isSelected = bestEndpoint.address == selectedEndpointAddress,
+                        onToggleFavorite = { onToggleFavorite(bestEndpoint) },
+                        onPing = { onPingEndpoint(bestEndpoint) },
+                        onUseAndConnect = { onUseAndConnect(bestEndpoint) }
+                    )
+                }
+            }
+        }
+
+        // Section Filter Tabs
         item(key = "section_tabs") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(sections.indices.toList()) { idx ->
@@ -180,26 +272,10 @@ fun CleanIpScreen(
         }
 
         when (selectedSection) {
-            0, 1 -> {
-                // Scan Endpoints / Best Endpoint view
-                if (bestEndpoint != null) {
-                    item(key = "best_header") {
-                        Text(strings.tabBestEndpoint, style = MaterialTheme.typography.titleMedium, color = cyber.connected)
-                    }
-                    item(key = "best_card") {
-                        EndpointRowCard(
-                            endpoint = bestEndpoint,
-                            isSelected = bestEndpoint.address == selectedEndpointAddress,
-                            onToggleFavorite = { onToggleFavorite(bestEndpoint) },
-                            onUseAndConnect = { onUseAndConnect(bestEndpoint) }
-                        )
-                    }
-                }
-                val topList = if (selectedSection == 0) {
-                    allEndpoints.filter { it.status == EndpointStatus.VERIFIED || it.status == EndpointStatus.DEGRADED }.take(20)
-                } else {
-                    allEndpoints.filter { it.status == EndpointStatus.VERIFIED }.take(5)
-                }
+            0 -> {
+                val topList = allEndpoints
+                    .filter { it.status == EndpointStatus.VERIFIED || it.status == EndpointStatus.DEGRADED }
+                    .take(25)
                 if (topList.isEmpty()) {
                     item(key = "empty_best") { EmptyScannerCard(strings.noEndpointsYet) }
                 } else {
@@ -208,12 +284,13 @@ fun CleanIpScreen(
                             endpoint = ep,
                             isSelected = ep.address == selectedEndpointAddress,
                             onToggleFavorite = { onToggleFavorite(ep) },
+                            onPing = { onPingEndpoint(ep) },
                             onUseAndConnect = { onUseAndConnect(ep) }
                         )
                     }
                 }
             }
-            2 -> {
+            1 -> {
                 if (recommendedForIsp.isEmpty()) {
                     item(key = "empty_isp") { EmptyScannerCard(strings.noEndpointsYet) }
                 } else {
@@ -222,12 +299,13 @@ fun CleanIpScreen(
                             endpoint = ep,
                             isSelected = ep.address == selectedEndpointAddress,
                             onToggleFavorite = { onToggleFavorite(ep) },
+                            onPing = { onPingEndpoint(ep) },
                             onUseAndConnect = { onUseAndConnect(ep) }
                         )
                     }
                 }
             }
-            3 -> {
+            2 -> {
                 if (allEndpoints.isEmpty()) {
                     item(key = "empty_all") { EmptyScannerCard(strings.noEndpointsYet) }
                 } else {
@@ -236,12 +314,13 @@ fun CleanIpScreen(
                             endpoint = ep,
                             isSelected = ep.address == selectedEndpointAddress,
                             onToggleFavorite = { onToggleFavorite(ep) },
+                            onPing = { onPingEndpoint(ep) },
                             onUseAndConnect = { onUseAndConnect(ep) }
                         )
                     }
                 }
             }
-            4 -> {
+            3 -> {
                 if (favorites.isEmpty()) {
                     item(key = "empty_fav") { EmptyScannerCard(strings.noEndpointsYet) }
                 } else {
@@ -250,12 +329,13 @@ fun CleanIpScreen(
                             endpoint = ep,
                             isSelected = ep.address == selectedEndpointAddress,
                             onToggleFavorite = { onToggleFavorite(ep) },
+                            onPing = { onPingEndpoint(ep) },
                             onUseAndConnect = { onUseAndConnect(ep) }
                         )
                     }
                 }
             }
-            5 -> {
+            4 -> {
                 if (recentResults.isEmpty()) {
                     item(key = "empty_recent") { EmptyScannerCard(strings.noEndpointsYet) }
                 } else {
@@ -264,12 +344,13 @@ fun CleanIpScreen(
                             endpoint = ep,
                             isSelected = ep.address == selectedEndpointAddress,
                             onToggleFavorite = { onToggleFavorite(ep) },
+                            onPing = { onPingEndpoint(ep) },
                             onUseAndConnect = { onUseAndConnect(ep) }
                         )
                     }
                 }
             }
-            6 -> {
+            5 -> {
                 if (scanHistory.isEmpty()) {
                     item(key = "empty_hist") { EmptyScannerCard(strings.noEndpointsYet) }
                 } else {
@@ -287,6 +368,7 @@ private fun EndpointRowCard(
     endpoint: ScannedEndpoint,
     isSelected: Boolean,
     onToggleFavorite: () -> Unit,
+    onPing: () -> Unit,
     onUseAndConnect: () -> Unit
 ) {
     val strings = LocalCyberStrings.current
@@ -299,7 +381,8 @@ private fun EndpointRowCard(
     }
 
     GlassCard(
-        accentBorder = if (isSelected) cyber.connected else badgeColor.copy(alpha = 0.25f)
+        accentBorder = if (isSelected) cyber.connected else badgeColor.copy(alpha = 0.28f),
+        contentPadding = PaddingValues(12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -309,53 +392,65 @@ private fun EndpointRowCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = AppLocaleManager.ltrIsolate(endpoint.address),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = AppLocaleManager.ltrIsolate(
-                        "${endpoint.protocol} • ${endpoint.asn} ${endpoint.isp} • ${endpoint.reputationGrade.name}"
+                        "${endpoint.protocol} • ${endpoint.asn} • ${endpoint.reputationGrade.name}"
                     ),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             StatusPill(text = badgeText, color = badgeColor)
-            IconButton(onClick = onToggleFavorite) {
+            IconButton(onClick = onToggleFavorite, modifier = Modifier.size(34.dp)) {
                 Icon(
-                    imageVector = if (endpoint.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                    imageVector = if (endpoint.isFavorite) Icons.Rounded.Star else CyberIcons.StarOutline,
                     contentDescription = strings.tabFavorites,
-                    tint = if (endpoint.isFavorite) cyber.connecting else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (endpoint.isFavorite) cyber.connecting else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             val metricsLine = buildString {
-                append("${strings.latencyLabel}: ${endpoint.medianLatencyMs?.let { "${it}ms" } ?: "—"}")
-                append("  •  ${strings.packetLossLabel}: ${endpoint.packetLossPercent.toInt()}%")
-                append("  •  ${strings.qualityScoreLabel}: ${endpoint.qualityScore}/100")
+                append("${endpoint.medianLatencyMs?.let { "${it}ms" } ?: "—"}")
+                append(" • ${strings.packetLossLabel}: ${endpoint.packetLossPercent.toInt()}%")
+                append(" • ${strings.qualityScoreLabel}: ${endpoint.qualityScore}")
             }
             Text(
                 text = AppLocaleManager.ltrIsolate(metricsLine),
                 style = MaterialTheme.typography.labelSmall,
-                color = cyber.accentCyan,
+                color = cyber.accentPrimary,
                 modifier = Modifier.weight(1f)
             )
-            if (endpoint.status == EndpointStatus.VERIFIED || endpoint.status == EndpointStatus.DEGRADED) {
-                Button(
-                    onClick = onUseAndConnect,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = onPing,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Bolt, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(strings.useAndConnectBtn, maxLines = 1)
+                    Text(strings.aetherTestBtn, style = MaterialTheme.typography.labelSmall)
+                }
+                if (endpoint.status == EndpointStatus.VERIFIED || endpoint.status == EndpointStatus.DEGRADED) {
+                    Button(
+                        onClick = onUseAndConnect,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(CyberIcons.Bolt, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(strings.connectAction, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
                 }
             }
         }
@@ -373,12 +468,11 @@ private fun EndpointRowCard(
 @Composable
 private fun ScanSessionCard(session: ScanSessionSummary) {
     val cyber = LocalCyberColors.current
-    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-    GlassCard {
+    GlassCard(contentPadding = PaddingValues(12.dp)) {
         Text(
-            text = AppLocaleManager.ltrIsolate(fmt.format(Date(session.completedAtEpochMs))),
+            text = AppLocaleManager.ltrIsolate(formatTimestamp(session.completedAtEpochMs)),
             style = MaterialTheme.typography.titleSmall,
-            color = cyber.accentCyan
+            color = cyber.accentPrimary
         )
         Text(
             text = AppLocaleManager.ltrIsolate(
@@ -408,4 +502,9 @@ private fun EmptyScannerCard(message: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+private fun formatTimestamp(epochMs: Long): String {
+    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    return fmt.format(Date(epochMs))
 }

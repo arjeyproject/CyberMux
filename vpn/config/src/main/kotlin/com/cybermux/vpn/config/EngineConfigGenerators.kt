@@ -128,15 +128,21 @@ object SingBoxConfigGenerator {
                 ?: return ConfigParseResult.Error("Invalid sing-box JSON profile.")
             val outbounds = parsed["outbounds"] as? JsonArray
                 ?: return ConfigParseResult.Error("sing-box JSON missing outbounds.")
-            val sanitized = buildJsonObject {
-                put("log", buildJsonObject {
-                    put("level", "warn")
-                    put("timestamp", false)
-                })
+            val runtimeDoc = buildJsonObject {
+                // Preserve user-defined sections verbatim (dns, route, experimental, endpoints, etc.)
+                parsed.forEach { (key, value) ->
+                    if (key != "inbounds") put(key, value)
+                }
+                if (!parsed.containsKey("log")) {
+                    put("log", buildJsonObject {
+                        put("level", "warn")
+                        put("timestamp", false)
+                    })
+                }
                 put("inbounds", buildSocksInbound(socksPort))
                 put("outbounds", outbounds)
             }
-            return ConfigParseResult.Ok(json.encodeToString(JsonObject.serializer(), sanitized))
+            return ConfigParseResult.Ok(json.encodeToString(JsonObject.serializer(), runtimeDoc))
         }
 
         val outbound = when (profile.protocol) {
