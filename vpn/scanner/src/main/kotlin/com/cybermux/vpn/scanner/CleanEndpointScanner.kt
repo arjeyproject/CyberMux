@@ -1,5 +1,6 @@
 package com.cybermux.vpn.scanner
 
+import com.cybermux.core.model.EndpointScanMode
 import com.cybermux.core.model.EndpointStatus
 import com.cybermux.core.model.IpType
 import com.cybermux.core.model.ReputationGrade
@@ -20,13 +21,18 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.PortUnreachableException
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -40,8 +46,8 @@ data class EndpointCandidate(
 }
 
 /**
- * Stratified Cloudflare WARP candidate pool across official documented prefixes (full 1..254 host space)
- * and UDP ports. Supports ISP-aware seeding from previously verified subnets on the active network.
+ * Stratified Cloudflare WARP & Cloudflare Edge Anycast candidate pools built strictly from
+ * official documented Cloudflare IP prefixes (never scans random private networks).
  */
 object WarpEndpointPool {
     val warpPrefixes: List<String> = listOf(
@@ -60,6 +66,25 @@ object WarpEndpointPool {
         "8.47.69"
     )
 
+    val cloudflareEdgePrefixes: List<String> = listOf(
+        "104.16.132",
+        "104.16.133",
+        "104.17.3",
+        "104.18.2",
+        "104.18.3",
+        "104.19.192",
+        "104.21.48",
+        "104.22.4",
+        "104.24.10",
+        "104.26.10",
+        "172.64.155",
+        "172.67.70",
+        "162.159.135",
+        "162.159.136",
+        "188.114.96",
+        "188.114.97"
+    )
+
     val warpPorts: List<Int> = listOf(
         2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894,
         903, 908, 928, 934, 939, 942, 943, 945, 946, 955, 968, 987,
@@ -73,6 +98,14 @@ object WarpEndpointPool {
         return warpPrefixes.any { prefix -> clean.startsWith("$prefix.") }
     }
 
+    fun isKnownCloudflareEdgeIp(ip: String): Boolean {
+        val clean = ip.trim()
+        return cloudflareEdgePrefixes.any { prefix -> clean.startsWith("$prefix.") } ||
+            isKnownCloudflareWarpIp(clean) ||
+            clean.startsWith("104.16.") || clean.startsWith("104.17.") || clean.startsWith("104.18.") ||
+            clean.startsWith("172.64.") || clean.startsWith("172.67.") || clean.startsWith("162.159.")
+    }
+
     fun generateStratified(
         count: Int,
         seed: Long = System.currentTimeMillis(),
@@ -84,7 +117,6 @@ object WarpEndpointPool {
         val out = LinkedHashMap<String, EndpointCandidate>(target)
         customCandidates.forEach { if (out.size < target) out.putIfAbsent(it.id, it) }
 
-        // Always include well-known anchor endpoints spanning distinct /24 ranges & UDP ports
         val anchors = listOf(
             EndpointCandidate("162.159.192.1", 2408),
             EndpointCandidate("162.159.193.1", 2408),
@@ -101,34 +133,92 @@ object WarpEndpointPool {
             out.putIfAbsent(a.id, a)
         }
 
-        // Prioritize prefixes that previously succeeded on this user's ISP/transport first
         val validPreferred = preferredPrefixes
             .map { it.trim() }
             .filter { it.count { c -> c == '.' } == 2 }
             .distinct()
         val orderedPrefixes = (validPreferred + warpPrefixes).distinct()
 
-        // Stratified round-robin across prefixes × full 1..254 host octets × ports
         var round = 0
         while (out.size < target && round < 8000) {
             val prefix = orderedPrefixes[round % orderedPrefixes.size]
             val port = warpPorts[(round + rng.nextInt(warpPorts.size)) % warpPorts.size]
-            val octet = if (round < orderedPrefixes.size * 2) {
-                // Early rounds cover low anycast octets + mid/high octets evenly
-                1 + rng.nextInt(32)
-            } else {
-                1 + rng.nextInt(254)
-            }
-            val candidate = EndpointCandidate("$prefix.$octet", port)
+            val octet = if (round < orderedPrefixes.size * 2) 1 + rng.nextInt(32) else 1 + rng.nextInt(254)
+            val candidate = EndpointCandidate("$prefix.$octet", port, "WARP-WG")
             out.putIfAbsent(candidate.id, candidate)
             round++
         }
         return out.values.toList()
     }
+
+    fun generateCloudflareEdgeCandidates(
+        count: Int,
+        seed: Long = System.currentTimeMillis(),
+        preferredPrefixes: List<String> = emptyList()
+    ): List<EndpointCandidate> {
+        val target = count.coerceIn(1, 500)
+        val rng = Random(seed)
+        val out = LinkedHashMap<String, EndpointCandidate>(target)
+
+        val anchors = listOf(
+            EndpointCandidate("104.16.132.229", 443, "CF-Edge-TLS"),
+            EndpointCandidate("104.16.133.229", 443, "CF-Edge-TLS"),
+            EndpointCandidate("104.18.2.161", 443, "CF-Edge-TLS"),
+            EndpointCandidate("104.18.3.161", 443, "CF-Edge-TLS"),
+            EndpointCandidate("162.159.135.42", 443, "CF-Edge-TLS"),
+            EndpointCandidate("172.64.155.1", 443, "CF-Edge-TLS"),
+            EndpointCandidate("188.114.96.1", 443, "CF-Edge-TLS"),
+            EndpointCandidate("188.114.97.1", 443, "CF-Edge-TLS")
+        )
+        for (a in anchors) {
+            if (out.size >= target) break
+            out.putIfAbsent(a.id, a)
+        }
+
+        val validPreferred = preferredPrefixes
+            .map { it.trim() }
+            .filter { it.count { c -> c == '.' } == 2 }
+            .distinct()
+        val orderedPrefixes = (validPreferred + cloudflareEdgePrefixes).distinct()
+
+        var round = 0
+        while (out.size < target && round < 4000) {
+            val prefix = orderedPrefixes[round % orderedPrefixes.size]
+            val octet = 1 + rng.nextInt(250)
+            val candidate = EndpointCandidate("$prefix.$octet", 443, "CF-Edge-TLS")
+            out.putIfAbsent(candidate.id, candidate)
+            round++
+        }
+        return out.values.toList()
+    }
+
+    fun generateForMode(
+        mode: EndpointScanMode,
+        count: Int,
+        seed: Long = System.currentTimeMillis(),
+        customCandidates: List<EndpointCandidate> = emptyList(),
+        preferredPrefixes: List<String> = emptyList()
+    ): List<EndpointCandidate> = when (mode) {
+        EndpointScanMode.WARP_UDP -> generateStratified(count, seed, customCandidates, preferredPrefixes)
+        EndpointScanMode.CLOUDFLARE_EDGE_TLS -> generateCloudflareEdgeCandidates(count, seed, preferredPrefixes)
+        EndpointScanMode.COMBINED -> {
+            val edgeCount = (count * 0.45).roundToInt().coerceAtLeast(8)
+            val warpCount = (count - edgeCount).coerceAtLeast(8)
+            val warp = generateStratified(warpCount, seed, customCandidates, preferredPrefixes)
+            val edge = generateCloudflareEdgeCandidates(edgeCount, seed + 17L, preferredPrefixes)
+            val interleaved = mutableListOf<EndpointCandidate>()
+            val maxLen = maxOf(warp.size, edge.size)
+            for (i in 0 until maxLen) {
+                if (i < edge.size) interleaved += edge[i]
+                if (i < warp.size) interleaved += warp[i]
+            }
+            interleaved
+        }
+    }
 }
 
 /**
- * Transparent, configurable ISP-aware endpoint scoring model (0.0 – 100.0).
+ * Transparent, configurable multi-factor ISP-aware endpoint scoring model (0.0 – 100.0).
  */
 object EndpointScorer {
     fun score(
@@ -138,6 +228,7 @@ object EndpointScorer {
         packetLossPercent: Double,
         ispMatchesCurrent: Boolean,
         reputationGrade: ReputationGrade,
+        downloadKbps: Int? = null,
         weights: ScoreWeights = ScoreWeights()
     ): Double {
         if (status == EndpointStatus.UNAVAILABLE || status == EndpointStatus.UNTESTED) return 0.0
@@ -178,14 +269,45 @@ object EndpointScorer {
             ReputationGrade.POOR -> 15.0
         }
 
+        val throughputScore = when {
+            downloadKbps == null -> 65.0
+            downloadKbps >= 1500 -> 100.0
+            downloadKbps >= 500 -> 75.0 + ((downloadKbps - 500) * 0.025)
+            downloadKbps >= 120 -> 45.0 + ((downloadKbps - 120) * 0.078)
+            downloadKbps > 0 -> 20.0 + (downloadKbps * 0.2)
+            else -> 10.0
+        }.coerceIn(0.0, 100.0)
+
         val total = availabilityScore * w.availability +
             latencyScore * w.latency +
             lossScore * w.packetLoss +
             reliabilityScore * w.reliability +
             ispScore * w.ispCompatibility +
-            repScore * w.reputation
+            repScore * w.reputation +
+            throughputScore * w.throughput
 
         return (total * 10.0).roundToInt() / 10.0
+    }
+
+    fun buildBadges(
+        status: EndpointStatus,
+        latencyMs: Int?,
+        jitterMs: Int?,
+        packetLossPercent: Double,
+        downloadKbps: Int?,
+        reputationGrade: ReputationGrade,
+        protocol: String
+    ): List<String> {
+        if (status != EndpointStatus.VERIFIED) return emptyList()
+        val badges = mutableListOf<String>()
+        if (protocol == "CF-Edge-TLS") badges += "CF Edge TLS" else badges += "WARP Noise"
+        if (latencyMs != null && latencyMs <= 120) badges += "Low Latency"
+        if (packetLossPercent == 0.0 && (jitterMs ?: 0) <= 25) badges += "Stable"
+        if (downloadKbps != null && downloadKbps >= 500) badges += "Fast"
+        if (reputationGrade == ReputationGrade.GOOD || reputationGrade == ReputationGrade.CLEAN_VERIFIED) {
+            badges += "Good Rep"
+        }
+        return badges
     }
 }
 
@@ -201,9 +323,234 @@ interface EndpointProber {
 }
 
 /**
+ * Multi-factor Cloudflare Edge TCP + TLS 1.3 + HTTPS `/cdn-cgi/trace` + 64 KB real download speed prober.
+ * Used for discovering fast Clean Edge IPs compatible with Personal Cloudflare Workers (VLESS-over-WS TLS)
+ * and Aether MASQUE HTTP/2. Always enforces strict system TLS certificate verification!
+ */
+class CloudflareEdgeTlsProber(
+    private val timeoutMs: Int = 2_200,
+    private val measureDownloadSpeed: Boolean = true,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) : EndpointProber {
+
+    override suspend fun probe(
+        candidate: EndpointCandidate,
+        ispFingerprint: String,
+        localPrivateKey: ByteArray,
+        localPublicKey: ByteArray,
+        peerPublicKey: ByteArray,
+        weights: ScoreWeights
+    ): ScannedEndpoint = withContext(ioDispatcher) {
+        val now = System.currentTimeMillis()
+        val effTimeout = timeoutMs.coerceIn(700, 5_000)
+        val isKnownCf = WarpEndpointPool.isKnownCloudflareEdgeIp(candidate.ip)
+
+        var tcpMs: Int? = null
+        var tlsMs: Int? = null
+        var httpsMs: Int? = null
+        var downloadKbps: Int? = null
+        var colo = ""
+        var country = ""
+
+        try {
+            val t0 = System.nanoTime()
+            Socket().use { rawSock ->
+                rawSock.soTimeout = effTimeout
+                rawSock.connect(InetSocketAddress(candidate.ip, candidate.port), effTimeout)
+                tcpMs = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+
+                val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+                val sslSock = sslFactory.createSocket(rawSock, "cloudflare.com", candidate.port, true) as SSLSocket
+                sslSock.use { tls ->
+                    tls.soTimeout = effTimeout
+                    val params = tls.sslParameters
+                    params.serverNames = listOf(SNIHostName("cloudflare.com"))
+                    params.endpointIdentificationAlgorithm = "HTTPS"
+                    tls.sslParameters = params
+
+                    val tTls = System.nanoTime()
+                    tls.startHandshake()
+                    tlsMs = ((System.nanoTime() - tTls) / 1_000_000L).toInt().coerceAtLeast(1)
+
+                    // Genuine HTTPS trace request to confirm Cloudflare Edge serving traffic + extract real colo
+                    val tHttp = System.nanoTime()
+                    val out = tls.outputStream
+                    out.write(
+                        ("GET /cdn-cgi/trace HTTP/1.1\r\n" +
+                            "Host: cloudflare.com\r\n" +
+                            "User-Agent: CyberMux-EdgeProbe/2.1\r\n" +
+                            "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                    )
+                    out.flush()
+
+                    val inp = BufferedInputStream(tls.inputStream)
+                    val buf = ByteArray(2048)
+                    val readCount = inp.read(buf)
+                    httpsMs = ((System.nanoTime() - tHttp) / 1_000_000L).toInt().coerceAtLeast(1)
+                    if (readCount <= 0) {
+                        return@withContext failEdge(candidate, ispFingerprint, now, tcpMs, tlsMs, "Empty HTTPS response")
+                    }
+                    val respText = String(buf, 0, readCount, Charsets.UTF_8)
+                    if (!respText.startsWith("HTTP/1.1 200") && !respText.startsWith("HTTP/1.0 200")) {
+                        val firstLine = respText.lineSequence().firstOrNull().orEmpty().take(48)
+                        return@withContext failEdge(candidate, ispFingerprint, now, tcpMs, tlsMs, "HTTP error: $firstLine")
+                    }
+                    val body = respText.substringAfter("\r\n\r\n", "")
+                    body.lineSequence().forEach { line ->
+                        when {
+                            line.startsWith("colo=") -> colo = line.substringAfter("colo=").trim()
+                            line.startsWith("loc=") -> country = line.substringAfter("loc=").trim().uppercase()
+                        }
+                    }
+                }
+            }
+
+            // Optional lightweight 64 KB real download speed check for fast verified edges
+            if (measureDownloadSpeed && (httpsMs ?: 999) <= 650) {
+                downloadKbps = measureEdgeDownloadKbps(candidate.ip, candidate.port, effTimeout)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            return@withContext failEdge(
+                candidate = candidate,
+                ispFingerprint = ispFingerprint,
+                now = now,
+                tcpMs = tcpMs,
+                tlsMs = tlsMs,
+                reason = e.message?.take(72) ?: e.javaClass.simpleName
+            )
+        }
+
+        val totalRtt = (tcpMs ?: 0) + (httpsMs ?: 0)
+        val status = if (totalRtt > 800 || colo.isBlank()) EndpointStatus.DEGRADED else EndpointStatus.VERIFIED
+        val reputation = when {
+            status == EndpointStatus.VERIFIED && isKnownCf && colo.isNotBlank() -> ReputationGrade.GOOD
+            status == EndpointStatus.VERIFIED -> ReputationGrade.CAUTION
+            else -> ReputationGrade.CAUTION
+        }
+        val score = EndpointScorer.score(
+            status = status,
+            medianLatencyMs = totalRtt,
+            jitterMs = abs((httpsMs ?: 0) - (tcpMs ?: 0)),
+            packetLossPercent = 0.0,
+            ispMatchesCurrent = true,
+            reputationGrade = reputation,
+            downloadKbps = downloadKbps,
+            weights = weights
+        )
+        val badges = EndpointScorer.buildBadges(
+            status = status,
+            latencyMs = totalRtt,
+            jitterMs = abs((httpsMs ?: 0) - (tcpMs ?: 0)),
+            packetLossPercent = 0.0,
+            downloadKbps = downloadKbps,
+            reputationGrade = reputation,
+            protocol = "CF-Edge-TLS"
+        )
+
+        ScannedEndpoint(
+            id = candidate.id,
+            ip = candidate.ip,
+            port = candidate.port,
+            protocol = "CF-Edge-TLS",
+            status = status,
+            latencyMs = tcpMs,
+            medianLatencyMs = totalRtt,
+            jitterMs = abs((httpsMs ?: 0) - (tcpMs ?: 0)),
+            tcpConnectMs = tcpMs,
+            tlsHandshakeMs = tlsMs,
+            httpsLatencyMs = httpsMs,
+            downloadKbps = downloadKbps,
+            packetLossPercent = 0.0,
+            probesSent = 1,
+            probesSucceeded = 1,
+            qualityScore = score,
+            ispFingerprint = ispFingerprint,
+            asn = if (isKnownCf) "AS13335" else "Unknown",
+            isp = if (isKnownCf) "Cloudflare Edge" else "Custom Edge",
+            countryCode = country,
+            colo = colo,
+            ipType = if (isKnownCf) IpType.CLOUDFLARE_ANYCAST else IpType.UNKNOWN,
+            reputationGrade = reputation,
+            compatibleProtocols = listOf("CF-Edge-TLS", "Worker-WS", "MASQUE-H2"),
+            qualityBadges = badges,
+            lastTestedEpochMs = now,
+            errorReason = "TLS+HTTPS verified (colo=${colo.ifBlank { "edge" }}, TCP ${tcpMs}ms, TLS ${tlsMs}ms)"
+        )
+    }
+
+    private fun measureEdgeDownloadKbps(ip: String, port: Int, timeoutMs: Int): Int? = runCatching {
+        Socket().use { raw ->
+            raw.soTimeout = timeoutMs + 1_500
+            raw.connect(InetSocketAddress(ip, port), timeoutMs)
+            val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val tls = sslFactory.createSocket(raw, "speed.cloudflare.com", port, true) as SSLSocket
+            tls.use { s ->
+                s.soTimeout = timeoutMs + 1_500
+                val p = s.sslParameters
+                p.serverNames = listOf(SNIHostName("speed.cloudflare.com"))
+                p.endpointIdentificationAlgorithm = "HTTPS"
+                s.sslParameters = p
+                s.startHandshake()
+                val start = System.nanoTime()
+                s.outputStream.write(
+                    ("GET /__down?bytes=65536 HTTP/1.1\r\n" +
+                        "Host: speed.cloudflare.com\r\n" +
+                        "User-Agent: CyberMux-EdgeProbe/2.1\r\n" +
+                        "Connection: close\r\n\r\n").toByteArray(Charsets.US_ASCII)
+                )
+                s.outputStream.flush()
+                val buf = ByteArray(8192)
+                var totalBytes = 0
+                val inp = s.inputStream
+                while (totalBytes < 70_000) {
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    totalBytes += n
+                }
+                val elapsedMs = ((System.nanoTime() - start) / 1_000_000L).coerceAtLeast(1L)
+                if (totalBytes < 4_096) return@runCatching null
+                ((totalBytes.toDouble() / 1024.0) / (elapsedMs.toDouble() / 1000.0)).roundToInt().coerceAtLeast(1)
+            }
+        }
+    }.getOrNull()
+
+    private fun failEdge(
+        candidate: EndpointCandidate,
+        ispFingerprint: String,
+        now: Long,
+        tcpMs: Int?,
+        tlsMs: Int?,
+        reason: String
+    ): ScannedEndpoint {
+        val isCf = WarpEndpointPool.isKnownCloudflareEdgeIp(candidate.ip)
+        return ScannedEndpoint(
+            id = candidate.id,
+            ip = candidate.ip,
+            port = candidate.port,
+            protocol = "CF-Edge-TLS",
+            status = EndpointStatus.UNAVAILABLE,
+            tcpConnectMs = tcpMs,
+            tlsHandshakeMs = tlsMs,
+            packetLossPercent = 100.0,
+            probesSent = 1,
+            probesSucceeded = 0,
+            qualityScore = 0.0,
+            ispFingerprint = ispFingerprint,
+            asn = if (isCf) "AS13335" else "Unknown",
+            isp = if (isCf) "Cloudflare Edge" else "Custom Edge",
+            ipType = if (isCf) IpType.CLOUDFLARE_ANYCAST else IpType.UNKNOWN,
+            reputationGrade = ReputationGrade.UNKNOWN,
+            lastTestedEpochMs = now,
+            errorReason = reason
+        )
+    }
+}
+
+/**
  * Two-stage WireGuard Noise_IKpsk2 UDP handshake prober:
  * - Stage 1 (Fast discovery): sends 1 authentic 148-byte Noise_IKpsk2 Handshake Initiation.
- *   Fast-fails unreachable/filtered endpoints instead of wasting multiple full timeouts & battery.
  * - Stage 2 (Multi-probe verification): when a cryptographic Handshake Response (92B) or
  *   Cookie Reply (64B) is confirmed, sends remaining probes to measure genuine median RTT, jitter,
  *   and packet loss %. Never fabricates results and never marks a ping-only host as verified.
@@ -309,8 +656,6 @@ class RealWarpHandshakeProber(
             else -> EndpointStatus.VERIFIED
         }
 
-        // Distinguish handshake reachability from IP reputation:
-        // Never mark an IP as CLEAN_VERIFIED based on handshake/ping alone.
         val reputation = when {
             status == EndpointStatus.VERIFIED && lossPercent == 0.0 && isDocumentedWarpPrefix -> ReputationGrade.GOOD
             status == EndpointStatus.VERIFIED && isDocumentedWarpPrefix -> ReputationGrade.CAUTION
@@ -326,6 +671,15 @@ class RealWarpHandshakeProber(
             ispMatchesCurrent = true,
             reputationGrade = reputation,
             weights = weights
+        )
+        val badges = EndpointScorer.buildBadges(
+            status = status,
+            latencyMs = medianLatency,
+            jitterMs = jitter,
+            packetLossPercent = lossPercent,
+            downloadKbps = null,
+            reputationGrade = reputation,
+            protocol = candidate.protocol
         )
 
         ScannedEndpoint(
@@ -346,6 +700,8 @@ class RealWarpHandshakeProber(
             isp = if (isDocumentedWarpPrefix) "Cloudflare WARP" else "Custom Endpoint",
             ipType = if (isDocumentedWarpPrefix) IpType.CLOUDFLARE_ANYCAST else IpType.UNKNOWN,
             reputationGrade = reputation,
+            compatibleProtocols = if (status == EndpointStatus.VERIFIED) listOf("WARP-WG", "Aether-WG") else emptyList(),
+            qualityBadges = badges,
             lastTestedEpochMs = now,
             errorReason = when {
                 succeeded > 0 && cookieReplied -> "Noise_IKpsk2 verified (cookie challenge passed)"
@@ -383,6 +739,27 @@ class RealWarpHandshakeProber(
     }
 }
 
+/**
+ * Dispatches each candidate to the matching protocol-aware prober (Cloudflare Edge TLS vs WARP Noise UDP).
+ */
+class MultiFactorEndpointProber(
+    private val warpProber: EndpointProber = RealWarpHandshakeProber(),
+    private val edgeTlsProber: EndpointProber = CloudflareEdgeTlsProber()
+) : EndpointProber {
+    override suspend fun probe(
+        candidate: EndpointCandidate,
+        ispFingerprint: String,
+        localPrivateKey: ByteArray,
+        localPublicKey: ByteArray,
+        peerPublicKey: ByteArray,
+        weights: ScoreWeights
+    ): ScannedEndpoint = if (candidate.protocol == "CF-Edge-TLS") {
+        edgeTlsProber.probe(candidate, ispFingerprint, localPrivateKey, localPublicKey, peerPublicKey, weights)
+    } else {
+        warpProber.probe(candidate, ispFingerprint, localPrivateKey, localPublicKey, peerPublicKey, weights)
+    }
+}
+
 sealed interface ScanEvent {
     data class Progress(val progress: ScanProgress) : ScanEvent
     data class EndpointTested(val endpoint: ScannedEndpoint) : ScanEvent
@@ -390,12 +767,13 @@ sealed interface ScanEvent {
 }
 
 class CleanEndpointScanner(
-    private val prober: EndpointProber = RealWarpHandshakeProber(),
+    private val prober: EndpointProber = MultiFactorEndpointProber(),
     private val concurrency: Int = 20
 ) {
     suspend fun probeSingle(
         ip: String,
         port: Int,
+        protocol: String = "WARP-WG",
         ispFingerprint: String = "manual",
         timeoutMs: Int = 1200,
         probes: Int = 2,
@@ -404,13 +782,17 @@ class CleanEndpointScanner(
     ): ScannedEndpoint {
         val (privKey, pubKey) = resolveKeyPair(localPrivateKeyBase64)
         val peerPub = WgCrypto.unBase64(peerPublicKeyBase64)
-        val singleProber = RealWarpHandshakeProber(
-            probesPerEndpoint = probes.coerceIn(1, 5),
-            timeoutMs = timeoutMs.coerceIn(400, 4000),
-            fastFailOnFirstTimeout = true
-        )
+        val singleProber: EndpointProber = if (protocol == "CF-Edge-TLS") {
+            CloudflareEdgeTlsProber(timeoutMs = timeoutMs.coerceIn(700, 5000))
+        } else {
+            RealWarpHandshakeProber(
+                probesPerEndpoint = probes.coerceIn(1, 5),
+                timeoutMs = timeoutMs.coerceIn(400, 4000),
+                fastFailOnFirstTimeout = true
+            )
+        }
         return singleProber.probe(
-            candidate = EndpointCandidate(ip = ip, port = port),
+            candidate = EndpointCandidate(ip = ip, port = port, protocol = protocol),
             ispFingerprint = ispFingerprint,
             localPrivateKey = privKey,
             localPublicKey = pubKey,
@@ -441,12 +823,10 @@ class CleanEndpointScanner(
             ScanEvent.Progress(
                 ScanProgress(
                     isScanning = true,
-                    scannedCount = 0,
-                    totalCount = candidates.size,
-                    verifiedCount = 0,
-                    activeIspFingerprint = ispFingerprint,
-                    startedAtEpochMs = startedAt,
-                    statusMessage = "Probing WireGuard Noise handshakes…"
+                    completed = 0,
+                    total = candidates.size,
+                    verifiedFound = 0,
+                    statusMessage = "Running multi-factor endpoint verification…"
                 )
             )
         )
@@ -474,12 +854,10 @@ class CleanEndpointScanner(
                             ScanEvent.Progress(
                                 ScanProgress(
                                     isScanning = done < candidates.size,
-                                    scannedCount = done,
-                                    totalCount = candidates.size,
-                                    verifiedCount = okCount,
+                                    completed = done,
+                                    total = candidates.size,
+                                    verifiedFound = okCount,
                                     currentCandidate = "${candidate.ip}:${candidate.port}",
-                                    activeIspFingerprint = ispFingerprint,
-                                    startedAtEpochMs = startedAt,
                                     statusMessage = "Tested $done / ${candidates.size} ($okCount verified)"
                                 )
                             )

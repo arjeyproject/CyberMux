@@ -189,7 +189,15 @@ class ScannerAndCryptoTest {
                 val ok = candidate.port == 2408
                 val lat = if (candidate.ip.endsWith(".1")) 38 else 140
                 val status = if (ok) EndpointStatus.VERIFIED else EndpointStatus.UNAVAILABLE
-                val score = EndpointScorer.score(status, if (ok) lat else null, 4, if (ok) 0.0 else 100.0, true, ReputationGrade.GOOD, weights)
+                val score = EndpointScorer.score(
+                    status = status,
+                    medianLatencyMs = if (ok) lat else null,
+                    jitterMs = 4,
+                    packetLossPercent = if (ok) 0.0 else 100.0,
+                    ispMatchesCurrent = true,
+                    reputationGrade = ReputationGrade.GOOD,
+                    weights = weights
+                )
                 return ScannedEndpoint(
                     id = candidate.id,
                     ip = candidate.ip,
@@ -215,5 +223,60 @@ class ScannerAndCryptoTest {
         assertEquals("162.159.192.1", completed.results.first().ip)
         assertEquals(EndpointStatus.VERIFIED, completed.results.first().status)
         assertEquals(EndpointStatus.UNAVAILABLE, completed.results.last().status)
+    }
+
+    @Test
+    fun multiFactorScanner_generatesEdgeTlsCandidatesScoresThroughputAndBuildsBadges() {
+        val edgeOnly = WarpEndpointPool.generateForMode(
+            mode = com.cybermux.core.model.EndpointScanMode.CLOUDFLARE_EDGE_TLS,
+            count = 20,
+            seed = 7L
+        )
+        assertEquals(20, edgeOnly.size)
+        assertTrue(edgeOnly.all { it.port == 443 && it.protocol == "CF-Edge-TLS" })
+        assertTrue(WarpEndpointPool.isKnownCloudflareEdgeIp("104.16.132.229"))
+
+        val combined = WarpEndpointPool.generateForMode(
+            mode = com.cybermux.core.model.EndpointScanMode.COMBINED,
+            count = 30,
+            seed = 7L
+        )
+        assertEquals(30, combined.size)
+        assertTrue(combined.any { it.protocol == "WARP-WG" })
+        assertTrue(combined.any { it.protocol == "CF-Edge-TLS" })
+
+        val highThroughput = EndpointScorer.score(
+            status = EndpointStatus.VERIFIED,
+            medianLatencyMs = 80,
+            jitterMs = 8,
+            packetLossPercent = 0.0,
+            ispMatchesCurrent = true,
+            reputationGrade = ReputationGrade.GOOD,
+            downloadKbps = 1200
+        )
+        val lowThroughput = EndpointScorer.score(
+            status = EndpointStatus.VERIFIED,
+            medianLatencyMs = 80,
+            jitterMs = 8,
+            packetLossPercent = 0.0,
+            ispMatchesCurrent = true,
+            reputationGrade = ReputationGrade.GOOD,
+            downloadKbps = 60
+        )
+        assertTrue(highThroughput > lowThroughput)
+
+        val badges = EndpointScorer.buildBadges(
+            status = EndpointStatus.VERIFIED,
+            latencyMs = 65,
+            jitterMs = 10,
+            packetLossPercent = 0.0,
+            downloadKbps = 900,
+            reputationGrade = ReputationGrade.GOOD,
+            protocol = "CF-Edge-TLS"
+        )
+        assertTrue(badges.contains("Low Latency"))
+        assertTrue(badges.contains("Fast"))
+        assertTrue(badges.contains("Stable"))
+        assertTrue(badges.contains("CF Edge TLS"))
     }
 }

@@ -30,7 +30,11 @@ class LocalizationAndThemeTest {
             en.singboxTitle, en.singboxClipboardBtn, en.singboxImportFileBtn, en.singboxImportQrBtn,
             en.aboutTitle, en.aboutTelegramTitle, en.youtubeTitle, en.scannerTitle, en.cfTitle,
             en.aetherTitle, en.torTitle, en.aiTitle, en.adminTitle, en.settingsTitle,
-            en.settingsSectionGeneral, en.settingsSectionEngines, en.settingsSectionAdvanced, en.settingsSectionApplication
+            en.settingsSectionGeneral, en.settingsSectionEngines, en.settingsSectionAdvanced, en.settingsSectionApplication,
+            en.statusDisconnecting, en.enginePersonalWorker, en.homeWorkerShortcutTitle, en.homeSmartMemoryBadge,
+            en.aetherDiscoverBtn, en.aetherOpenerLabel, en.torExitCountryTitle, en.torTestAiBtn,
+            en.cfConnectWorkerBtn, en.cfPersonalWorkersTitle, en.publicProxiesTab, en.publicProxiesWarning,
+            en.settingsRememberWinners, en.settingsClearConnectionMemory
         )
         val faSamples = listOf(
             fa.appName, fa.navHome, fa.navProfiles, fa.navSettings, fa.navAbout, fa.navHelp, fa.navCleanIp, fa.navCloudflare,
@@ -42,7 +46,11 @@ class LocalizationAndThemeTest {
             fa.singboxTitle, fa.singboxClipboardBtn, fa.singboxImportFileBtn, fa.singboxImportQrBtn,
             fa.aboutTitle, fa.aboutTelegramTitle, fa.youtubeTitle, fa.scannerTitle, fa.cfTitle,
             fa.aetherTitle, fa.torTitle, fa.aiTitle, fa.adminTitle, fa.settingsTitle,
-            fa.settingsSectionGeneral, fa.settingsSectionEngines, fa.settingsSectionAdvanced, fa.settingsSectionApplication
+            fa.settingsSectionGeneral, fa.settingsSectionEngines, fa.settingsSectionAdvanced, fa.settingsSectionApplication,
+            fa.statusDisconnecting, fa.enginePersonalWorker, fa.homeWorkerShortcutTitle, fa.homeSmartMemoryBadge,
+            fa.aetherDiscoverBtn, fa.aetherOpenerLabel, fa.torExitCountryTitle, fa.torTestAiBtn,
+            fa.cfConnectWorkerBtn, fa.cfPersonalWorkersTitle, fa.publicProxiesTab, fa.publicProxiesWarning,
+            fa.settingsRememberWinners, fa.settingsClearConnectionMemory
         )
         assertTrue(enSamples.all { it.isNotBlank() })
         assertTrue(faSamples.all { it.isNotBlank() })
@@ -53,6 +61,9 @@ class LocalizationAndThemeTest {
         assertTrue(fa.helpTitle != en.helpTitle)
         assertTrue(fa.subscribeToUnlockBtn != en.subscribeToUnlockBtn)
         assertTrue(fa.settingsTitle != en.settingsTitle)
+        assertTrue(fa.enginePersonalWorker != en.enginePersonalWorker)
+        assertTrue(fa.aetherDiscoverBtn != en.aetherDiscoverBtn)
+        assertTrue(fa.torTestAiBtn != en.torTestAiBtn)
     }
 
     @Test

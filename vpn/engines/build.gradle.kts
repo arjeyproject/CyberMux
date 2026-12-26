@@ -24,6 +24,7 @@ android {
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:security"))
+    implementation(project(":core:database"))
     implementation(project(":core:network"))
     implementation(project(":core:localization"))
     implementation(project(":vpn:config"))

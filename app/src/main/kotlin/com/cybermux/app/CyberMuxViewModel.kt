@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.cybermux.core.database.toDomain
 import com.cybermux.core.database.toEntity
 import com.cybermux.core.localization.AppLocaleManager
+import com.cybermux.core.model.AetherOpenerMode
 import com.cybermux.core.model.AetherProtocolMode
 import com.cybermux.core.model.AetherScanMode
 import com.cybermux.core.model.AdminSession
@@ -16,15 +17,20 @@ import com.cybermux.core.model.AppLanguage
 import com.cybermux.core.model.AppPreferences
 import com.cybermux.core.model.AppThemeMode
 import com.cybermux.core.model.CloudflareWorkerSummary
+import com.cybermux.core.model.ConnectionMemoryRecord
 import com.cybermux.core.model.DnsPreset
+import com.cybermux.core.model.EndpointScanMode
 import com.cybermux.core.model.EndpointStatus
 import com.cybermux.core.model.IpIntelligence
 import com.cybermux.core.model.NetworkDiagnosticsReport
 import com.cybermux.core.model.NetworkEnvironmentInfo
 import com.cybermux.core.model.NetworkTransportType
+import com.cybermux.core.model.PersonalWorkerConfig
 import com.cybermux.core.model.PingTestResult
 import com.cybermux.core.model.PingTestStatus
+import com.cybermux.core.model.ProtocolDiscoveryState
 import com.cybermux.core.model.ProxyProfile
+import com.cybermux.core.model.PublicProxyEndpoint
 import com.cybermux.core.model.ScanProgress
 import com.cybermux.core.model.ScanSessionSummary
 import com.cybermux.core.model.ScannedEndpoint
@@ -32,11 +38,14 @@ import com.cybermux.core.model.SplitTunnelMode
 import com.cybermux.core.model.TorStatus
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
+import com.cybermux.core.model.WorkerDeploymentRecord
 import com.cybermux.core.model.WorkerTemplateKind
 import com.cybermux.core.network.AdminApiResult
 import com.cybermux.core.network.CloudflareApiResult
 import com.cybermux.core.network.CloudflareErrorDiagnostics
 import com.cybermux.core.network.CyberHttpFactory
+import com.cybermux.core.network.PersonalWorkerDeployOptions
+import com.cybermux.core.network.PublicProxyValidator
 import com.cybermux.core.security.KeystoreSecureVault
 import com.cybermux.feature.admin.AdminUiState
 import com.cybermux.feature.cloudflare.CloudflareUiState
@@ -44,9 +53,13 @@ import com.cybermux.vpn.config.ConfigParseResult
 import com.cybermux.vpn.config.ProfileBundleManager
 import com.cybermux.vpn.config.ProxyUriParser
 import com.cybermux.vpn.config.WireGuardConfigParser
+import com.cybermux.vpn.engines.AetherProtocolDiscoveryEngine
 import com.cybermux.vpn.engines.CyberMuxVpnRuntime
 import com.cybermux.vpn.engines.CyberMuxVpnService
+import com.cybermux.vpn.engines.SmartConnectMemoryPolicy
 import com.cybermux.vpn.engines.VpnStartRequest
+import com.cybermux.vpn.scanner.CloudflareEdgeTlsProber
+import com.cybermux.vpn.scanner.MultiFactorEndpointProber
 import com.cybermux.vpn.scanner.RealWarpHandshakeProber
 import com.cybermux.vpn.scanner.ScanEvent
 import com.cybermux.vpn.scanner.WarpEndpointPool
@@ -58,6 +71,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -69,6 +83,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Request
 import java.io.File
+import java.net.URI
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -77,6 +92,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     private val c = app.container
 
     val tunnelState: StateFlow<TunnelState> = CyberMuxVpnRuntime.stateMachine.state
+    val discoveryState: StateFlow<ProtocolDiscoveryState> = CyberMuxVpnRuntime.stateMachine.discoveryState
     val engineLogs: StateFlow<List<String>> = CyberMuxVpnRuntime.stateMachine.logs
     val torStatus: StateFlow<TorStatus> = c.torRunner.status
 
@@ -88,7 +104,8 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             _preferencesLoaded.value = true
             _cloudflareState.value = _cloudflareState.value.copy(
                 activeWorkerName = prefs.connectedWorkerName,
-                activeWorkerUrl = prefs.connectedWorkerUrl
+                activeWorkerUrl = prefs.connectedWorkerUrl,
+                activePersonalWorkerId = prefs.activePersonalWorkerId
             )
         }
         .stateIn(
@@ -117,6 +134,14 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
 
     val allEndpoints: StateFlow<List<ScannedEndpoint>> = c.database.endpointDao().observeAll()
         .map { list -> list.map { it.toDomain() } }
+        .onEach { list ->
+            val bestEdge = list.firstOrNull {
+                it.protocol.equals("CF-Edge-TLS", ignoreCase = true) && it.status == EndpointStatus.VERIFIED
+            }?.ip.orEmpty()
+            if (bestEdge != _cloudflareState.value.bestScannedEdgeIp) {
+                _cloudflareState.value = _cloudflareState.value.copy(bestScannedEdgeIp = bestEdge)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val favoriteEndpoints: StateFlow<List<ScannedEndpoint>> = c.database.endpointDao().observeFavorites()
@@ -136,6 +161,33 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         .map { list -> list.map { it.toDomain() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val connectionMemory: StateFlow<List<ConnectionMemoryRecord>> = c.database.connectionMemoryDao().observeAll()
+        .map { list -> list.map { it.toDomain() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val personalWorkers: StateFlow<List<PersonalWorkerConfig>> = c.database.personalWorkerDao().observeAll()
+        .map { list -> list.map { it.toDomain() } }
+        .onEach { list ->
+            _cloudflareState.value = _cloudflareState.value.copy(personalWorkers = list)
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val publicProxies: StateFlow<List<PublicProxyEndpoint>> = c.database.publicProxyDao().observeAll()
+        .map { list -> list.map { it.toDomain() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val rememberedWinnerLabel: StateFlow<String?> = combine(
+        connectionMemory,
+        _networkEnv,
+        _activeIspFingerprint
+    ) { mem, env, fp ->
+        val key = SmartConnectMemoryPolicy.buildNetworkKey(env.transportKey, fp)
+        val winner = mem.firstOrNull {
+            it.networkKey == key && SmartConnectMemoryPolicy.isEligibleWarmWinner(it)
+        }
+        winner?.protocolLabel
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     private val _scanProgress = MutableStateFlow(ScanProgress())
     val scanProgress: StateFlow<ScanProgress> = _scanProgress.asStateFlow()
 
@@ -149,6 +201,15 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
 
     private val _isTestingAllAi = MutableStateFlow(false)
     val isTestingAllAi: StateFlow<Boolean> = _isTestingAllAi.asStateFlow()
+
+    private val _torAiResults = MutableStateFlow<List<AiConnectivityResult>>(emptyList())
+    val torAiResults: StateFlow<List<AiConnectivityResult>> = _torAiResults.asStateFlow()
+
+    private val _isTestingTorAi = MutableStateFlow(false)
+    val isTestingTorAi: StateFlow<Boolean> = _isTestingTorAi.asStateFlow()
+
+    private val _isVerifyingProxies = MutableStateFlow(false)
+    val isVerifyingProxies: StateFlow<Boolean> = _isVerifyingProxies.asStateFlow()
 
     private val _adminState = MutableStateFlow(AdminUiState())
     val adminState: StateFlow<AdminUiState> = _adminState.asStateFlow()
@@ -169,6 +230,8 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     private var torProxyJob: Job? = null
     private var pingJob: Job? = null
     private var diagJob: Job? = null
+    private var discoveryJob: Job? = null
+    private var proxyVerifyJob: Job? = null
 
     /** Pending VPN request held briefly while awaiting Android VpnService.prepare() consent. */
     var pendingVpnRequest: VpnStartRequest? = null
@@ -231,6 +294,25 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                 return@launch
             }
 
+            if (prefs.selectedEngine == VpnEngineType.PERSONAL_WORKER) {
+                val worker = personalWorkers.value.firstOrNull { it.id == prefs.activePersonalWorkerId }
+                    ?: personalWorkers.value.firstOrNull { it.isTunnelCapable }
+                if (worker != null) {
+                    val hostTarget = worker.cleanEdgeIp.ifBlank { worker.workerHost }
+                    _pingResult.value = PingTestResult(
+                        status = PingTestStatus.TESTING,
+                        targetLabel = worker.workerHost
+                    )
+                    val res = c.pingTester.measureTcp(
+                        host = hostTarget,
+                        port = 443,
+                        targetLabel = worker.workerHost
+                    )
+                    _pingResult.value = res
+                    return@launch
+                }
+            }
+
             if (prefs.selectedEngine == VpnEngineType.SING_BOX) {
                 val activeProfile = resolveActiveSingBoxProfile()
                 if (activeProfile != null && activeProfile.host.isNotBlank() && activeProfile.port in 1..65535) {
@@ -250,7 +332,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             }
 
             val candidateAddr = prefs.selectedEndpointAddress.ifBlank {
-                recommendedForIsp.value.firstOrNull()?.address.orEmpty()
+                recommendedForIsp.value.firstOrNull { it.protocol != "CF-Edge-TLS" }?.address.orEmpty()
             }
             val parsedPair = WireGuardConfigParser.splitHostPort(candidateAddr)
             if (parsedPair != null && (prefs.selectedEngine == VpnEngineType.WARP_WIREGUARD || prefs.selectedEngine == VpnEngineType.AUTO_BEST)) {
@@ -262,6 +344,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                 val ep = c.scanner.probeSingle(
                     ip = parsedPair.first,
                     port = parsedPair.second,
+                    protocol = "WARP-WG",
                     ispFingerprint = _activeIspFingerprint.value,
                     timeoutMs = prefs.scannerTimeoutMs,
                     probes = 2,
@@ -329,12 +412,67 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             val refreshed = c.scanner.probeSingle(
                 ip = endpoint.ip,
                 port = endpoint.port,
+                protocol = endpoint.protocol,
                 ispFingerprint = _activeIspFingerprint.value,
                 timeoutMs = prefs.scannerTimeoutMs,
                 probes = 3,
                 localPrivateKeyBase64 = cachedWarp?.privateKeyBase64
             ).copy(isFavorite = endpoint.isFavorite)
             c.database.endpointDao().upsert(refreshed.toEntity())
+        }
+    }
+
+    // ------------------------------------------------------------------ Aether Protocol Discovery & Smart Connect Memory
+
+    fun discoverAetherProtocols() {
+        if (tunnelState.value is TunnelState.Connected || tunnelState.value is TunnelState.Connecting) {
+            CyberMuxVpnRuntime.stateMachine.updateDiscoveryState(
+                discoveryState.value.copy(
+                    isDiscovering = false,
+                    summaryMessage = "Disconnect the active VPN tunnel before running standalone protocol discovery."
+                )
+            )
+            return
+        }
+        discoveryJob?.cancel()
+        discoveryJob = viewModelScope.launch {
+            val prefs = preferences.value
+            val env = c.transportInspector.currentEnvironment()
+            _networkEnv.value = env
+            val networkKey = SmartConnectMemoryPolicy.buildNetworkKey(env.transportKey, _activeIspFingerprint.value)
+            val ispDisplay = listOfNotNull(
+                _ipIntelligence.value.isp.takeIf { it.isNotBlank() },
+                _ipIntelligence.value.asn.takeIf { it.isNotBlank() }
+            ).joinToString(" • ").ifBlank { env.transportKey }
+
+            val discoveryEngine = AetherProtocolDiscoveryEngine(app, c.database)
+            val finalState = discoveryEngine.discoverAndRank(
+                networkKey = networkKey,
+                networkTransport = env.transportKey,
+                ispDisplay = ispDisplay,
+                dnsPrimary = prefs.activeDnsPrimary,
+                dnsSecondary = prefs.activeDnsSecondary,
+                enableIpv6 = prefs.enableIpv6,
+                maxCandidates = 5,
+                onProgress = { st -> CyberMuxVpnRuntime.stateMachine.updateDiscoveryState(st) },
+                onLog = { line -> CyberMuxVpnRuntime.stateMachine.appendLog(line) }
+            )
+            CyberMuxVpnRuntime.stateMachine.updateDiscoveryState(finalState)
+            finalState.winnerId?.let { winnerId ->
+                com.cybermux.vpn.config.AetherCapabilityRegistry.byId(winnerId)?.let { cap ->
+                    c.preferences.setSelectedAetherMode(cap.mode)
+                    c.preferences.setAetherOpener(cap.opener)
+                    c.preferences.setAetherFragmentH2(cap.defaultEnableFragment)
+                }
+            }
+        }
+    }
+
+    fun clearConnectionMemory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.connectionMemoryDao().clearAll()
+            CyberMuxVpnRuntime.stateMachine.updateDiscoveryState(ProtocolDiscoveryState())
+            _settingsFeedback.value = "Smart Connect memory cleared. Next Smart Auto connect will run fresh discovery."
         }
     }
 
@@ -353,7 +491,9 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         aetherModeOverride: AetherProtocolMode? = null,
         nat64Country: String = "auto",
         exitLocationFilter: String = "",
-        profile: ProxyProfile? = null
+        profile: ProxyProfile? = null,
+        personalWorkerIdOverride: String? = null,
+        forceRediscover: Boolean = false
     ): VpnStartRequest {
         val prefs = preferences.value
         val engine = engineOverride ?: profile?.engineType ?: prefs.selectedEngine
@@ -361,17 +501,31 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             VpnEngineType.SING_BOX, VpnEngineType.AUTO_BEST -> resolveActiveSingBoxProfile()
             else -> null
         }
-        val bestSavedEndpoint = recommendedForIsp.value.firstOrNull()?.address
+        val bestSavedEndpoint = recommendedForIsp.value
+            .firstOrNull { it.protocol != "CF-Edge-TLS" }?.address
             ?: prefs.selectedEndpointAddress
+        val env = _networkEnv.value
+        val networkKey = SmartConnectMemoryPolicy.buildNetworkKey(env.transportKey, _activeIspFingerprint.value)
+        val ispDisplay = listOfNotNull(
+            _ipIntelligence.value.isp.takeIf { it.isNotBlank() },
+            _ipIntelligence.value.asn.takeIf { it.isNotBlank() }
+        ).joinToString(" • ")
+
+        val resolvedWorkerId = personalWorkerIdOverride?.takeIf { it.isNotBlank() }
+            ?: prefs.activePersonalWorkerId.takeIf { it.isNotBlank() }
+            ?: personalWorkers.value.firstOrNull { it.isTunnelCapable }?.id.orEmpty()
+
         return VpnStartRequest(
             engine = engine,
             endpointAddress = endpointOverride ?: effectiveProfile?.endpointOverride?.takeIf { it.isNotBlank() } ?: bestSavedEndpoint,
             aetherMode = aetherModeOverride ?: effectiveProfile?.aetherMode ?: prefs.selectedAetherMode,
             aetherScanMode = prefs.aetherScanMode,
+            aetherOpener = prefs.aetherOpener,
             aetherFragmentH2 = prefs.aetherFragmentH2,
             nat64Country = nat64Country,
             exitLocationFilter = exitLocationFilter,
             profileJson = effectiveProfile?.let { CyberHttpFactory.json.encodeToString(ProxyProfile.serializer(), it) }.orEmpty(),
+            personalWorkerId = resolvedWorkerId,
             dnsPrimary = prefs.activeDnsPrimary,
             dnsSecondary = prefs.activeDnsSecondary,
             mtu = prefs.mtu,
@@ -379,10 +533,16 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             autoReconnect = prefs.autoReconnect,
             connectionTimeoutSec = prefs.connectionTimeoutSec,
             torAutoRetry = prefs.torAutoRetry,
+            torExitCountryCode = prefs.torExitCountryCode,
             privacyMinimalLogs = prefs.privacyMinimalLogs,
             splitTunnelMode = prefs.splitTunnelMode,
             splitTunnelPackages = prefs.splitTunnelPackages.toList(),
-            notificationsEnabled = prefs.notificationsEnabled
+            notificationsEnabled = prefs.notificationsEnabled,
+            networkKey = networkKey,
+            networkTransport = env.transportKey,
+            ispDisplay = ispDisplay,
+            rememberWinner = prefs.smartConnectRememberWinners,
+            forceRediscover = forceRediscover
         )
     }
 
@@ -398,9 +558,9 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         CyberMuxVpnService.stop(app)
     }
 
-    // ------------------------------------------------------------------ Clean IP Scanner
+    // ------------------------------------------------------------------ Multi-Factor Clean IP Scanner
 
-    fun startEndpointScan(deep: Boolean) {
+    fun startEndpointScan(mode: EndpointScanMode = EndpointScanMode.COMBINED, deep: Boolean = false) {
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             val prefs = preferences.value
@@ -410,6 +570,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             if (env.transportType == NetworkTransportType.OFFLINE) {
                 _scanProgress.value = ScanProgress(
                     isScanning = false,
+                    scanMode = mode,
                     statusMessage = "Offline — connect to Wi-Fi or Mobile Data to scan."
                 )
                 return@launch
@@ -434,17 +595,23 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                 .distinct()
                 .take(4)
 
-            val candidates = WarpEndpointPool.generateStratified(
+            val candidates = WarpEndpointPool.generateForMode(
+                mode = mode,
                 count = count,
                 preferredPrefixes = preferredPrefixes
             )
             val cachedWarp = c.warpEnrollment.loadCached()
             val favoritesMap = favoriteEndpoints.value.associateBy { it.id }
             val batch = mutableListOf<ScannedEndpoint>()
-            val prober = RealWarpHandshakeProber(
-                probesPerEndpoint = prefs.scannerProbesPerEndpoint,
-                timeoutMs = prefs.scannerTimeoutMs,
-                fastFailOnFirstTimeout = true
+            val prober = MultiFactorEndpointProber(
+                warpProber = RealWarpHandshakeProber(
+                    probesPerEndpoint = prefs.scannerProbesPerEndpoint,
+                    timeoutMs = prefs.scannerTimeoutMs,
+                    fastFailOnFirstTimeout = true
+                ),
+                edgeTlsProber = CloudflareEdgeTlsProber(
+                    timeoutMs = (prefs.scannerTimeoutMs + 800).coerceIn(1500, 3500)
+                )
             )
 
             try {
@@ -456,11 +623,11 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                     proberOverride = prober
                 ).collect { ev ->
                     when (ev) {
-                        is ScanEvent.Progress -> _scanProgress.value = ev.progress
+                        is ScanEvent.Progress -> _scanProgress.value = ev.progress.copy(scanMode = mode)
                         is ScanEvent.EndpointTested -> {
                             val preserved = ev.endpoint.copy(
                                 isFavorite = favoritesMap.containsKey(ev.endpoint.id),
-                                countryCode = _ipIntelligence.value.countryCode
+                                countryCode = ev.endpoint.countryCode.ifBlank { _ipIntelligence.value.countryCode }
                             )
                             batch += preserved
                             if (batch.size >= 6) {
@@ -473,24 +640,27 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                                 c.database.endpointDao().upsertAll(batch.map { it.toEntity() })
                                 batch.clear()
                             }
-                            val best = ev.results.firstOrNull { it.status == EndpointStatus.VERIFIED }
-                            if (best != null && preferences.value.selectedEndpointAddress.isBlank()) {
-                                c.preferences.setSelectedEndpointAddress(best.address)
+                            val bestWarp = ev.results.firstOrNull {
+                                it.status == EndpointStatus.VERIFIED && it.protocol != "CF-Edge-TLS"
                             }
+                            if (bestWarp != null && preferences.value.selectedEndpointAddress.isBlank()) {
+                                c.preferences.setSelectedEndpointAddress(bestWarp.address)
+                            }
+                            val bestAny = ev.results.firstOrNull { it.status == EndpointStatus.VERIFIED }
                             val summary = ScanSessionSummary(
                                 id = UUID.randomUUID().toString(),
                                 startedAtEpochMs = startedAt,
                                 completedAtEpochMs = System.currentTimeMillis(),
                                 ispFingerprint = fp,
-                                ispDisplayName = ispName,
+                                ispDisplayName = "$ispName (${mode.displayName})",
                                 totalTested = ev.results.size,
                                 verifiedCount = ev.results.count { it.status == EndpointStatus.VERIFIED },
-                                bestEndpointAddress = best?.address,
-                                bestLatencyMs = best?.medianLatencyMs,
-                                bestScore = best?.qualityScore
+                                bestEndpointAddress = bestAny?.address,
+                                bestLatencyMs = bestAny?.medianLatencyMs,
+                                bestScore = bestAny?.qualityScore
                             )
                             c.database.scanSessionDao().insert(summary.toEntity())
-                            _scanProgress.value = _scanProgress.value.copy(isScanning = false)
+                            _scanProgress.value = _scanProgress.value.copy(isScanning = false, scanMode = mode)
                         }
                     }
                 }
@@ -524,7 +694,15 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { c.preferences.setSelectedEndpointAddress(address) }
     }
 
-    // ------------------------------------------------------------------ Profiles (sing-box, WireGuard, Backup & Restore)
+    fun applyScannedEdgeIpToActiveWorker(endpoint: ScannedEndpoint): Boolean {
+        val active = personalWorkers.value.firstOrNull { it.id == preferences.value.activePersonalWorkerId }
+            ?: personalWorkers.value.firstOrNull { it.isTunnelCapable }
+            ?: return false
+        setPersonalWorkerCleanEdgeIp(active.id, endpoint.ip)
+        return true
+    }
+
+    // ------------------------------------------------------------------ Profiles & Public Proxy Manager
 
     fun saveValidatedProfile(profile: ProxyProfile) {
         viewModelScope.launch {
@@ -635,7 +813,65 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    // ------------------------------------------------------------------ Tor Controls
+    fun importPublicProxies(rawText: String, sourceLabel: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val parsed = c.publicProxyValidator.parseProxyLines(rawText, sourceLabel = sourceLabel)
+            if (parsed.isEmpty()) {
+                _profileFeedback.value = "No valid public proxies found (use socks5://ip:port, http://ip:port, or ip:port)."
+                return@launch
+            }
+            c.database.publicProxyDao().upsertAll(parsed.map { it.toEntity() })
+            _profileFeedback.value = "Imported ${parsed.size} proxy endpoint(s). Tap Verify All before connecting."
+        }
+    }
+
+    fun verifyAllPublicProxies() {
+        proxyVerifyJob?.cancel()
+        proxyVerifyJob = viewModelScope.launch(Dispatchers.IO) {
+            val list = publicProxies.value
+            if (list.isEmpty()) return@launch
+            _isVerifyingProxies.value = true
+            var okCount = 0
+            try {
+                for (ep in list) {
+                    val checked = c.publicProxyValidator.verifyEndpoint(ep, checkAiReachability = true)
+                    if (checked.verifiedReachable) okCount++
+                    c.database.publicProxyDao().upsert(checked.toEntity())
+                }
+                _profileFeedback.value = "Verified ${list.size} public proxies: $okCount reachable."
+            } finally {
+                _isVerifyingProxies.value = false
+            }
+        }
+    }
+
+    fun pruneDeadPublicProxies() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.publicProxyDao().pruneDead(maxFailures = 2)
+            _profileFeedback.value = "Removed dead public proxies."
+        }
+    }
+
+    fun deletePublicProxy(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.publicProxyDao().deleteById(id)
+        }
+    }
+
+    fun buildProfileForPublicProxy(ep: PublicProxyEndpoint): ProxyProfile =
+        ProxyProfile(
+            id = "pub_${ep.id}",
+            name = "${ep.protocol.name} ${ep.host}:${ep.port}",
+            protocol = ep.protocol,
+            engineType = VpnEngineType.SING_BOX,
+            host = ep.host,
+            port = ep.port,
+            rawConfig = ep.rawUri,
+            createdAtEpochMs = System.currentTimeMillis(),
+            lastLatencyMs = ep.latencyMs
+        )
+
+    // ------------------------------------------------------------------ Tor Controls & AI Diagnostics
 
     fun startTorProxyOnly() {
         torProxyJob?.cancel()
@@ -644,13 +880,13 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             val res = c.torRunner.start(
                 vpnMode = false,
                 autoRetry = prefs.torAutoRetry,
-                bootstrapTimeoutSec = prefs.connectionTimeoutSec.coerceAtLeast(45)
+                bootstrapTimeoutSec = prefs.connectionTimeoutSec.coerceAtLeast(45),
+                exitCountryCode = prefs.torExitCountryCode
             ) { line ->
                 CyberMuxVpnRuntime.stateMachine.appendLog(line)
             }
             res.onSuccess { socksPort ->
-                val (exitIp, isTor) = c.ipDetector.verifyTorExit(socksPort)
-                c.torRunner.updateExitIp(exitIp, isTor)
+                resolveAndUpdateTorExit(socksPort)
             }
         }
     }
@@ -676,13 +912,48 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     fun verifyTorExitIp() {
         viewModelScope.launch {
             val port = torStatus.value.socksPort
-            val (ip, isTor) = c.ipDetector.verifyTorExit(port)
-            c.torRunner.updateExitIp(ip, isTor)
+            resolveAndUpdateTorExit(port)
             c.torRunner.refreshCircuits()
         }
     }
 
-    // ------------------------------------------------------------------ Self-Service Cloudflare Worker Manager
+    private suspend fun resolveAndUpdateTorExit(socksPort: Int) {
+        val (exitIp, isTor) = c.ipDetector.verifyTorExit(socksPort)
+        val intel = c.ipDetector.detectCurrentIp(localSocksPort = socksPort)
+        val resolvedIp = exitIp ?: intel.ip.takeIf { it.isNotBlank() }
+        c.torRunner.updateExitDetails(
+            exitIp = resolvedIp,
+            countryCode = intel.countryCode,
+            countryName = intel.countryName,
+            isp = intel.isp,
+            confirmedTor = isTor
+        )
+    }
+
+    fun testAiServicesViaTor() {
+        val status = torStatus.value
+        if (!status.isRunning || !status.socksReachable) return
+        viewModelScope.launch {
+            _isTestingTorAi.value = true
+            val targets = c.aiTester.defaultTargets
+            val exitIp = status.exitIp
+            val current = targets.map { AiConnectivityResult(target = it, status = AiProbeStatus.UNTESTED) }.toMutableList()
+            _torAiResults.value = current.toList()
+            for (i in current.indices) {
+                current[i] = current[i].copy(status = AiProbeStatus.TESTING)
+                _torAiResults.value = current.toList()
+                current[i] = c.aiTester.testTarget(
+                    target = current[i].target,
+                    observedPublicIp = exitIp,
+                    localSocksPort = status.socksPort
+                )
+                _torAiResults.value = current.toList()
+            }
+            _isTestingTorAi.value = false
+        }
+    }
+
+    // ------------------------------------------------------------------ Self-Service Personal Cloudflare Worker Manager
 
     private fun restoreCloudflareAccountIfStored() {
         val token = c.vault.getSecret(KeystoreSecureVault.KEY_CLOUDFLARE_API_TOKEN) ?: return
@@ -719,7 +990,15 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             c.preferences.setConnectedWorker("", "")
         }
-        _cloudflareState.value = CloudflareUiState(statusMessage = "Cloudflare account disconnected and token removed from Android Keystore.")
+        _cloudflareState.value = _cloudflareState.value.copy(
+            isLoading = false,
+            account = null,
+            workers = emptyList(),
+            activeWorkerName = "",
+            activeWorkerUrl = "",
+            errorMessage = null,
+            statusMessage = "Cloudflare account disconnected and API token removed from Android Keystore."
+        )
     }
 
     fun refreshCloudflareWorkers() {
@@ -734,19 +1013,70 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun createMyCloudflareWorker(customName: String, template: WorkerTemplateKind) {
+    fun createMyCloudflareWorker(
+        customName: String,
+        template: WorkerTemplateKind,
+        wsPath: String = "/ws",
+        cleanEdgeIp: String = "",
+        proxyFallback: String = "",
+        dohUpstream: String = "https://cloudflare-dns.com/dns-query",
+        enableTlsFragment: Boolean = true
+    ) {
         val token = c.vault.getSecret(KeystoreSecureVault.KEY_CLOUDFLARE_API_TOKEN) ?: return
         val acct = _cloudflareState.value.account ?: return
         val finalName = customName.trim().lowercase().ifBlank {
             c.cloudflareApi.generateUniqueWorkerName(template.defaultNamePrefix)
         }
-        deployOrUpdateWorker(token, acct.accountId, acct.workersSubdomain, finalName, template, isUpdate = false)
+        deployOrUpdateWorker(
+            token = token,
+            accountId = acct.accountId,
+            subdomain = acct.workersSubdomain,
+            scriptName = finalName,
+            template = template,
+            wsPath = wsPath,
+            cleanEdgeIp = cleanEdgeIp,
+            proxyFallback = proxyFallback,
+            dohUpstream = dohUpstream,
+            enableTlsFragment = enableTlsFragment,
+            isUpdate = false
+        )
     }
 
     fun updateCloudflareWorker(worker: CloudflareWorkerSummary, template: WorkerTemplateKind) {
         val token = c.vault.getSecret(KeystoreSecureVault.KEY_CLOUDFLARE_API_TOKEN) ?: return
         val acct = _cloudflareState.value.account ?: return
-        deployOrUpdateWorker(token, acct.accountId, acct.workersSubdomain, worker.name, template, isUpdate = true)
+        val existingPw = personalWorkers.value.firstOrNull { it.scriptName == worker.name }
+        deployOrUpdateWorker(
+            token = token,
+            accountId = acct.accountId,
+            subdomain = acct.workersSubdomain,
+            scriptName = worker.name,
+            template = template,
+            wsPath = existingPw?.wsPath ?: "/ws",
+            cleanEdgeIp = existingPw?.cleanEdgeIp.orEmpty(),
+            proxyFallback = existingPw?.proxyIpFallback.orEmpty(),
+            dohUpstream = existingPw?.dohUpstream ?: "https://cloudflare-dns.com/dns-query",
+            enableTlsFragment = existingPw?.enableTlsFragment ?: true,
+            isUpdate = true
+        )
+    }
+
+    fun redeployPersonalWorker(worker: PersonalWorkerConfig) {
+        val token = c.vault.getSecret(KeystoreSecureVault.KEY_CLOUDFLARE_API_TOKEN) ?: return
+        val acct = _cloudflareState.value.account ?: return
+        deployOrUpdateWorker(
+            token = token,
+            accountId = acct.accountId,
+            subdomain = acct.workersSubdomain,
+            scriptName = worker.scriptName,
+            template = worker.templateKind,
+            wsPath = worker.wsPath,
+            cleanEdgeIp = worker.cleanEdgeIp,
+            proxyFallback = worker.proxyIpFallback,
+            dohUpstream = worker.dohUpstream,
+            enableTlsFragment = worker.enableTlsFragment,
+            isUpdate = true
+        )
     }
 
     private fun deployOrUpdateWorker(
@@ -755,34 +1085,108 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         subdomain: String?,
         scriptName: String,
         template: WorkerTemplateKind,
+        wsPath: String,
+        cleanEdgeIp: String,
+        proxyFallback: String,
+        dohUpstream: String,
+        enableTlsFragment: Boolean,
         isUpdate: Boolean
     ) {
         viewModelScope.launch {
             _cloudflareState.value = _cloudflareState.value.copy(isLoading = true, errorMessage = null, statusMessage = null)
+
+            val existingLocal = c.database.personalWorkerDao().getByScriptName(scriptName)?.toDomain()
+            val workerId = existingLocal?.id ?: UUID.randomUUID().toString()
+            val personalOptions = if (template == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL) {
+                val existingUuid = c.vault.getSecret(KeystoreSecureVault.workerUuidKey(workerId))
+                val uuid = existingUuid?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+                c.vault.putSecret(KeystoreSecureVault.workerUuidKey(workerId), uuid)
+                PersonalWorkerDeployOptions(
+                    uuid = uuid,
+                    wsPath = wsPath.trim().ifBlank { "/ws" },
+                    proxyIpFallback = proxyFallback.trim(),
+                    dohUpstream = dohUpstream.trim().ifBlank { "https://cloudflare-dns.com/dns-query" }
+                )
+            } else {
+                null
+            }
+
             when (val res = c.cloudflareApi.deployWorker(
                 token = token,
                 accountId = accountId,
                 scriptName = scriptName,
                 templateKind = template,
                 subdomain = subdomain,
-                verifyHealthAfterDeploy = true
+                verifyHealthAfterDeploy = true,
+                personalOptions = personalOptions
             )) {
-                is CloudflareApiResult.Failure -> _cloudflareState.value = _cloudflareState.value.copy(
-                    isLoading = false,
-                    errorMessage = res.message,
-                    analyzedDiagnostic = res.diagnostic ?: _cloudflareState.value.analyzedDiagnostic
-                )
+                is CloudflareApiResult.Failure -> {
+                    appendDeployHistory(
+                        WorkerDeploymentRecord(
+                            timestampEpochMs = System.currentTimeMillis(),
+                            scriptName = scriptName,
+                            action = if (isUpdate) "Redeploy" else "Create",
+                            templateKind = template,
+                            succeeded = false,
+                            detail = res.message.take(120)
+                        )
+                    )
+                    _cloudflareState.value = _cloudflareState.value.copy(
+                        isLoading = false,
+                        errorMessage = res.message,
+                        analyzedDiagnostic = res.diagnostic ?: _cloudflareState.value.analyzedDiagnostic
+                    )
+                }
                 is CloudflareApiResult.Success -> {
                     val deployed = res.data
                     val deployedUrl = deployed.subdomainUrl.orEmpty()
                     if (deployedUrl.isNotBlank()) {
                         c.preferences.setConnectedWorker(deployed.name, deployedUrl)
                     }
+                    if (template == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL && deployedUrl.isNotBlank()) {
+                        val host = runCatching { URI(deployedUrl).host.orEmpty() }.getOrDefault("")
+                        val now = System.currentTimeMillis()
+                        val config = PersonalWorkerConfig(
+                            id = workerId,
+                            displayName = existingLocal?.displayName?.ifBlank { deployed.name } ?: deployed.name,
+                            scriptName = deployed.name,
+                            accountId = accountId,
+                            workerHost = host,
+                            workerUrl = deployedUrl,
+                            wsPath = personalOptions?.wsPath ?: "/ws",
+                            templateKind = template,
+                            cleanEdgeIp = cleanEdgeIp.trim(),
+                            proxyIpFallback = proxyFallback.trim(),
+                            dohUpstream = dohUpstream.trim().ifBlank { "https://cloudflare-dns.com/dns-query" },
+                            enableTlsFragment = enableTlsFragment,
+                            createdAtEpochMs = existingLocal?.createdAtEpochMs ?: now,
+                            updatedAtEpochMs = now,
+                            lastConnectedEpochMs = existingLocal?.lastConnectedEpochMs ?: 0L,
+                            lastHealthOk = deployed.lastHealthOk,
+                            lastHealthLatencyMs = deployed.lastHealthLatencyMs,
+                            lastHealthColo = deployed.lastHealthColo,
+                            deploymentHistorySummary = "${if (isUpdate) "Updated" else "Deployed"} @ $now"
+                        )
+                        c.database.personalWorkerDao().upsert(config.toEntity())
+                        c.preferences.setActivePersonalWorkerId(workerId)
+                    }
+
                     val healthNote = when (deployed.lastHealthOk) {
-                        true -> " • /health OK (${deployed.lastHealthLatencyMs ?: 0}ms)"
+                        true -> " • /health OK (${deployed.lastHealthLatencyMs ?: 0}ms${if (deployed.lastHealthColo.isNotBlank()) " ${deployed.lastHealthColo}" else ""})"
                         false -> " • deployed (propagating or health warning)"
                         null -> ""
                     }
+                    appendDeployHistory(
+                        WorkerDeploymentRecord(
+                            timestampEpochMs = System.currentTimeMillis(),
+                            scriptName = deployed.name,
+                            action = if (isUpdate) "Redeploy" else "Create",
+                            templateKind = template,
+                            succeeded = true,
+                            latencyMs = deployed.lastHealthLatencyMs,
+                            detail = deployedUrl.ifBlank { "Deployed" } + healthNote
+                        )
+                    )
                     _cloudflareState.value = _cloudflareState.value.copy(
                         isLoading = false,
                         activeWorkerName = deployed.name,
@@ -796,6 +1200,11 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun appendDeployHistory(rec: WorkerDeploymentRecord) {
+        val updated = (listOf(rec) + _cloudflareState.value.deploymentHistory).take(20)
+        _cloudflareState.value = _cloudflareState.value.copy(deploymentHistory = updated)
+    }
+
     fun connectExistingWorker(name: String, rawUrl: String) {
         val normalizedUrl = rawUrl.trim().trimEnd('/')
         if (!normalizedUrl.startsWith("https://", ignoreCase = true)) {
@@ -807,22 +1216,22 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         val workerName = name.trim().ifBlank { "custom-worker" }
         viewModelScope.launch {
             _cloudflareState.value = _cloudflareState.value.copy(isLoading = true, errorMessage = null, statusMessage = null)
-            when (val res = c.cloudflareApi.testWorkerHealth(normalizedUrl)) {
+            when (val res = c.cloudflareApi.probeWorkerHealthDetailed(normalizedUrl)) {
                 is CloudflareApiResult.Failure -> {
                     _cloudflareState.value = _cloudflareState.value.copy(isLoading = false, errorMessage = res.message)
                 }
                 is CloudflareApiResult.Success -> {
-                    val (ok, latency, diag) = res.data
+                    val h = res.data
                     c.preferences.setConnectedWorker(workerName, normalizedUrl)
                     _cloudflareState.value = _cloudflareState.value.copy(
                         isLoading = false,
                         activeWorkerName = workerName,
                         activeWorkerUrl = normalizedUrl,
-                        analyzedDiagnostic = diag ?: _cloudflareState.value.analyzedDiagnostic,
-                        statusMessage = if (ok) {
-                            "Connected to '$workerName' (/health OK in ${latency}ms)."
+                        analyzedDiagnostic = h.diagnostic ?: _cloudflareState.value.analyzedDiagnostic,
+                        statusMessage = if (h.ok) {
+                            "Connected to '$workerName' (/health OK in ${h.latencyMs}ms${if (h.colo.isNotBlank()) " • ${h.colo}" else ""})."
                         } else {
-                            "Saved '$workerName', but /health returned an issue (${diag?.errorCode ?: "check URL"})."
+                            "Saved '$workerName', but /health returned an issue (${h.diagnostic?.errorCode ?: "HTTP ${h.statusCode ?: "err"}"})."
                         }
                     )
                 }
@@ -841,10 +1250,76 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                     if (_cloudflareState.value.activeWorkerName == scriptName) {
                         c.preferences.setConnectedWorker("", "")
                     }
+                    c.database.personalWorkerDao().getByScriptName(scriptName)?.let { pw ->
+                        c.vault.removeSecret(KeystoreSecureVault.workerUuidKey(pw.id))
+                        c.database.personalWorkerDao().deleteById(pw.id)
+                        if (preferences.value.activePersonalWorkerId == pw.id) {
+                            c.preferences.setActivePersonalWorkerId("")
+                        }
+                    }
                     _cloudflareState.value = _cloudflareState.value.copy(isLoading = false, statusMessage = "Deleted Worker '$scriptName'.")
                     refreshCloudflareWorkers()
                 }
             }
+        }
+    }
+
+    fun deletePersonalWorker(worker: PersonalWorkerConfig) {
+        viewModelScope.launch {
+            val token = c.vault.getSecret(KeystoreSecureVault.KEY_CLOUDFLARE_API_TOKEN)
+            val acct = _cloudflareState.value.account
+            if (token != null && acct != null) {
+                c.cloudflareApi.deleteWorker(token, acct.accountId, worker.scriptName)
+            }
+            c.vault.removeSecret(KeystoreSecureVault.workerUuidKey(worker.id))
+            c.database.personalWorkerDao().deleteById(worker.id)
+            if (preferences.value.activePersonalWorkerId == worker.id) {
+                c.preferences.setActivePersonalWorkerId("")
+            }
+            if (_cloudflareState.value.activeWorkerName == worker.scriptName) {
+                c.preferences.setConnectedWorker("", "")
+            }
+            _cloudflareState.value = _cloudflareState.value.copy(
+                statusMessage = "Removed personal Worker '${worker.scriptName}' and wiped its UUID from Android Keystore."
+            )
+            refreshCloudflareWorkers()
+        }
+    }
+
+    fun testPersonalWorkerHealth(worker: PersonalWorkerConfig) {
+        viewModelScope.launch {
+            _cloudflareState.value = _cloudflareState.value.copy(isLoading = true, errorMessage = null)
+            when (val res = c.cloudflareApi.probeWorkerHealthDetailed(worker.workerUrl)) {
+                is CloudflareApiResult.Failure -> _cloudflareState.value = _cloudflareState.value.copy(isLoading = false, errorMessage = res.message)
+                is CloudflareApiResult.Success -> {
+                    val h = res.data
+                    c.database.personalWorkerDao().updateHealth(worker.id, h.ok, h.latencyMs, h.colo)
+                    _cloudflareState.value = _cloudflareState.value.copy(
+                        isLoading = false,
+                        analyzedDiagnostic = h.diagnostic ?: _cloudflareState.value.analyzedDiagnostic,
+                        statusMessage = if (h.ok) {
+                            "${worker.scriptName} /health OK (${h.latencyMs}ms${if (h.colo.isNotBlank()) " • ${h.colo}" else ""})"
+                        } else null,
+                        errorMessage = if (!h.ok) {
+                            "${worker.scriptName} health check failed (${h.diagnostic?.errorCode ?: "HTTP ${h.statusCode ?: "err"}"})"
+                        } else null
+                    )
+                }
+            }
+        }
+    }
+
+    fun setPersonalWorkerCleanEdgeIp(workerId: String, cleanEdgeIp: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = c.database.personalWorkerDao().getById(workerId)?.toDomain() ?: return@launch
+            val updated = existing.copy(
+                cleanEdgeIp = cleanEdgeIp.trim(),
+                updatedAtEpochMs = System.currentTimeMillis()
+            )
+            c.database.personalWorkerDao().upsert(updated.toEntity())
+            _cloudflareState.value = _cloudflareState.value.copy(
+                statusMessage = "Bound Clean Edge IP ${cleanEdgeIp.trim()} to '${existing.scriptName}'."
+            )
         }
     }
 
@@ -855,19 +1330,27 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             _cloudflareState.value = _cloudflareState.value.copy(isLoading = true, errorMessage = null)
-            when (val res = c.cloudflareApi.testWorkerHealth(url)) {
+            when (val res = c.cloudflareApi.probeWorkerHealthDetailed(url)) {
                 is CloudflareApiResult.Failure -> _cloudflareState.value = _cloudflareState.value.copy(isLoading = false, errorMessage = res.message)
                 is CloudflareApiResult.Success -> {
-                    val (ok, latency, diag) = res.data
+                    val h = res.data
                     val updated = _cloudflareState.value.workers.map { w ->
-                        if (w.name == worker.name) w.copy(lastHealthOk = ok, lastHealthLatencyMs = latency, lastDiagnostic = diag) else w
+                        if (w.name == worker.name) {
+                            w.copy(
+                                lastHealthOk = h.ok,
+                                lastHealthLatencyMs = h.latencyMs,
+                                lastHealthColo = h.colo,
+                                supportsTunnel = h.supportsTunnel,
+                                lastDiagnostic = h.diagnostic
+                            )
+                        } else w
                     }
                     _cloudflareState.value = _cloudflareState.value.copy(
                         isLoading = false,
                         workers = updated,
-                        analyzedDiagnostic = diag ?: _cloudflareState.value.analyzedDiagnostic,
-                        statusMessage = if (ok) "${worker.name} /health OK (${latency}ms)" else null,
-                        errorMessage = if (!ok) "${worker.name} health check failed (${diag?.errorCode ?: "HTTP error"})" else null
+                        analyzedDiagnostic = h.diagnostic ?: _cloudflareState.value.analyzedDiagnostic,
+                        statusMessage = if (h.ok) "${worker.name} /health OK (${h.latencyMs}ms${if (h.colo.isNotBlank()) " • ${h.colo}" else ""})" else null,
+                        errorMessage = if (!h.ok) "${worker.name} health check failed (${h.diagnostic?.errorCode ?: "HTTP error"})" else null
                     )
                 }
             }
@@ -1002,6 +1485,9 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     fun setThemeMode(mode: AppThemeMode) = viewModelScope.launch { c.preferences.setThemeMode(mode) }
     fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { c.preferences.setDynamicColor(enabled) }
     fun setAutoReconnect(enabled: Boolean) = viewModelScope.launch { c.preferences.setAutoReconnect(enabled) }
+    fun setSmartConnectRememberWinners(enabled: Boolean) = viewModelScope.launch {
+        c.preferences.setSmartConnectRememberWinners(enabled)
+    }
     fun setConnectionTimeoutSec(sec: Int) = viewModelScope.launch { c.preferences.setConnectionTimeoutSec(sec) }
     fun setAutoConnectOnLaunch(enabled: Boolean) = viewModelScope.launch { c.preferences.setAutoConnectOnLaunch(enabled) }
     fun setAutoScanOnNetworkChange(enabled: Boolean) = viewModelScope.launch { c.preferences.setAutoScanOnNetworkChange(enabled) }
@@ -1021,9 +1507,12 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     fun setSelectedEngine(engine: VpnEngineType) = viewModelScope.launch { c.preferences.setSelectedEngine(engine) }
     fun setSelectedAetherMode(mode: AetherProtocolMode) = viewModelScope.launch { c.preferences.setSelectedAetherMode(mode) }
     fun setAetherScanMode(mode: AetherScanMode) = viewModelScope.launch { c.preferences.setAetherScanMode(mode) }
+    fun setAetherOpener(opener: AetherOpenerMode) = viewModelScope.launch { c.preferences.setAetherOpener(opener) }
     fun setAetherFragmentH2(enabled: Boolean) = viewModelScope.launch { c.preferences.setAetherFragmentH2(enabled) }
+    fun setActivePersonalWorkerId(id: String) = viewModelScope.launch { c.preferences.setActivePersonalWorkerId(id) }
     fun setTorVpnMode(vpnMode: Boolean) = viewModelScope.launch { c.preferences.setTorVpnMode(vpnMode) }
     fun setTorAutoRetry(enabled: Boolean) = viewModelScope.launch { c.preferences.setTorAutoRetry(enabled) }
+    fun setTorExitCountry(code: String) = viewModelScope.launch { c.preferences.setTorExitCountryCode(code) }
 
     fun resetWarpIdentity() {
         c.vault.removeSecret(KeystoreSecureVault.KEY_WARP_ACCOUNT_JSON)
@@ -1053,10 +1542,13 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
 
     fun clearEncryptedVault() {
         c.vault.clearAll()
-        viewModelScope.launch { c.preferences.setConnectedWorker("", "") }
-        _cloudflareState.value = CloudflareUiState()
+        viewModelScope.launch {
+            c.preferences.setConnectedWorker("", "")
+            c.preferences.setActivePersonalWorkerId("")
+        }
+        _cloudflareState.value = CloudflareUiState(personalWorkers = personalWorkers.value)
         _adminState.value = AdminUiState()
-        _settingsFeedback.value = "Encrypted vault wiped."
+        _settingsFeedback.value = "Encrypted vault wiped (Cloudflare tokens, Worker UUIDs, WARP keys, Admin session)."
     }
 
     fun checkForUpdates() {

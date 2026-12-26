@@ -7,26 +7,143 @@ enum class VpnEngineType {
     AUTO_BEST,
     WARP_WIREGUARD,
     AETHER_MASQUE,
+    PERSONAL_WORKER,
     SING_BOX,
     TOR
 }
 
+/**
+ * Verified transport modes compiled into official CluvexStudio/Aether v2.5.0 (aether/src/cli.rs).
+ * Every enum value maps 1:1 to real upstream CLI flags.
+ */
 @Serializable
 enum class AetherProtocolMode(val cliFlag: String, val displayName: String) {
     MASQUE_H3("--masque --h3", "MASQUE (HTTP/3 QUIC)"),
     MASQUE_H2("--masque --h2", "MASQUE (HTTP/2 TCP)"),
     WIREGUARD_WARP("--wg", "WireGuard WARP"),
-    GOOL_NAT64("--gool", "Gool (WARP-in-MASQUE)"),
+    GOOL_NAT64("--gool", "Gool (WG-in-MASQUE + NAT64)"),
+    GOOL_CLASSIC("--gool-classic", "Gool Classic (WG-in-WG)"),
     MIM_H3("--mim --h3", "MiM (MASQUE-in-MASQUE H3)"),
     MIM_H2("--mim --h2", "MiM (MASQUE-in-MASQUE H2)")
 }
 
+/**
+ * Verified endpoint discovery scan modes in CluvexStudio/Aether v2.5.0 (--scan).
+ */
 @Serializable
 enum class AetherScanMode(val cliValue: String, val displayName: String) {
     TURBO("turbo", "Turbo (Fastest)"),
     BALANCED("balanced", "Balanced"),
-    VERIFIED("verified", "Verified Edges")
+    THOROUGH("thorough", "Thorough"),
+    VERIFIED("verified", "Stealth / Verified"),
+    IRONCLAD("ironclad", "Ironclad (Full HTTP Check)")
 }
+
+/**
+ * Verified UDP flow openers in CluvexStudio/Aether v2.5.0 (--opener) for HTTP/3 DPI traversal.
+ */
+@Serializable
+enum class AetherOpenerMode(val cliValue: String, val displayName: String) {
+    AUTO("auto", "Auto (STUN + QUIC v2)"),
+    STUN("stun", "STUN Call Opener"),
+    QUIC_V2("quic-v2", "QUIC v2 Negotiation"),
+    OFF("off", "Off (Standard)")
+}
+
+/**
+ * Source-audited capability descriptor for a single Aether Core v2.5.0 protocol/transport combination.
+ */
+@Serializable
+data class AetherProtocolCapability(
+    val id: String,
+    val mode: AetherProtocolMode,
+    val displayName: String,
+    val carrierTransport: String,
+    val usesUdp: Boolean,
+    val usesTcp443: Boolean,
+    val supportsTlsFragment: Boolean,
+    val defaultEnableFragment: Boolean = false,
+    val opener: AetherOpenerMode = AetherOpenerMode.AUTO,
+    val supportsIpv4: Boolean = true,
+    val supportsIpv6: Boolean = true,
+    val supportsDnsOverride: Boolean = true,
+    val supportsNat64Exit: Boolean = false,
+    val dpiResistanceGrade: String,
+    val priorityOrder: Int,
+    val notes: String
+)
+
+/**
+ * Privacy-safe, network-aware Smart Connect winner persisted locally in Room.
+ * Never stores passwords, private keys, or API tokens.
+ */
+@Serializable
+data class ConnectionMemoryRecord(
+    val id: String,
+    val networkKey: String,
+    val networkTransport: String,
+    val ispDisplay: String,
+    val engine: VpnEngineType,
+    val protocolId: String,
+    val protocolLabel: String,
+    val transportLabel: String,
+    val profileId: String = "",
+    val endpointAddress: String = "",
+    val configParamsJson: String = "",
+    val lastSuccessEpochMs: Long = 0L,
+    val lastFailureEpochMs: Long = 0L,
+    val consecutiveFailures: Int = 0,
+    val successCount: Int = 0,
+    val lastConnectTimeMs: Int? = null,
+    val lastLatencyMs: Int? = null,
+    val lastDownloadKbps: Int? = null,
+    val lastUploadKbps: Int? = null,
+    val stabilityScore: Double = 0.0,
+    val qualityScore: Double = 0.0
+)
+
+@Serializable
+enum class DiscoveryCandidateStatus {
+    PENDING,
+    TESTING,
+    SUCCEEDED,
+    FAILED,
+    SKIPPED_COOLDOWN
+}
+
+@Serializable
+data class ProtocolDiscoveryResult(
+    val candidateId: String,
+    val engine: VpnEngineType,
+    val protocolLabel: String,
+    val transportLabel: String,
+    val status: DiscoveryCandidateStatus = DiscoveryCandidateStatus.PENDING,
+    val connectTimeMs: Int? = null,
+    val latencyMs: Int? = null,
+    val downloadKbps: Int? = null,
+    val uploadKbps: Int? = null,
+    val dnsVerified: Boolean = false,
+    val trafficVerified: Boolean = false,
+    val stabilityScore: Double = 0.0,
+    val totalScore: Double = 0.0,
+    val exitIp: String? = null,
+    val failureReason: String? = null,
+    val testedAtEpochMs: Long = 0L
+)
+
+@Serializable
+data class ProtocolDiscoveryState(
+    val isDiscovering: Boolean = false,
+    val networkKey: String = "",
+    val phaseLabel: String = "",
+    val currentCandidateLabel: String = "",
+    val completedCount: Int = 0,
+    val totalCount: Int = 0,
+    val usedRememberedWinner: Boolean = false,
+    val winnerId: String? = null,
+    val results: List<ProtocolDiscoveryResult> = emptyList(),
+    val summaryMessage: String = ""
+)
 
 @Serializable
 enum class TunnelHealth {
@@ -60,11 +177,15 @@ data class TunnelMetrics(
     val totalDownloadBytes: Long = 0L,
     val latencyMs: Int? = null,
     val handshakeAgeSec: Long? = null,
+    val measuredDownloadKbps: Int? = null,
+    val measuredUploadKbps: Int? = null,
     val health: TunnelHealth = TunnelHealth.GOOD
 )
 
 sealed interface TunnelState {
     data object Disconnected : TunnelState
+
+    data object Disconnecting : TunnelState
 
     data class Connecting(
         val engine: VpnEngineType,
@@ -83,7 +204,8 @@ sealed interface TunnelState {
         val colo: String? = null,
         val localSocksPort: Int? = null,
         val activeProfileName: String? = null,
-        val verifiedTraffic: Boolean = true
+        val verifiedTraffic: Boolean = true,
+        val isDeviceWideVpn: Boolean = true
     ) : TunnelState
 
     data class Reconnecting(

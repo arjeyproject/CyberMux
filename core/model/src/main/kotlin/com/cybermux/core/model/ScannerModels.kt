@@ -11,6 +11,13 @@ enum class EndpointStatus {
 }
 
 @Serializable
+enum class EndpointScanMode(val displayName: String) {
+    WARP_UDP("WARP / WG UDP"),
+    CLOUDFLARE_EDGE_TLS("CF Edge HTTPS / Worker"),
+    COMBINED("Full Multi-Factor")
+}
+
+@Serializable
 enum class IpType {
     CLOUDFLARE_ANYCAST,
     RESIDENTIAL_ISP,
@@ -64,6 +71,10 @@ data class ScannedEndpoint(
     val latencyMs: Int? = null,
     val medianLatencyMs: Int? = null,
     val jitterMs: Int? = null,
+    val tcpConnectMs: Int? = null,
+    val tlsHandshakeMs: Int? = null,
+    val httpsLatencyMs: Int? = null,
+    val downloadKbps: Int? = null,
     val packetLossPercent: Double = 100.0,
     val probesSent: Int = 0,
     val probesSucceeded: Int = 0,
@@ -76,6 +87,9 @@ data class ScannedEndpoint(
     val colo: String = "",
     val ipType: IpType = IpType.CLOUDFLARE_ANYCAST,
     val reputationGrade: ReputationGrade = ReputationGrade.UNKNOWN,
+    val compatibleProtocols: List<String> = emptyList(),
+    val qualityBadges: List<String> = emptyList(),
+    val aiReachable: Boolean? = null,
     val isFavorite: Boolean = false,
     val lastTestedEpochMs: Long = 0L,
     val errorReason: String? = null
@@ -84,23 +98,48 @@ data class ScannedEndpoint(
         get() = if (ip.contains(':')) "[$ip]:$port" else "$ip:$port"
 }
 
+/**
+ * Validated free / user-provided public proxy endpoint with explicit untrusted-proxy warnings,
+ * real exit-IP verification, AI reachability status, and automatic dead-endpoint pruning.
+ */
+@Serializable
+data class PublicProxyEndpoint(
+    val id: String,
+    val name: String,
+    val protocol: ProxyProtocol,
+    val host: String,
+    val port: Int,
+    val rawUri: String,
+    val sourceLabel: String = "User Provided",
+    val verifiedReachable: Boolean = false,
+    val latencyMs: Int? = null,
+    val verifiedExitIp: String = "",
+    val verifiedCountryCode: String = "",
+    val aiReachable: Boolean? = null,
+    val consecutiveFailures: Int = 0,
+    val lastCheckedEpochMs: Long = 0L,
+    val lastError: String? = null
+)
+
 @Serializable
 data class ScoreWeights(
-    val availability: Double = 0.30,
-    val latency: Double = 0.25,
-    val packetLoss: Double = 0.20,
-    val reliability: Double = 0.10,
-    val ispCompatibility: Double = 0.10,
-    val reputation: Double = 0.05
+    val availability: Double = 0.28,
+    val latency: Double = 0.22,
+    val reliability: Double = 0.16,
+    val packetLoss: Double = 0.12,
+    val throughput: Double = 0.10,
+    val ispCompatibility: Double = 0.06,
+    val reputation: Double = 0.06
 ) {
     fun normalized(): ScoreWeights {
-        val sum = (availability + latency + packetLoss + reliability + ispCompatibility + reputation)
-            .coerceAtLeast(0.0001)
-        return ScoreWeights(
+        val sum = (availability + latency + reliability + packetLoss + throughput + ispCompatibility + reputation)
+            .takeIf { it > 0.0 } ?: return ScoreWeights()
+        return copy(
             availability = availability / sum,
             latency = latency / sum,
-            packetLoss = packetLoss / sum,
             reliability = reliability / sum,
+            packetLoss = packetLoss / sum,
+            throughput = throughput / sum,
             ispCompatibility = ispCompatibility / sum,
             reputation = reputation / sum
         )
@@ -110,16 +149,15 @@ data class ScoreWeights(
 @Serializable
 data class ScanProgress(
     val isScanning: Boolean = false,
-    val scannedCount: Int = 0,
-    val totalCount: Int = 0,
-    val verifiedCount: Int = 0,
+    val scanMode: EndpointScanMode = EndpointScanMode.WARP_UDP,
+    val completed: Int = 0,
+    val total: Int = 0,
+    val verifiedFound: Int = 0,
     val currentCandidate: String = "",
-    val activeIspFingerprint: String = "",
-    val startedAtEpochMs: Long = 0L,
     val statusMessage: String = ""
 ) {
     val fraction: Float
-        get() = if (totalCount <= 0) 0f else (scannedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+        get() = if (total <= 0) 0f else (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
 }
 
 @Serializable

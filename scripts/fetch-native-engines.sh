@@ -111,5 +111,16 @@ extract_singbox "sing-box-1.14.11-android-arm64.tar.gz" "sing-box-1.14.11-androi
 extract_singbox "sing-box-1.14.11-android-arm.tar.gz" "sing-box-1.14.11-android-arm" "armeabi-v7a"
 extract_singbox "sing-box-1.14.11-android-amd64.tar.gz" "sing-box-1.14.11-android-amd64" "x86_64"
 
-echo "=== Native engines ready ==="
-ls -lh "$LIBS_DIR/hev-socks5-tunnel.aar" "$JNI_DIR"/*/*.so
+# 4. Tor Project tor-0.4.9.5 IPv4 GeoIP Database (IPFire Location, CC BY-SA 4.0)
+# APK packaging automatically deflate-compresses plain text assets (~72% compression -> ~2.45 MiB).
+ASSETS_TOR_DIR="$ROOT_DIR/vpn/engines/src/main/assets/tor"
+mkdir -p "$ASSETS_TOR_DIR"
+rm -f "$ASSETS_TOR_DIR/geoip.gz"
+download_and_verify \
+  "https://gitlab.torproject.org/tpo/core/tor/-/raw/tor-0.4.9.5/src/config/geoip" \
+  "tor-0.4.9.5-geoip" \
+  "9436215a73fd055ebc4d10aa211ae1a901bb58b04be2e73143d03ef1fac090dc"
+cp "$CACHE_DIR/tor-0.4.9.5-geoip" "$ASSETS_TOR_DIR/geoip"
+
+echo "=== Native engines & Tor GeoIP ready ==="
+ls -lh "$LIBS_DIR/hev-socks5-tunnel.aar" "$JNI_DIR"/*/*.so "$ASSETS_TOR_DIR/geoip"

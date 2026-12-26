@@ -92,9 +92,46 @@ class ConfigParsersTest {
         assertTrue(args.contains("--gool"))
         assertTrue(args.contains("--nat64"))
         assertTrue(args.contains("NL"))
-        assertTrue(args.contains("--peer"))
+        assertTrue(args.contains("--gool-peer"))
         assertTrue(args.contains("162.159.192.1:2408"))
         assertTrue(args.contains("--exit-loc"))
+
+        // MASQUE port on Gool emits outer --peer, while GOOL_CLASSIC uses --wiw-outer and MiM omits peer
+        val goolMasquePeer = AetherCommandBuilder.buildArgs(
+            binaryPath = "/lib/libaether.so",
+            mode = AetherProtocolMode.GOOL_NAT64,
+            endpointOverride = "162.159.198.1:443",
+            opener = com.cybermux.core.model.AetherOpenerMode.STUN,
+            workDirPath = "/data/user/0/com.cybermux.vpn/no_backup/aether",
+            nativeLibDir = "/data/app/lib/arm64",
+            validateTimeoutSec = 10
+        )
+        assertTrue(goolMasquePeer.contains("--peer"))
+        assertTrue(goolMasquePeer.contains("--opener"))
+        assertTrue(goolMasquePeer.contains("stun"))
+        assertTrue(goolMasquePeer.contains("--config"))
+        assertTrue(goolMasquePeer.contains("--masque-config"))
+        assertTrue(goolMasquePeer.contains("--wg-config"))
+        assertTrue(goolMasquePeer.contains("--native-lib-dir"))
+        assertTrue(goolMasquePeer.contains("--validate-secs"))
+
+        val goolClassic = AetherCommandBuilder.buildArgs(
+            binaryPath = "/lib/libaether.so",
+            mode = AetherProtocolMode.GOOL_CLASSIC,
+            endpointOverride = "162.159.192.1:2408"
+        )
+        assertTrue(goolClassic.contains("--gool-classic"))
+        assertTrue(goolClassic.contains("--wiw-outer"))
+
+        val mimH2 = AetherCommandBuilder.buildArgs(
+            binaryPath = "/lib/libaether.so",
+            mode = AetherProtocolMode.MIM_H2,
+            endpointOverride = "162.159.198.1:443"
+        )
+        assertTrue(mimH2.contains("--mim"))
+        assertTrue(mimH2.contains("--h2"))
+        assertFalse(mimH2.contains("--peer"))
+        assertFalse(mimH2.contains("--h2-peer"))
 
         // Injection payload in exit filter must be rejected
         val injectedArgs = AetherCommandBuilder.buildArgs(
@@ -107,6 +144,78 @@ class ConfigParsersTest {
         val yaml = HevTunnelConfigGenerator.buildYaml(socksPort = 9050, mtu = 1280, enableIpv6 = false, udpOverUdp = false)
         assertTrue(yaml.contains("port: 9050"))
         assertTrue(yaml.contains("udp: 'tcp'"))
+    }
+
+    @Test
+    fun aetherCapabilityRegistry_coversAllModesAndOrdersForDiscovery() {
+        val caps = AetherCapabilityRegistry.capabilities
+        assertEquals(9, caps.size)
+        assertEquals(9, caps.map { it.id }.toSet().size)
+        assertEquals(AetherProtocolMode.entries.toSet(), caps.map { it.mode }.toSet())
+        assertTrue(AetherCapabilityRegistry.byId("aether_masque_h2_frag")!!.defaultEnableFragment)
+        val ordered = AetherCapabilityRegistry.orderedForDiscovery()
+        assertEquals(ordered.sortedBy { it.priorityOrder }, ordered)
+    }
+
+    @Test
+    fun personalWorkerSingBoxBuilder_generatesVerifiedJsonAndRejectsInvalidUuid() {
+        val worker = com.cybermux.core.model.PersonalWorkerConfig(
+            id = "pw-1",
+            displayName = "My Edge",
+            scriptName = "cybermux-edge-1",
+            workerHost = "cybermux-edge-1.demo.workers.dev",
+            workerUrl = "https://cybermux-edge-1.demo.workers.dev",
+            wsPath = "/ws",
+            cleanEdgeIp = "104.16.132.229",
+            enableTlsFragment = true
+        )
+        val validUuid = "11111111-2222-4333-8444-555555555555"
+        val ok = PersonalWorkerSingBoxBuilder.buildConfigJson(
+            worker = worker,
+            uuid = validUuid,
+            socksPort = 2082,
+            dnsPrimary = "1.1.1.1",
+            enableIpv6 = false
+        )
+        assertTrue(ok is ConfigParseResult.Ok)
+        val compact = (ok as ConfigParseResult.Ok).value.replace(Regex("\\s+"), "")
+        assertTrue(compact.contains("\"server\":\"104.16.132.229\""))
+        assertTrue(compact.contains("\"server_name\":\"cybermux-edge-1.demo.workers.dev\""))
+        assertTrue(compact.contains("\"Host\":\"cybermux-edge-1.demo.workers.dev\""))
+        assertTrue(compact.contains("\"insecure\":false"))
+        assertTrue(compact.contains("\"fragment\":true"))
+        assertTrue(compact.contains("\"detour\":\"proxy\""))
+        assertTrue(compact.contains("\"dns-direct\""))
+
+        val badUuid = PersonalWorkerSingBoxBuilder.buildConfigJson(worker = worker, uuid = "not-a-uuid")
+        assertTrue(badUuid is ConfigParseResult.Error)
+
+        val badHost = PersonalWorkerSingBoxBuilder.buildConfigJson(
+            worker = worker.copy(workerHost = "invalid host;rm"),
+            uuid = validUuid
+        )
+        assertTrue(badHost is ConfigParseResult.Error)
+
+        val uri = PersonalWorkerSingBoxBuilder.buildShareableVlessUri(worker, validUuid)
+        assertTrue(uri.startsWith("vless://$validUuid@104.16.132.229:443?"))
+        assertTrue(uri.contains("sni=cybermux-edge-1.demo.workers.dev"))
+
+        // If official sing-box v1.14.11 CLI is installed locally, run genuine `sing-box check -c`
+        val singBoxBin = java.io.File("/tmp/sb-check/sing-box")
+        if (singBoxBin.exists() && singBoxBin.canExecute()) {
+            val tmpCfg = java.io.File.createTempFile("cybermux-pw-", ".json")
+            try {
+                tmpCfg.writeText(ok.value)
+                val proc = ProcessBuilder(singBoxBin.absolutePath, "check", "-c", tmpCfg.absolutePath)
+                    .redirectErrorStream(true)
+                    .start()
+                val out = proc.inputStream.bufferedReader().readText()
+                val exit = proc.waitFor()
+                assertEquals("sing-box v1.14.11 rejected PersonalWorker config:\n$out\n${ok.value}", 0, exit)
+            } finally {
+                tmpCfg.delete()
+            }
+        }
     }
 
     @Test

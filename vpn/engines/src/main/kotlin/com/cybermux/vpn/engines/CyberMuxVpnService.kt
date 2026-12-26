@@ -15,9 +15,18 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
+import com.cybermux.core.database.CyberMuxDatabase
+import com.cybermux.core.database.toDomain
+import com.cybermux.core.database.toEntity
+import com.cybermux.core.model.AetherOpenerMode
 import com.cybermux.core.model.AetherProtocolMode
 import com.cybermux.core.model.AetherScanMode
+import com.cybermux.core.model.ConnectionMemoryRecord
 import com.cybermux.core.model.ConnectionStage
+import com.cybermux.core.model.DiscoveryCandidateStatus
+import com.cybermux.core.model.PersonalWorkerConfig
+import com.cybermux.core.model.ProtocolDiscoveryResult
+import com.cybermux.core.model.ProtocolDiscoveryState
 import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.SplitTunnelMode
 import com.cybermux.core.model.TunnelHealth
@@ -27,8 +36,11 @@ import com.cybermux.core.model.VpnEngineType
 import com.cybermux.core.network.CyberHttpFactory
 import com.cybermux.core.network.EndpointPingTester
 import com.cybermux.core.network.PublicIpDetector
+import com.cybermux.core.network.TunnelQualityVerifier
+import com.cybermux.core.network.TunnelVerificationResult
 import com.cybermux.core.security.KeystoreSecureVault
 import com.cybermux.core.security.SecretRedactor
+import com.cybermux.vpn.config.AetherCapabilityRegistry
 import com.cybermux.vpn.config.ConfigParseResult
 import com.cybermux.vpn.config.HevTunnelConfigGenerator
 import com.cybermux.vpn.config.WireGuardConfigParser
@@ -58,10 +70,18 @@ data class VpnStartRequest(
     val endpointAddress: String = "",
     val aetherMode: AetherProtocolMode = AetherProtocolMode.MASQUE_H3,
     val aetherScanMode: AetherScanMode = AetherScanMode.TURBO,
+    val aetherOpener: AetherOpenerMode = AetherOpenerMode.AUTO,
     val aetherFragmentH2: Boolean = true,
     val nat64Country: String = "auto",
     val exitLocationFilter: String = "",
     val profileJson: String = "",
+    val personalWorkerId: String = "",
+    val torExitCountryCode: String = "",
+    val networkKey: String = "DEFAULT::UNKNOWN",
+    val networkTransport: String = "UNKNOWN",
+    val ispDisplay: String = "Active Network",
+    val rememberWinner: Boolean = true,
+    val forceRediscover: Boolean = false,
     val dnsPrimary: String = "1.1.1.1",
     val dnsSecondary: String = "1.0.0.1",
     val mtu: Int = 1280,
@@ -92,14 +112,13 @@ object CyberMuxVpnRuntime {
 }
 
 /**
- * Production Android VpnService supporting all verified CyberMux engines:
- * - AUTO_BEST: Smart Connection with real tunnel verification & safe fallback chain
- *   (WARP Clean IP -> Aether MASQUE H3 -> Aether MASQUE H2 + TLS Fragmentation -> Saved sing-box profile)
- * - WARP_WIREGUARD: Pure-Kotlin Noise_IKpsk2 DirectWarpDataPlane (with pre-TUN DNS resolution,
- *   RFC 6479 replay window, PSK & WARP client_id support, and stall recovery)
- * - AETHER_MASQUE: Official CluvexStudio/Aether v2.5.0 bridged via hev-socks5-tunnel
+ * Production Android VpnService unifying all verified CyberMux engines with strict mutual exclusion:
+ * - AUTO_BEST: Persistent Network-Aware Smart Connect (warm-path winner reuse -> automatic discovery & fallback)
+ * - WARP_WIREGUARD: Pure-Kotlin Noise_IKpsk2 DirectWarpDataPlane (pre-TUN DNS, RFC 6479 replay window, PSK & client_id)
+ * - AETHER_MASQUE: Official CluvexStudio/Aether v2.5.0 (persistent identity + RFC 1928 SOCKS5 + hev-socks5-tunnel)
+ * - PERSONAL_WORKER: User-owned Cloudflare Worker VLESS-over-WS (TCP + DoH) via sing-box v1.14.11 + hev-socks5-tunnel
  * - SING_BOX: Official SagerNet/sing-box v1.14.11 with zero-DNS-leak DoH bridged via hev-socks5-tunnel
- * - TOR: Official Guardian Project tor-android 0.4.9.5 bridged via hev-socks5-tunnel + mapdns (zero DNS leak)
+ * - TOR: Official Guardian Project tor-android 0.4.9.18.1 with GeoIP ExitNodes + hev-socks5-tunnel MapDNS
  */
 class CyberMuxVpnService : VpnService() {
 
@@ -116,6 +135,9 @@ class CyberMuxVpnService : VpnService() {
     private lateinit var torRunner: TorEngineRunner
     private lateinit var ipDetector: PublicIpDetector
     private lateinit var pingTester: EndpointPingTester
+    private lateinit var qualityVerifier: TunnelQualityVerifier
+    private lateinit var vault: KeystoreSecureVault
+    private lateinit var db: CyberMuxDatabase
     private lateinit var warpEnrollment: WarpEnrollmentClient
 
     @Volatile
@@ -126,6 +148,9 @@ class CyberMuxVpnService : VpnService() {
 
     @Volatile
     private var lastPhysicalNetworkHandle: Long? = null
+
+    @Volatile
+    private var lastVerification: TunnelVerificationResult? = null
 
     private val reconnectAttempts = AtomicInteger(0)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -139,7 +164,10 @@ class CyberMuxVpnService : VpnService() {
         val http = CyberHttpFactory.createBaseClient()
         ipDetector = PublicIpDetector(http)
         pingTester = EndpointPingTester(http)
-        warpEnrollment = WarpEnrollmentClient(http, KeystoreSecureVault(this))
+        qualityVerifier = TunnelQualityVerifier(http)
+        vault = KeystoreSecureVault(this)
+        db = CyberMuxDatabase.build(this)
+        warpEnrollment = WarpEnrollmentClient(http, vault)
         createNotificationChannel()
     }
 
@@ -207,7 +235,7 @@ class CyberMuxVpnService : VpnService() {
         activeJob = serviceScope.launch {
             val sm = CyberMuxVpnRuntime.stateMachine
             sm.beginConnecting(request.engine, ConnectionStage.PREPARING, "Checking active network…")
-            logSafe("[VPN] Starting engine=${request.engine.name}", always = true)
+            logSafe("[VPN] Starting engine=${request.engine.name} net=${request.networkKey}", always = true)
 
             if (!hasPhysicalInternet()) {
                 sm.markError(
@@ -226,6 +254,7 @@ class CyberMuxVpnService : VpnService() {
                     VpnEngineType.AUTO_BEST -> startAutoBest(request)
                     VpnEngineType.WARP_WIREGUARD -> startWarpWireGuard(request, failToStateMachine = true)
                     VpnEngineType.AETHER_MASQUE -> startAether(request, failToStateMachine = true)
+                    VpnEngineType.PERSONAL_WORKER -> startPersonalWorker(request, failToStateMachine = true)
                     VpnEngineType.SING_BOX -> startSingBox(request, failToStateMachine = true)
                     VpnEngineType.TOR -> startTorVpn(request)
                 }
@@ -239,7 +268,7 @@ class CyberMuxVpnService : VpnService() {
                             code = "CONNECT_FAILED",
                             title = "Connection Failed",
                             message = "Unable to verify live traffic through ${request.engine.name}.",
-                            remediation = "Run Clean IP Scan, try Aether MASQUE (HTTP/2), or check your profile."
+                            remediation = "Run Aether Discovery, deploy a Personal Worker, or scan Clean IPs."
                         )
                     }
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -255,7 +284,7 @@ class CyberMuxVpnService : VpnService() {
                     code = "TUNNEL_ERROR",
                     title = "Connection Failed",
                     message = msg,
-                    remediation = "Run Clean IP Scan or switch to Aether MASQUE (HTTP/2)."
+                    remediation = "Run Clean IP Scan, Aether Discovery, or switch to your Personal Cloudflare Worker."
                 )
                 teardownEnginesOnly()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -264,57 +293,446 @@ class CyberMuxVpnService : VpnService() {
     }
 
     /**
-     * Smart Connection: checks available engines and verified paths in safe priority order,
-     * cleans up between attempts, and only marks Connected after real tunnel traffic is verified.
+     * Persistent Network-Aware Smart Connect:
+     * 1. Warm Path: If a remembered winner exists for [request.networkKey] and is not cooling down,
+     *    try it directly without repeating full discovery!
+     * 2. On warm-path failure: record consecutive failure (15-min cooldown) and fall back to Discovery.
+     * 3. Discovery Path: iterate eligible verified candidates (WARP Clean IP -> Aether Capability Registry
+     *    -> Deployed Personal Cloudflare Worker -> Saved sing-box profile), verify real traffic + DNS,
+     *    and persist the new winner locally in Room `connection_memory`.
      */
     private suspend fun startAutoBest(request: VpnStartRequest): Boolean {
         val sm = CyberMuxVpnRuntime.stateMachine
+        val memoryDao = db.connectionMemoryDao()
+        val now = System.currentTimeMillis()
+        val existingRecords = memoryDao.getForNetwork(request.networkKey).map { it.toDomain() }
+        val recordByProto = existingRecords.associateBy { it.protocolId }
 
-        // 1. Try direct WARP WireGuard when a Clean IP endpoint was scanned/selected
-        if (request.endpointAddress.isNotBlank()) {
-            logSafe("[SmartConnect] Trying verified WARP endpoint ${request.endpointAddress}", always = true)
-            sm.updateStage(VpnEngineType.AUTO_BEST, ConnectionStage.PROBING, 22, "Testing WARP on ${request.endpointAddress}…")
-            val wgOk = runCatching { startWarpWireGuard(request, failToStateMachine = false) }.getOrDefault(false)
-            if (wgOk) return true
-            teardownEnginesOnly()
+        // --- WARM PATH: Reuse remembered winner for this specific network (Wi-Fi vs Mobile separate) ---
+        if (request.rememberWinner && !request.forceRediscover) {
+            val winner = memoryDao.getBestWinnerForNetwork(request.networkKey)?.toDomain()
+            if (winner != null && SmartConnectMemoryPolicy.isEligibleWarmWinner(winner, now)) {
+                logSafe("[SmartConnect] Fast-path: trying remembered winner '${winner.protocolLabel}' for ${request.networkKey}", always = true)
+                sm.updateStage(
+                    VpnEngineType.AUTO_BEST,
+                    ConnectionStage.HANDSHAKING,
+                    32,
+                    "Connecting remembered winner: ${winner.protocolLabel}…"
+                )
+                sm.updateDiscoveryState(
+                    ProtocolDiscoveryState(
+                        isDiscovering = true,
+                        networkKey = request.networkKey,
+                        phaseLabel = "Using remembered winner",
+                        currentCandidateLabel = winner.protocolLabel,
+                        usedRememberedWinner = true
+                    )
+                )
+
+                val connectStart = System.nanoTime()
+                val ok = attemptRememberedWinner(request, winner)
+                val connectMs = ((System.nanoTime() - connectStart) / 1_000_000L).toInt().coerceAtLeast(1)
+                if (ok) {
+                    val v = lastVerification
+                    memoryDao.upsert(
+                        SmartConnectMemoryPolicy.markSuccess(
+                            existing = winner,
+                            networkKey = request.networkKey,
+                            networkTransport = request.networkTransport,
+                            ispDisplay = request.ispDisplay,
+                            engine = winner.engine,
+                            protocolId = winner.protocolId,
+                            protocolLabel = winner.protocolLabel,
+                            transportLabel = winner.transportLabel,
+                            profileId = winner.profileId,
+                            endpointAddress = winner.endpointAddress,
+                            configParamsJson = winner.configParamsJson,
+                            connectTimeMs = connectMs,
+                            latencyMs = v?.latencyMs,
+                            downloadKbps = v?.downloadKbps,
+                            uploadKbps = v?.uploadKbps,
+                            stabilityScore = v?.stabilityScore ?: winner.stabilityScore,
+                            qualityScore = v?.totalScore ?: winner.qualityScore
+                        ).toEntity()
+                    )
+                    sm.updateDiscoveryState(
+                        ProtocolDiscoveryState(
+                            isDiscovering = false,
+                            networkKey = request.networkKey,
+                            phaseLabel = "Connected via remembered winner",
+                            usedRememberedWinner = true,
+                            winnerId = winner.protocolId,
+                            summaryMessage = "Fast-connected via ${winner.protocolLabel} (${v?.latencyMs ?: winner.lastLatencyMs ?: 0}ms)."
+                        )
+                    )
+                    return true
+                }
+
+                // Warm winner failed -> mark cooldown and run full automatic rediscovery
+                logSafe("[SmartConnect] Remembered winner '${winner.protocolLabel}' failed — starting automatic rediscovery…", always = true)
+                teardownEnginesOnly()
+                memoryDao.upsert(
+                    SmartConnectMemoryPolicy.markFailure(
+                        existing = winner,
+                        networkKey = request.networkKey,
+                        networkTransport = request.networkTransport,
+                        ispDisplay = request.ispDisplay,
+                        engine = winner.engine,
+                        protocolId = winner.protocolId,
+                        protocolLabel = winner.protocolLabel,
+                        transportLabel = winner.transportLabel
+                    ).toEntity()
+                )
+            }
         }
 
-        // 2. Try Aether MASQUE HTTP/3 (QUIC) with auto edge scan (never passing WireGuard :2408 port!)
-        logSafe("[SmartConnect] Trying Aether MASQUE (HTTP/3 QUIC)…", always = true)
-        sm.updateStage(VpnEngineType.AUTO_BEST, ConnectionStage.HANDSHAKING, 42, "Connecting Aether MASQUE (HTTP/3)…")
-        val h3Ok = runCatching {
-            startAether(
-                request.copy(aetherMode = AetherProtocolMode.MASQUE_H3, endpointAddress = ""),
-                failToStateMachine = false
-            )
-        }.getOrDefault(false)
-        if (h3Ok) return true
-        teardownEnginesOnly()
+        // --- DISCOVERY PATH: Build ordered candidate queue across genuinely available engines ---
+        data class DiscoveryCandidate(
+            val id: String,
+            val engine: VpnEngineType,
+            val label: String,
+            val transport: String,
+            val profileId: String = "",
+            val endpointAddress: String = "",
+            val run: suspend () -> Boolean
+        )
 
-        // 3. Fallback to Aether MASQUE HTTP/2 (TCP/443 + TLS ClientHello fragmentation for filtered networks)
-        logSafe("[SmartConnect] Falling back to Aether MASQUE (HTTP/2 TCP + Fragment)…", always = true)
-        sm.updateStage(VpnEngineType.AUTO_BEST, ConnectionStage.HANDSHAKING, 65, "Trying Aether MASQUE (HTTP/2 TCP)…")
-        val h2Ok = runCatching {
-            startAether(
-                request.copy(aetherMode = AetherProtocolMode.MASQUE_H2, endpointAddress = "", aetherFragmentH2 = true),
-                failToStateMachine = request.profileJson.isBlank()
-            )
-        }.getOrDefault(false)
-        if (h2Ok) return true
-        teardownEnginesOnly()
+        val candidates = mutableListOf<DiscoveryCandidate>()
 
-        // 4. Optional fallback: if user saved a sing-box profile, try it as final verified engine
+        // 1. Clean WARP WireGuard when a Clean IP endpoint was scanned/selected
+        if (request.endpointAddress.isNotBlank()) {
+            candidates += DiscoveryCandidate(
+                id = "warp_clean_ip",
+                engine = VpnEngineType.WARP_WIREGUARD,
+                label = "WARP WireGuard (${request.endpointAddress})",
+                transport = "UDP / Noise_IKpsk2",
+                endpointAddress = request.endpointAddress,
+                run = { startWarpWireGuard(request, failToStateMachine = false) }
+            )
+        }
+
+        // 2. Source-verified Aether v2.5.0 protocol capabilities (prioritize top resilient modes)
+        if (aetherRunner.isAvailable()) {
+            val aetherCaps = listOf(
+                "aether_masque_h3_auto",
+                "aether_masque_h2_frag",
+                "aether_masque_h3_stun",
+                "aether_wg_warp",
+                "aether_mim_h2_frag"
+            ).mapNotNull { AetherCapabilityRegistry.byId(it) }
+
+            aetherCaps.forEach { cap ->
+                candidates += DiscoveryCandidate(
+                    id = cap.id,
+                    engine = VpnEngineType.AETHER_MASQUE,
+                    label = cap.displayName,
+                    transport = cap.carrierTransport,
+                    run = {
+                        startAether(
+                            request.copy(
+                                aetherMode = cap.mode,
+                                aetherOpener = cap.opener,
+                                aetherFragmentH2 = cap.defaultEnableFragment,
+                                endpointAddress = ""
+                            ),
+                            failToStateMachine = false
+                        )
+                    }
+                )
+            }
+        }
+
+        // 3. Active user-owned Personal Cloudflare Worker (if deployed & tunnel-capable)
+        val worker = resolvePersonalWorker(request.personalWorkerId)
+        if (worker != null && singBoxRunner.isAvailable()) {
+            candidates += DiscoveryCandidate(
+                id = "personal_worker_${worker.id}",
+                engine = VpnEngineType.PERSONAL_WORKER,
+                label = "Personal Worker (${worker.displayName})",
+                transport = "TCP:443 / VLESS-over-WS TLS",
+                profileId = worker.id,
+                endpointAddress = worker.cleanEdgeIp.ifBlank { worker.workerHost },
+                run = {
+                    startPersonalWorker(
+                        request.copy(personalWorkerId = worker.id),
+                        failToStateMachine = false
+                    )
+                }
+            )
+        }
+
+        // 4. Saved sing-box profile (if present)
         val savedSingBox = request.profileJson.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching { CyberHttpFactory.json.decodeFromString(ProxyProfile.serializer(), raw) }
                 .getOrNull()?.takeIf { it.engineType == VpnEngineType.SING_BOX }
         }
-        if (savedSingBox != null) {
-            logSafe("[SmartConnect] Falling back to saved sing-box profile '${savedSingBox.name}'…", always = true)
-            sm.updateStage(VpnEngineType.AUTO_BEST, ConnectionStage.HANDSHAKING, 80, "Trying saved profile (${savedSingBox.name})…")
-            return startSingBox(request, failToStateMachine = true)
+        if (savedSingBox != null && singBoxRunner.isAvailable()) {
+            candidates += DiscoveryCandidate(
+                id = "singbox_${savedSingBox.id}",
+                engine = VpnEngineType.SING_BOX,
+                label = "sing-box (${savedSingBox.name})",
+                transport = savedSingBox.protocol.name,
+                profileId = savedSingBox.id,
+                endpointAddress = "${savedSingBox.host}:${savedSingBox.port}",
+                run = { startSingBox(request, failToStateMachine = false) }
+            )
         }
 
+        if (candidates.isEmpty()) return false
+
+        // Separate fresh candidates from recently failed (cooled-down) ones so we try non-cooled-down first
+        val freshPass = candidates.filter { c ->
+            request.forceRediscover || !SmartConnectMemoryPolicy.isCoolingDown(recordByProto[c.id], now)
+        }
+        val orderedPass = if (freshPass.isNotEmpty()) freshPass else candidates
+
+        val results = orderedPass.map { c ->
+            ProtocolDiscoveryResult(
+                candidateId = c.id,
+                engine = c.engine,
+                protocolLabel = c.label,
+                transportLabel = c.transport,
+                status = DiscoveryCandidateStatus.PENDING
+            )
+        }.toMutableList()
+
+        for ((idx, cand) in orderedPass.withIndex()) {
+            val pct = (18 + ((idx * 70) / orderedPass.size.coerceAtLeast(1))).coerceIn(18, 88)
+            results[idx] = results[idx].copy(status = DiscoveryCandidateStatus.TESTING)
+            sm.updateStage(
+                VpnEngineType.AUTO_BEST,
+                ConnectionStage.PROBING,
+                pct,
+                "Smart Connect (${idx + 1}/${orderedPass.size}): ${cand.label}…"
+            )
+            sm.updateDiscoveryState(
+                ProtocolDiscoveryState(
+                    isDiscovering = true,
+                    networkKey = request.networkKey,
+                    phaseLabel = "Discovering best working protocol (${idx + 1}/${orderedPass.size})",
+                    currentCandidateLabel = cand.label,
+                    completedCount = idx,
+                    totalCount = orderedPass.size,
+                    results = results.toList()
+                )
+            )
+            logSafe("[SmartConnect] Testing candidate ${idx + 1}/${orderedPass.size}: ${cand.label}", always = true)
+
+            lastVerification = null
+            val t0 = System.nanoTime()
+            val ok = runCatching { cand.run() }.getOrDefault(false)
+            val connectMs = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+
+            if (ok) {
+                val v = lastVerification
+                results[idx] = results[idx].copy(
+                    status = DiscoveryCandidateStatus.SUCCEEDED,
+                    connectTimeMs = connectMs,
+                    latencyMs = v?.latencyMs,
+                    downloadKbps = v?.downloadKbps,
+                    uploadKbps = v?.uploadKbps,
+                    dnsVerified = v?.dnsVerified == true,
+                    trafficVerified = true,
+                    stabilityScore = v?.stabilityScore ?: 80.0,
+                    totalScore = v?.totalScore ?: 80.0,
+                    exitIp = v?.exitIp,
+                    testedAtEpochMs = System.currentTimeMillis()
+                )
+                if (request.rememberWinner) {
+                    memoryDao.upsert(
+                        SmartConnectMemoryPolicy.markSuccess(
+                            existing = recordByProto[cand.id],
+                            networkKey = request.networkKey,
+                            networkTransport = request.networkTransport,
+                            ispDisplay = request.ispDisplay,
+                            engine = cand.engine,
+                            protocolId = cand.id,
+                            protocolLabel = cand.label,
+                            transportLabel = cand.transport,
+                            profileId = cand.profileId,
+                            endpointAddress = cand.endpointAddress,
+                            connectTimeMs = connectMs,
+                            latencyMs = v?.latencyMs,
+                            downloadKbps = v?.downloadKbps,
+                            uploadKbps = v?.uploadKbps,
+                            stabilityScore = v?.stabilityScore ?: 80.0,
+                            qualityScore = v?.totalScore ?: 80.0
+                        ).toEntity()
+                    )
+                }
+                sm.updateDiscoveryState(
+                    ProtocolDiscoveryState(
+                        isDiscovering = false,
+                        networkKey = request.networkKey,
+                        phaseLabel = "Winner selected & saved",
+                        completedCount = idx + 1,
+                        totalCount = orderedPass.size,
+                        winnerId = cand.id,
+                        results = results.toList(),
+                        summaryMessage = "Connected via ${cand.label} (${v?.latencyMs ?: 0}ms) and remembered for ${request.ispDisplay}."
+                    )
+                )
+                return true
+            }
+
+            teardownEnginesOnly()
+            results[idx] = results[idx].copy(
+                status = DiscoveryCandidateStatus.FAILED,
+                connectTimeMs = connectMs,
+                failureReason = lastVerification?.error ?: "Handshake or traffic verification failed",
+                testedAtEpochMs = System.currentTimeMillis()
+            )
+            memoryDao.upsert(
+                SmartConnectMemoryPolicy.markFailure(
+                    existing = recordByProto[cand.id],
+                    networkKey = request.networkKey,
+                    networkTransport = request.networkTransport,
+                    ispDisplay = request.ispDisplay,
+                    engine = cand.engine,
+                    protocolId = cand.id,
+                    protocolLabel = cand.label,
+                    transportLabel = cand.transport
+                ).toEntity()
+            )
+        }
+
+        sm.updateDiscoveryState(
+            ProtocolDiscoveryState(
+                isDiscovering = false,
+                networkKey = request.networkKey,
+                phaseLabel = "All candidates exhausted",
+                completedCount = orderedPass.size,
+                totalCount = orderedPass.size,
+                results = results.toList(),
+                summaryMessage = "No automatic candidate passed real verification. Try deploying a Personal Cloudflare Worker or connecting via Tor."
+            )
+        )
         return false
+    }
+
+    private suspend fun attemptRememberedWinner(
+        request: VpnStartRequest,
+        winner: ConnectionMemoryRecord
+    ): Boolean {
+        lastVerification = null
+        return when (winner.engine) {
+            VpnEngineType.WARP_WIREGUARD -> startWarpWireGuard(
+                request.copy(endpointAddress = winner.endpointAddress.ifBlank { request.endpointAddress }),
+                failToStateMachine = false
+            )
+            VpnEngineType.AETHER_MASQUE -> {
+                val cap = AetherCapabilityRegistry.byId(winner.protocolId)
+                startAether(
+                    request.copy(
+                        aetherMode = cap?.mode ?: request.aetherMode,
+                        aetherOpener = cap?.opener ?: request.aetherOpener,
+                        aetherFragmentH2 = cap?.defaultEnableFragment ?: request.aetherFragmentH2,
+                        endpointAddress = ""
+                    ),
+                    failToStateMachine = false
+                )
+            }
+            VpnEngineType.PERSONAL_WORKER -> startPersonalWorker(
+                request.copy(personalWorkerId = winner.profileId.ifBlank { request.personalWorkerId }),
+                failToStateMachine = false
+            )
+            VpnEngineType.SING_BOX -> startSingBox(request, failToStateMachine = false)
+            else -> false
+        }
+    }
+
+    private suspend fun resolvePersonalWorker(preferredId: String): PersonalWorkerConfig? {
+        val dao = db.personalWorkerDao()
+        val chosen = preferredId.takeIf { it.isNotBlank() }?.let { dao.getById(it)?.toDomain() }
+            ?: dao.getAll().map { it.toDomain() }.firstOrNull { it.isTunnelCapable }
+        return chosen?.takeIf { it.isTunnelCapable }
+    }
+
+    private suspend fun startPersonalWorker(
+        request: VpnStartRequest,
+        failToStateMachine: Boolean
+    ): Boolean {
+        val sm = CyberMuxVpnRuntime.stateMachine
+        val worker = resolvePersonalWorker(request.personalWorkerId) ?: run {
+            if (failToStateMachine) {
+                sm.markError(
+                    engine = VpnEngineType.PERSONAL_WORKER,
+                    code = "NO_PERSONAL_WORKER",
+                    title = "No Personal Worker Deployed",
+                    message = "Deploy a Personal Cloudflare Worker (VLESS-over-WS template) before connecting.",
+                    remediation = "Open My Cloudflare Worker -> paste your Scoped API Token -> tap Create My Worker."
+                )
+            }
+            return false
+        }
+
+        val uuid = vault.getSecret(KeystoreSecureVault.workerUuidKey(worker.id)).orEmpty()
+        if (uuid.isBlank()) {
+            if (failToStateMachine) {
+                sm.markError(
+                    engine = VpnEngineType.PERSONAL_WORKER,
+                    code = "WORKER_CREDENTIAL_MISSING",
+                    title = "Worker Credential Missing",
+                    message = "The encrypted UUID for '${worker.displayName}' was not found in Android Keystore.",
+                    remediation = "Open My Cloudflare Worker and tap Update / Redeploy to issue a fresh encrypted UUID."
+                )
+            }
+            return false
+        }
+
+        // Synergy: if user hasn't pinned a clean edge IP on this worker, check if Clean IP Scanner verified a fast CF Edge!
+        val effectiveCleanIp = worker.cleanEdgeIp.ifBlank {
+            db.endpointDao().getBestVerifiedCloudflareEdge()?.ip.orEmpty()
+        }
+        val effectiveWorker = if (effectiveCleanIp.isNotBlank() && effectiveCleanIp != worker.cleanEdgeIp) {
+            worker.copy(cleanEdgeIp = effectiveCleanIp)
+        } else {
+            worker
+        }
+
+        sm.updateStage(
+            request.engine,
+            ConnectionStage.HANDSHAKING,
+            48,
+            "Launching Personal Worker (${effectiveWorker.displayName})…"
+        )
+        val socksPort = singBoxRunner.startPersonalWorker(
+            worker = effectiveWorker,
+            uuid = uuid,
+            dnsPrimary = request.dnsPrimary,
+            enableIpv6 = request.enableIpv6,
+            startupTimeoutMs = (request.connectionTimeoutSec.coerceIn(10, 45) * 1_000L),
+            onLog = { logSafe(it) }
+        ).getOrElse { err ->
+            if (failToStateMachine) {
+                sm.markError(
+                    engine = VpnEngineType.PERSONAL_WORKER,
+                    code = "PERSONAL_WORKER_FAILED",
+                    title = "Personal Worker Failed",
+                    message = err.message ?: "Could not launch Personal Worker tunnel.",
+                    remediation = "Test Worker health or select a verified Cloudflare Clean Edge IP."
+                )
+            }
+            return false
+        }
+
+        activeUnderlyingEngine = VpnEngineType.PERSONAL_WORKER
+        val dialTarget = effectiveWorker.cleanEdgeIp.ifBlank { effectiveWorker.workerHost }
+        val ok = attachHevTunAndVerify(
+            request = request,
+            actualEngine = VpnEngineType.PERSONAL_WORKER,
+            socksPort = socksPort,
+            endpointLabel = "$dialTarget:443",
+            protocolLabel = "Personal Worker • VLESS-WS (TCP+DoH)",
+            activeProfileName = effectiveWorker.displayName,
+            udpOverUdp = true,
+            useMapDns = false,
+            failToStateMachine = failToStateMachine
+        )
+        if (ok) {
+            db.personalWorkerDao().updateLastConnected(worker.id, System.currentTimeMillis())
+        }
+        return ok
     }
 
     private suspend fun startWarpWireGuard(
@@ -395,7 +813,6 @@ class CyberMuxVpnService : VpnService() {
             }
         }
 
-        // CRITICAL FIX: Resolve endpoint hostname BEFORE establishing TUN so DNS never deadlocks inside TUN!
         val resolvedAddr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: run {
             if (failToStateMachine) {
                 sm.markError(
@@ -416,7 +833,7 @@ class CyberMuxVpnService : VpnService() {
             dnsPrimary = request.dnsPrimary,
             dnsSecondary = request.dnsSecondary,
             mtu = effectiveMtu,
-            disallowSelf = false, // Direct socket is protected via protect(udpSocket); app HTTP probes verify the live TUN!
+            disallowSelf = false,
             splitMode = request.splitTunnelMode,
             splitPackages = request.splitTunnelPackages
         ) ?: run {
@@ -487,24 +904,24 @@ class CyberMuxVpnService : VpnService() {
             return false
         }
 
-        // CRITICAL FIX: Verify real IP traffic passes through the WireGuard TUN before marking Connected!
-        sm.updateStage(request.engine, ConnectionStage.VERIFYING, 90, "Verifying live traffic through WireGuard tunnel…")
+        sm.updateStage(request.engine, ConnectionStage.VERIFYING, 90, "Verifying live traffic & DNS through WireGuard…")
         delay(300L)
-        val probe = pingTester.measureHttpsRtt(
-            url = "https://1.1.1.1/cdn-cgi/trace",
-            fallbackUrl = "https://www.gstatic.com/generate_204",
+        val verify = qualityVerifier.verifyTunnel(
             localSocksPort = null,
-            targetLabel = "$host:$port"
+            connectTimeMs = handshakeLatency,
+            measureThroughput = true,
+            isTor = false
         )
-        if (probe.status != com.cybermux.core.model.PingTestStatus.SUCCESS) {
-            logSafe("[WARP] Handshake succeeded (${handshakeLatency}ms) but end-to-end tunnel probe failed: ${probe.errorMessage}", always = true)
+        lastVerification = verify
+        if (!verify.ok) {
+            logSafe("[WARP] Handshake succeeded (${handshakeLatency}ms) but end-to-end tunnel probe failed: ${verify.error}", always = true)
             teardownEnginesOnly()
             if (failToStateMachine) {
                 sm.markError(
                     engine = request.engine,
                     code = "TUNNEL_NO_TRAFFIC",
                     title = "Tunnel Did Not Carry Traffic",
-                    message = "WireGuard handshake succeeded, but HTTPS connectivity check through the tunnel failed (${probe.errorMessage ?: "timeout"}).",
+                    message = "WireGuard handshake succeeded, but HTTPS connectivity check through the tunnel failed (${verify.error ?: "timeout"}).",
                     remediation = "Your ISP may drop WireGuard data packets after handshake. Try Aether MASQUE (HTTP/2)."
                 )
             }
@@ -512,14 +929,19 @@ class CyberMuxVpnService : VpnService() {
         }
 
         val protocolLabel = if (importedWg != null) "WireGuard (${importedProfile?.name ?: "Custom"})" else "WARP WireGuard"
-        val verifiedLatency = probe.latencyMs ?: handshakeLatency
+        val verifiedLatency = verify.latencyMs ?: handshakeLatency
         sm.markConnected(
             engine = VpnEngineType.WARP_WIREGUARD,
             endpointLabel = "$host:$port",
             protocolLabel = protocolLabel,
             latencyMs = verifiedLatency,
+            measuredDownloadKbps = verify.downloadKbps,
+            measuredUploadKbps = verify.uploadKbps,
+            exitIp = verify.exitIp,
+            colo = verify.colo,
             activeProfileName = importedProfile?.name,
-            verifiedTraffic = true
+            verifiedTraffic = true,
+            isDeviceWideVpn = true
         )
         updateNotification("Connected • $protocolLabel (${verifiedLatency}ms)")
         startDirectWarpMetricsLoop(request = request, dpRef = { warpDataPlane }, initialLatencyMs = verifiedLatency)
@@ -543,6 +965,7 @@ class CyberMuxVpnService : VpnService() {
             dnsPrimary = request.dnsPrimary,
             dnsSecondary = request.dnsSecondary,
             enableH2Fragment = request.aetherFragmentH2,
+            opener = request.aetherOpener,
             startupTimeoutSec = request.connectionTimeoutSec,
             onStageDetail = { hint ->
                 if (sm.state.value is TunnelState.Connecting) {
@@ -558,7 +981,7 @@ class CyberMuxVpnService : VpnService() {
                     code = "AETHER_START_FAILED",
                     title = "Aether Core Failed",
                     message = err.message ?: "Failed to start Aether Core.",
-                    remediation = "Try MASQUE (HTTP/2 TCP) with TLS Fragmentation if QUIC/UDP is filtered."
+                    remediation = "Try MASQUE (HTTP/2 TCP) with TLS Fragmentation or run Aether Protocol Discovery."
                 )
             }
             return false
@@ -635,7 +1058,8 @@ class CyberMuxVpnService : VpnService() {
 
     private suspend fun startTorVpn(request: VpnStartRequest): Boolean {
         val sm = CyberMuxVpnRuntime.stateMachine
-        sm.updateStage(request.engine, ConnectionStage.BOOTSTRAPPING_TOR, 15, "Bootstrapping Tor network (0%)…")
+        val countryNote = request.torExitCountryCode.takeIf { it.isNotBlank() }?.let { " (exit pref: $it)" }.orEmpty()
+        sm.updateStage(request.engine, ConnectionStage.BOOTSTRAPPING_TOR, 15, "Bootstrapping Tor network$countryNote…")
 
         val monitorJob = serviceScope.launch {
             torRunner.status.collect { ts ->
@@ -654,6 +1078,7 @@ class CyberMuxVpnService : VpnService() {
             vpnMode = true,
             autoRetry = request.torAutoRetry,
             bootstrapTimeoutSec = request.connectionTimeoutSec.coerceAtLeast(45),
+            exitCountryCode = request.torExitCountryCode,
             onLog = { logSafe(it) }
         ).getOrElse { err ->
             monitorJob.cancel()
@@ -662,14 +1087,13 @@ class CyberMuxVpnService : VpnService() {
                 code = "TOR_BOOTSTRAP_FAILED",
                 title = "Tor Bootstrap Failed",
                 message = err.message ?: "Tor could not complete circuit bootstrap.",
-                remediation = "Your ISP may block public Tor directory authorities. Try Aether MASQUE (HTTP/2)."
+                remediation = "Your ISP may block public Tor directory guards. Try Aether MASQUE (HTTP/2) or your Personal Worker."
             )
             return false
         }
         monitorJob.cancel()
 
         activeUnderlyingEngine = VpnEngineType.TOR
-        // CRITICAL FIX: Tor VPN uses hev-socks5-tunnel `mapdns` so DNS resolves remotely through Tor's SOCKS5!
         val ok = attachHevTunAndVerify(
             request = request,
             actualEngine = VpnEngineType.TOR,
@@ -683,20 +1107,29 @@ class CyberMuxVpnService : VpnService() {
         )
         if (!ok) return false
 
+        // Resolve genuine Tor exit IP, verified Tor status, and ACTUAL exit country/ISP (never fake requested country!)
         serviceScope.launch {
             val (exitIp, isTor) = ipDetector.verifyTorExit(socksPort)
-            torRunner.updateExitIp(exitIp, isTor)
-            if (!exitIp.isNullOrBlank()) {
+            val geo = ipDetector.detectCurrentIp(socksPort)
+            val resolvedIp = exitIp?.takeIf { it.isNotBlank() } ?: geo.ip.takeIf { it.isNotBlank() }
+            torRunner.updateExitDetails(
+                exitIp = resolvedIp,
+                countryCode = geo.countryCode,
+                countryName = geo.countryName,
+                isp = geo.isp,
+                confirmedTor = isTor
+            )
+            if (!resolvedIp.isNullOrBlank()) {
                 val cur = sm.state.value as? TunnelState.Connected
-                if (cur != null) sm.updateMetrics(cur.metrics, exitIp = exitIp)
+                if (cur != null) sm.updateMetrics(cur.metrics, exitIp = resolvedIp)
             }
         }
         return true
     }
 
     /**
-     * Verifies real traffic flows through 127.0.0.1:[socksPort] BEFORE opening Android TUN and
-     * reporting TunnelState.Connected — prevents false-positive "Connected" indicators when upstream is dead!
+     * Verifies real SOCKS5 + HTTPS + DNS + throughput through 127.0.0.1:[socksPort] BEFORE opening Android TUN
+     * and reporting TunnelState.Connected.
      */
     private suspend fun attachHevTunAndVerify(
         request: VpnStartRequest,
@@ -711,35 +1144,28 @@ class CyberMuxVpnService : VpnService() {
     ): Boolean {
         val sm = CyberMuxVpnRuntime.stateMachine
 
-        // 1. Verify genuine end-to-end HTTPS traffic through local SOCKS5 BEFORE claiming Connected!
-        sm.updateStage(request.engine, ConnectionStage.VERIFYING, 82, "Verifying real internet traffic through $protocolLabel…")
-        val verifyUrl = if (actualEngine == VpnEngineType.TOR) {
-            "https://check.torproject.org/api/ip"
-        } else {
-            "https://www.gstatic.com/generate_204"
-        }
-        val probe = pingTester.measureHttpsRtt(
-            url = verifyUrl,
-            fallbackUrl = "https://1.1.1.1/cdn-cgi/trace",
+        sm.updateStage(request.engine, ConnectionStage.VERIFYING, 82, "Verifying real internet traffic & DNS through $protocolLabel…")
+        val verify = qualityVerifier.verifyTunnel(
             localSocksPort = socksPort,
-            targetLabel = endpointLabel
+            measureThroughput = actualEngine != VpnEngineType.TOR,
+            isTor = actualEngine == VpnEngineType.TOR
         )
-        if (probe.status != com.cybermux.core.model.PingTestStatus.SUCCESS) {
-            logSafe("[VPN] Traffic verification failed on $protocolLabel: ${probe.errorMessage}", always = true)
+        lastVerification = verify
+        if (!verify.ok) {
+            logSafe("[VPN] Traffic verification failed on $protocolLabel: ${verify.error}", always = true)
             teardownEnginesOnly()
             if (failToStateMachine) {
                 sm.markError(
                     engine = actualEngine,
                     code = "TRAFFIC_VERIFY_FAILED",
                     title = "No Internet Through Tunnel",
-                    message = "$protocolLabel started locally, but live connectivity check failed (${probe.errorMessage ?: "timeout"}).",
-                    remediation = "Upstream server or transport is blocked/unreachable. Try Smart Auto or another profile."
+                    message = "$protocolLabel started locally, but live connectivity check failed (${verify.error ?: "timeout"}).",
+                    remediation = "Upstream server or transport is blocked/unreachable. Try Smart Auto or another engine."
                 )
             }
             return false
         }
 
-        // 2. Establish Android TUN interface and attach hev-socks5-tunnel bridge
         sm.updateStage(request.engine, ConnectionStage.ESTABLISHING_TUN, 92, "Routing device traffic via TUN…")
         val effectiveDnsPrimary = if (useMapDns) HevTunnelConfigGenerator.TOR_MAPDNS_ADDRESS else request.dnsPrimary
         val effectiveDnsSecondary = if (useMapDns) "" else request.dnsSecondary
@@ -750,7 +1176,7 @@ class CyberMuxVpnService : VpnService() {
             dnsPrimary = effectiveDnsPrimary,
             dnsSecondary = effectiveDnsSecondary,
             mtu = request.mtu,
-            disallowSelf = true, // Prevents child processes (Aether/sing-box/Tor) from looping into TUN
+            disallowSelf = true,
             splitMode = request.splitTunnelMode,
             splitPackages = request.splitTunnelPackages
         ) ?: run {
@@ -783,15 +1209,20 @@ class CyberMuxVpnService : VpnService() {
             return false
         }
 
-        val verifiedLatency = probe.latencyMs
+        val verifiedLatency = verify.latencyMs
         sm.markConnected(
             engine = actualEngine,
             endpointLabel = endpointLabel,
             protocolLabel = protocolLabel,
             latencyMs = verifiedLatency,
+            measuredDownloadKbps = verify.downloadKbps,
+            measuredUploadKbps = verify.uploadKbps,
+            exitIp = verify.exitIp,
+            colo = verify.colo,
             localSocksPort = socksPort,
             activeProfileName = activeProfileName,
-            verifiedTraffic = true
+            verifiedTraffic = true,
+            isDeviceWideVpn = true
         )
         updateNotification("Connected • $protocolLabel${verifiedLatency?.let { " (${it}ms)" }.orEmpty()}")
         startHevMetricsLoop(request = request, underlyingEngine = actualEngine, socksPort = socksPort)
@@ -832,7 +1263,6 @@ class CyberMuxVpnService : VpnService() {
                 if (allowed.isNotEmpty()) {
                     allowed.forEach { pkg -> runCatching { builder.addAllowedApplication(pkg) } }
                 } else if (disallowSelf) {
-                    // Guard: never allow empty ONLY_SELECTED list to loop subprocess proxies into TUN!
                     runCatching { builder.addDisallowedApplication(packageName) }
                 }
             }
@@ -865,7 +1295,7 @@ class CyberMuxVpnService : VpnService() {
                 ticks++
                 val alive = when (underlyingEngine) {
                     VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
-                    VpnEngineType.SING_BOX -> singBoxRunner.isAlive()
+                    VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER -> singBoxRunner.isAlive()
                     VpnEngineType.TOR -> torRunner.isAlive()
                     else -> true
                 }
@@ -895,7 +1325,6 @@ class CyberMuxVpnService : VpnService() {
                 var updatedLatency = current.metrics.latencyMs
                 var updatedHealth = current.metrics.health
 
-                // Periodic tunnel health check every 45s (lightweight 204 probe)
                 if (ticks % 45 == 0) {
                     val check = pingTester.measureHttpsRtt(
                         localSocksPort = socksPort,
@@ -969,6 +1398,7 @@ class CyberMuxVpnService : VpnService() {
                     initialLatencyMs <= 320 -> TunnelHealth.GOOD
                     else -> TunnelHealth.DEGRADED
                 }
+                val current = CyberMuxVpnRuntime.stateMachine.state.value as? TunnelState.Connected
                 CyberMuxVpnRuntime.stateMachine.updateMetrics(
                     TunnelMetrics(
                         uploadBytesPerSec = upRate,
@@ -977,6 +1407,8 @@ class CyberMuxVpnService : VpnService() {
                         totalDownloadBytes = down,
                         latencyMs = initialLatencyMs,
                         handshakeAgeSec = ageSec,
+                        measuredDownloadKbps = current?.metrics?.measuredDownloadKbps,
+                        measuredUploadKbps = current?.metrics?.measuredUploadKbps,
                         health = health
                     )
                 )
@@ -1001,10 +1433,6 @@ class CyberMuxVpnService : VpnService() {
         }
     }
 
-    /**
-     * Fixed stateful auto-reconnect with bounded exponential backoff (max 3 attempts).
-     * Never cancels its own coroutine and cleanly tears down stale tunnels between attempts.
-     */
     private fun scheduleReconnect(request: VpnStartRequest, reason: String) {
         val sm = CyberMuxVpnRuntime.stateMachine
         val attempt = reconnectAttempts.incrementAndGet()
@@ -1035,10 +1463,6 @@ class CyberMuxVpnService : VpnService() {
         }
     }
 
-    /**
-     * Monitors underlying physical network switches (Wi-Fi <-> Cellular).
-     * Automatically triggers clean tunnel re-establishment on network handoff when Auto-Reconnect is enabled.
-     */
     private fun registerNetworkMonitorIfNeeded(request: VpnStartRequest) {
         if (!request.autoReconnect || networkCallback != null) return
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
@@ -1094,6 +1518,7 @@ class CyberMuxVpnService : VpnService() {
     }
 
     private fun stopActiveTunnel() {
+        CyberMuxVpnRuntime.stateMachine.markDisconnecting()
         reconnectAttempts.set(0)
         reconnectJob?.cancel()
         reconnectJob = null

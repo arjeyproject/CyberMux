@@ -1,6 +1,8 @@
 package com.cybermux.vpn.engines
 
 import com.cybermux.core.model.ConnectionStage
+import com.cybermux.core.model.ProtocolDiscoveryState
+import com.cybermux.core.model.TunnelHealth
 import com.cybermux.core.model.TunnelMetrics
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
@@ -10,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Pure-Kotlin, JVM-testable VPN state machine guaranteeing truthful connection reporting.
+ * Unified lifecycle: Disconnected -> Preparing -> Connecting -> Verifying -> Connected (+ Reconnecting, Disconnecting, Error).
  * Never transitions directly from Disconnected to Connected without explicit tunnel verification.
  */
 class VpnStateMachine {
@@ -18,6 +21,13 @@ class VpnStateMachine {
 
     private val _logs = MutableStateFlow<List<String>>(emptyList())
     val logs: StateFlow<List<String>> = _logs.asStateFlow()
+
+    private val _discoveryState = MutableStateFlow(ProtocolDiscoveryState())
+    val discoveryState: StateFlow<ProtocolDiscoveryState> = _discoveryState.asStateFlow()
+
+    fun updateDiscoveryState(next: ProtocolDiscoveryState) {
+        _discoveryState.value = next
+    }
 
     fun beginConnecting(engine: VpnEngineType, stage: ConnectionStage = ConnectionStage.PREPARING, detail: String = "") {
         _state.value = TunnelState.Connecting(
@@ -43,29 +53,38 @@ class VpnStateMachine {
         protocolLabel: String,
         connectedAtEpochMs: Long = System.currentTimeMillis(),
         latencyMs: Int? = null,
+        measuredDownloadKbps: Int? = null,
+        measuredUploadKbps: Int? = null,
         exitIp: String? = null,
         colo: String? = null,
         localSocksPort: Int? = null,
         activeProfileName: String? = null,
-        verifiedTraffic: Boolean = true
+        verifiedTraffic: Boolean = true,
+        isDeviceWideVpn: Boolean = true
     ) {
         val initialHealth = when {
-            latencyMs == null -> com.cybermux.core.model.TunnelHealth.GOOD
-            latencyMs <= 160 -> com.cybermux.core.model.TunnelHealth.EXCELLENT
-            latencyMs <= 380 -> com.cybermux.core.model.TunnelHealth.GOOD
-            else -> com.cybermux.core.model.TunnelHealth.DEGRADED
+            latencyMs == null -> TunnelHealth.GOOD
+            latencyMs <= 160 -> TunnelHealth.EXCELLENT
+            latencyMs <= 380 -> TunnelHealth.GOOD
+            else -> TunnelHealth.DEGRADED
         }
         _state.value = TunnelState.Connected(
             engine = engine,
             endpointLabel = endpointLabel,
             protocolLabel = protocolLabel,
             connectedAtEpochMs = connectedAtEpochMs,
-            metrics = TunnelMetrics(latencyMs = latencyMs, health = initialHealth),
+            metrics = TunnelMetrics(
+                latencyMs = latencyMs,
+                measuredDownloadKbps = measuredDownloadKbps,
+                measuredUploadKbps = measuredUploadKbps,
+                health = initialHealth
+            ),
             exitIp = exitIp,
             colo = colo,
             localSocksPort = localSocksPort,
             activeProfileName = activeProfileName,
-            verifiedTraffic = verifiedTraffic
+            verifiedTraffic = verifiedTraffic,
+            isDeviceWideVpn = isDeviceWideVpn
         )
     }
 
@@ -80,6 +99,10 @@ class VpnStateMachine {
 
     fun markReconnecting(engine: VpnEngineType, attempt: Int, reason: String) {
         _state.value = TunnelState.Reconnecting(engine = engine, attempt = attempt, reason = reason)
+    }
+
+    fun markDisconnecting() {
+        _state.value = TunnelState.Disconnecting
     }
 
     fun markError(

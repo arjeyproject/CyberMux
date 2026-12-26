@@ -300,6 +300,47 @@ interface CyberStrings {
     val aboutTelegramTitle: String
     val aboutTelegramSubtitle: String
     val aboutOpenTelegramBtn: String
+    // v2.1.0 — Smart Connect Memory, Aether Discovery, Personal Worker, Tor Exit/AI & Multi-Factor Scanner
+    val statusDisconnecting: String
+    val enginePersonalWorker: String
+    val enginePersonalWorkerSub: String
+    val homeWorkerShortcutTitle: String
+    val homeWorkerCreateAction: String
+    val homeWorkerManageAction: String
+    val homeSmartMemoryBadge: String
+    val homeRediscoverAction: String
+    val aetherDiscoverBtn: String
+    val aetherDiscoveringLabel: String
+    val aetherOpenerLabel: String
+    val aetherCapabilitiesTitle: String
+    val aetherMemoryTitle: String
+    val aetherClearMemoryBtn: String
+    val torExitCountryTitle: String
+    val torExitCountryNote: String
+    val torTestAiBtn: String
+    val torProxyWarning: String
+    val torSocksReadyBadge: String
+    val torActualExitLabel: String
+    val cfWsPathLabel: String
+    val cfCleanEdgeIpLabel: String
+    val cfProxyFallbackLabel: String
+    val cfDohUpstreamLabel: String
+    val cfTlsFragmentLabel: String
+    val cfConnectWorkerBtn: String
+    val cfPersonalWorkersTitle: String
+    val cfDeploymentHistoryTitle: String
+    val cfUseScannedEdgeBtn: String
+    val scanModeWarp: String
+    val scanModeCfEdge: String
+    val scanModeCombined: String
+    val useForWorkerBtn: String
+    val publicProxiesTab: String
+    val publicProxiesWarning: String
+    val publicProxiesImportBtn: String
+    val publicProxiesTestAllBtn: String
+    val publicProxiesPruneBtn: String
+    val settingsRememberWinners: String
+    val settingsClearConnectionMemory: String
     // Common Actions
     val retryAction: String
     val cancelAction: String
@@ -388,7 +429,7 @@ object CyberStringsRegistry {
         override val engineAetherMasque = "Aether Core"
         override val engineSingBox = "sing-box"
         override val engineTor = "Tor"
-        override val engineAutoBestSub = "Verified WARP → MASQUE H3/H2"
+        override val engineAutoBestSub = "Remembers fastest verified engine (WARP, Aether, Worker)"
         override val engineWarpSub = "WireGuard Noise UDP"
         override val engineAetherSub = "MASQUE H3 / H2 / Gool"
         override val engineSingBoxSub = "VLESS, VMess, Trojan, Hy2"
@@ -409,7 +450,7 @@ object CyberStringsRegistry {
         override val onboardingReopenYoutubeBtn = "Open @CyberMux Again"
         override val onboardingVoluntaryNote = "Subscription is voluntary and you can revisit @CyberMux anytime in About."
         override val scannerTitle = "Clean IP Scanner"
-        override val scannerSubtitle = "ISP-aware Cloudflare WARP handshake probing — never ping-only."
+        override val scannerSubtitle = "ISP-aware Cloudflare WARP handshake & Edge TLS probing — never ping-only."
         override val scanStartBtn = "START SCAN"
         override val scanQuickBtn = "Quick Scan"
         override val scanDeepBtn = "Deep Scan"
@@ -426,8 +467,8 @@ object CyberStringsRegistry {
         override val badgeDegraded = "Degraded"
         override val badgeUnavailable = "Unavailable"
         override val badgeUntested = "Untested"
-        override val ispAwareNotice = "Wi-Fi and Mobile Data are evaluated separately using real public ASN/ISP detection. Noise handshake reachability is separated from IP reputation."
-        override val noEndpointsYet = "No verified endpoints yet. Tap START SCAN to run genuine WireGuard Noise handshake checks on your active network."
+        override val ispAwareNotice = "Wi-Fi and Mobile Data are evaluated separately using real public ASN/ISP detection. Handshake/TLS compatibility is separated from IP reputation."
+        override val noEndpointsYet = "No verified endpoints yet. Tap START SCAN to run genuine handshake & Edge TLS checks on your active network."
         override val packetLossLabel = "Loss"
         override val qualityScoreLabel = "Score"
         override val lastScanTimeLabel = "Last scan"
@@ -451,7 +492,7 @@ object CyberStringsRegistry {
         override val cfVerifyConnectBtn = "Verify & Connect"
         override val cfDisconnectBtn = "Disconnect Account"
         override val cfNoGlobalKeyNotice = "Never enter a Cloudflare Global API Key. Use a Scoped API Token stored locally in Android Keystore."
-        override val cfInfraLimitationNotice = "Technical transparency: Cloudflare Workers run HTTP/HTTPS/WebSocket edge handlers — not raw UDP/IP VPN tunnels. Use WARP, Aether MASQUE, or sing-box for full-device VPN tunneling."
+        override val cfInfraLimitationNotice = "Technical transparency: CyberMux Personal Workers use Cloudflare's cloudflare:sockets for real TCP streams and DoH for DNS (port 53) over WebSocket TLS. Arbitrary raw UDP datagrams are not supported by Cloudflare Workers; use WARP or Aether MASQUE for full UDP tunneling."
         override val cfCreateDeployTitle = "Automatic Worker Deployment"
         override val cfWorkerNameLabel = "Worker Name (auto-generated if blank)"
         override val cfDeployBtn = "Deploy / Update Worker"
@@ -497,7 +538,7 @@ object CyberStringsRegistry {
         override val warpMtuLabel = "Tunnel MTU (1200–1480)"
         override val warpResetKeysBtn = "Reset Cached WARP Identity"
         override val torTitle = "Tor Network"
-        override val torSubtitle = "Guardian Project tor-android 0.4.9.5 with MapDNS zero-leak routing."
+        override val torSubtitle = "Guardian Project tor-android 0.4.9.5 with MapDNS zero-leak routing & GeoIP."
         override val torStartBtn = "Start Tor"
         override val torStopBtn = "Stop Tor"
         override val torNewIdentityBtn = "New Identity"
@@ -577,6 +618,46 @@ object CyberStringsRegistry {
         override val aboutTelegramTitle = "CyberMux on Telegram"
         override val aboutTelegramSubtitle = "@Cyber_Mux • Community, configs & release announcements"
         override val aboutOpenTelegramBtn = "Open Telegram"
+        override val statusDisconnecting = "Disconnecting…"
+        override val enginePersonalWorker = "My Worker"
+        override val enginePersonalWorkerSub = "Personal VLESS-WS TLS (TCP + DoH)"
+        override val homeWorkerShortcutTitle = "Personal Cloudflare Worker"
+        override val homeWorkerCreateAction = "Create Worker"
+        override val homeWorkerManageAction = "Manage"
+        override val homeSmartMemoryBadge = "Remembered Winner"
+        override val homeRediscoverAction = "Rediscover"
+        override val aetherDiscoverBtn = "Discover & Rank Protocols"
+        override val aetherDiscoveringLabel = "Testing protocols…"
+        override val aetherOpenerLabel = "UDP Opener Mode"
+        override val aetherCapabilitiesTitle = "Aether v2.5.0 Verified Capabilities"
+        override val aetherMemoryTitle = "Smart Connect Memory"
+        override val aetherClearMemoryBtn = "Clear Memory"
+        override val torExitCountryTitle = "Preferred Exit Country (Soft)"
+        override val torExitCountryNote = "Soft preference via bundled GeoIP (StrictNodes=0). If no eligible exit is reachable, Tor falls back automatically; exit country is always verified from actual traffic."
+        override val torTestAiBtn = "Test AI Services via Tor"
+        override val torProxyWarning = "SOCKS5 Proxy Only mode does NOT route other device apps unless you configure them to use 127.0.0.1 or switch to Full-Device VPN mode."
+        override val torSocksReadyBadge = "SOCKS5 Ready"
+        override val torActualExitLabel = "Verified Tor Exit"
+        override val cfWsPathLabel = "WebSocket Path (e.g. /ws)"
+        override val cfCleanEdgeIpLabel = "Clean Edge IP (optional override)"
+        override val cfProxyFallbackLabel = "ProxyIP Fallback (optional, host:port)"
+        override val cfDohUpstreamLabel = "DoH DNS Upstream"
+        override val cfTlsFragmentLabel = "TLS ClientHello Fragmentation (DPI Bypass)"
+        override val cfConnectWorkerBtn = "Connect Worker"
+        override val cfPersonalWorkersTitle = "Your Personal Tunnel Workers"
+        override val cfDeploymentHistoryTitle = "Recent Deployment History"
+        override val cfUseScannedEdgeBtn = "Use Scanned Edge IP"
+        override val scanModeWarp = "WARP UDP"
+        override val scanModeCfEdge = "CF Edge TLS"
+        override val scanModeCombined = "Combined"
+        override val useForWorkerBtn = "Use for Worker"
+        override val publicProxiesTab = "Public Proxies"
+        override val publicProxiesWarning = "Security warning: Free public proxies can be unreliable, monitored, or short-lived. Never send passwords, API keys, or sensitive credentials over untrusted proxies."
+        override val publicProxiesImportBtn = "Import Proxy List"
+        override val publicProxiesTestAllBtn = "Verify All"
+        override val publicProxiesPruneBtn = "Remove Dead"
+        override val settingsRememberWinners = "Remember Smart Connect Winners"
+        override val settingsClearConnectionMemory = "Clear Connection Intelligence"
         override val retryAction = "Retry"
         override val cancelAction = "Cancel"
         override val saveAction = "Save"
@@ -663,7 +744,7 @@ object CyberStringsRegistry {
         override val engineAetherMasque = "هسته اتر"
         override val engineSingBox = "سینگ‌باکس"
         override val engineTor = "تور"
-        override val engineAutoBestSub = "انتخاب هوشمند وارپ → MASQUE H3/H2"
+        override val engineAutoBestSub = "به خاطر سپردن سریع‌ترین موتور تأییدشده (وارپ، اتر، ورکر)"
         override val engineWarpSub = "وایرگارد Noise UDP"
         override val engineAetherSub = "MASQUE H3 / H2 / Gool"
         override val engineSingBoxSub = "VLESS، VMess، Trojan، Hy2"
@@ -684,7 +765,7 @@ object CyberStringsRegistry {
         override val onboardingReopenYoutubeBtn = "باز کردن مجدد @CyberMux"
         override val onboardingVoluntaryNote = "حمایت از کانال اختیاری است و هر زمان می‌توانید از بخش درباره به آن دسترسی داشته باشید."
         override val scannerTitle = "اسکنر آی‌پی تمیز"
-        override val scannerSubtitle = "تست واقعی هندشیک WARP متناسب با اپراتور فعلی شما — نه پینگ ساده."
+        override val scannerSubtitle = "تست واقعی هندشیک WARP و Edge TLS متناسب با اپراتور شما — نه پینگ ساده."
         override val scanStartBtn = "شروع اسکن"
         override val scanQuickBtn = "اسکن سریع"
         override val scanDeepBtn = "اسکن عمیق"
@@ -701,8 +782,8 @@ object CyberStringsRegistry {
         override val badgeDegraded = "ناپایدار"
         override val badgeUnavailable = "در دسترس نیست"
         override val badgeUntested = "تست‌نشده"
-        override val ispAwareNotice = "وای‌فای و داده همراه جداگانه با ASN/ISP واقعی بررسی می‌شوند. دسترس‌پذیری هندشیک Noise جدا از اعتبار آی‌پی گزارش می‌شود."
-        override val noEndpointsYet = "هنوز آی‌پی تأییدشده‌ای ثبت نشده است. برای تست واقعی هندشیک روی شبکه فعلی، دکمه شروع اسکن را بزنید."
+        override val ispAwareNotice = "وای‌فای و داده همراه جداگانه با ASN/ISP واقعی بررسی می‌شوند. سازگاری هندشیک/TLS جدا از اعتبار آی‌پی گزارش می‌شود."
+        override val noEndpointsYet = "هنوز آی‌پی تأییدشده‌ای ثبت نشده است. برای تست واقعی هندشیک و Edge TLS روی شبکه فعلی، دکمه شروع اسکن را بزنید."
         override val packetLossLabel = "پکت‌لاس"
         override val qualityScoreLabel = "امتیاز"
         override val lastScanTimeLabel = "آخرین اسکن"
@@ -726,7 +807,7 @@ object CyberStringsRegistry {
         override val cfVerifyConnectBtn = "بررسی و اتصال"
         override val cfDisconnectBtn = "قطع حساب کلادفلر"
         override val cfNoGlobalKeyNotice = "هرگز کلید سراسری کلادفلر (Global API Key) وارد نکنید. توکن شما به‌صورت رمزنگاری‌شده در Android Keystore ذخیره می‌شود."
-        override val cfInfraLimitationNotice = "شفافیت فنی: ورکر کلادفلر یک سرویس HTTP/HTTPS/WebSocket است و سرور VPN مبتنی بر UDP خام نیست. برای تونل کامل VPN از وارپ، هسته اتر یا sing-box استفاده کنید."
+        override val cfInfraLimitationNotice = "شفافیت فنی: ورکر شخصی سایبرماکس از cloudflare:sockets برای جریان واقعی TCP و از DoH برای DNS (پورت ۵۳) روی WebSocket TLS استفاده می‌کند. UDP خام توسط ورکر پشتیبانی نمی‌شود؛ برای تونل کامل UDP از وارپ یا هسته اتر استفاده کنید."
         override val cfCreateDeployTitle = "ساخت و انتشار خودکار ورکر"
         override val cfWorkerNameLabel = "نام ورکر (در صورت خالی بودن خودکار ساخته می‌شود)"
         override val cfDeployBtn = "انتشار / بروزرسانی ورکر"
@@ -772,7 +853,7 @@ object CyberStringsRegistry {
         override val warpMtuLabel = "مقدار MTU تونل (۱۲۰۰ تا ۱۴۸۰)"
         override val warpResetKeysBtn = "بازنشانی کلیدهای ذخیره‌شده وارپ"
         override val torTitle = "شبکه تور (Tor)"
-        override val torSubtitle = "نسخه رسمی Guardian Project tor-android 0.4.9.5 با مسیریابی MapDNS بدون نشت."
+        override val torSubtitle = "نسخه رسمی Guardian Project tor-android 0.4.9.5 با MapDNS بدون نشت و GeoIP."
         override val torStartBtn = "شروع تور"
         override val torStopBtn = "توقف تور"
         override val torNewIdentityBtn = "هویت جدید"
@@ -852,6 +933,46 @@ object CyberStringsRegistry {
         override val aboutTelegramTitle = "کانال تلگرام سایبرماکس"
         override val aboutTelegramSubtitle = "@Cyber_Mux • اطلاع‌رسانی نسخه‌ها، کانفیگ‌ها و پشتیبانی"
         override val aboutOpenTelegramBtn = "باز کردن تلگرام"
+        override val statusDisconnecting = "در حال قطع اتصال…"
+        override val enginePersonalWorker = "ورکر من"
+        override val enginePersonalWorkerSub = "تونل شخصی VLESS-WS TLS (TCP + DoH)"
+        override val homeWorkerShortcutTitle = "ورکر شخصی کلادفلر"
+        override val homeWorkerCreateAction = "ساخت ورکر"
+        override val homeWorkerManageAction = "مدیریت"
+        override val homeSmartMemoryBadge = "برنده ذخیره‌شده"
+        override val homeRediscoverAction = "کشف مجدد"
+        override val aetherDiscoverBtn = "کشف و رتبه‌بندی پروتکل‌ها"
+        override val aetherDiscoveringLabel = "در حال تست پروتکل‌ها…"
+        override val aetherOpenerLabel = "حالت بازکننده UDP"
+        override val aetherCapabilitiesTitle = "قابلیت‌های تأییدشده Aether v2.5.0"
+        override val aetherMemoryTitle = "حافظه اتصال هوشمند"
+        override val aetherClearMemoryBtn = "پاک‌سازی حافظه"
+        override val torExitCountryTitle = "کشور خروجی پیشنهادی (نرم)"
+        override val torExitCountryNote = "اولویت نرم با فایل GeoIP داخلی (StrictNodes=0). در صورت در دسترس نبودن گره خروجی، تور به‌صورت خودکار مسیر جایگزین انتخاب می‌کند و کشور خروجی همیشه از ترافیک واقعی بررسی می‌شود."
+        override val torTestAiBtn = "تست سرویس‌های هوش مصنوعی از طریق تور"
+        override val torProxyWarning = "حالت «فقط پراکسی SOCKS5» ترافیک سایر برنامه‌ها را منتقل نمی‌کند، مگر آنکه در آن‌ها 127.0.0.1 را تنظیم کنید یا حالت VPN کل دستگاه را فعال کنید."
+        override val torSocksReadyBadge = "SOCKS5 آماده"
+        override val torActualExitLabel = "خروجی تأییدشده تور"
+        override val cfWsPathLabel = "مسیر WebSocket (مثلاً /ws)"
+        override val cfCleanEdgeIpLabel = "آی‌پی لبه تمیز (اختیاری)"
+        override val cfProxyFallbackLabel = "پراکسی جایگزین ProxyIP (اختیاری، host:port)"
+        override val cfDohUpstreamLabel = "سرور DNS DoH"
+        override val cfTlsFragmentLabel = "تکه‌تکه‌سازی TLS ClientHello (عبور از DPI)"
+        override val cfConnectWorkerBtn = "اتصال به ورکر"
+        override val cfPersonalWorkersTitle = "ورکرهای تونل شخصی شما"
+        override val cfDeploymentHistoryTitle = "تاریخچه انتشار اخیر"
+        override val cfUseScannedEdgeBtn = "استفاده از آی‌پی لبه اسکن‌شده"
+        override val scanModeWarp = "WARP UDP"
+        override val scanModeCfEdge = "CF Edge TLS"
+        override val scanModeCombined = "ترکیبی"
+        override val useForWorkerBtn = "استفاده برای ورکر"
+        override val publicProxiesTab = "پراکسی‌های عمومی"
+        override val publicProxiesWarning = "هشدار امنیتی: پراکسی‌های رایگان عمومی ممکن است ناپایدار، رصدشده یا کوتاه‌عمر باشند. هرگز رمز عبور، کلید API یا اطلاعات حساس را از پراکسی‌های نامطمئن ارسال نکنید."
+        override val publicProxiesImportBtn = "افزودن لیست پراکسی"
+        override val publicProxiesTestAllBtn = "تست همه"
+        override val publicProxiesPruneBtn = "حذف غیرفعال‌ها"
+        override val settingsRememberWinners = "ذخیره بهترین موتور اتصال هوشمند"
+        override val settingsClearConnectionMemory = "پاک‌سازی حافظه هوشمند اتصال"
         override val retryAction = "تلاش مجدد"
         override val cancelAction = "انصراف"
         override val saveAction = "ذخیره"

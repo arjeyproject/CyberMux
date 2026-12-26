@@ -73,6 +73,7 @@ fun SettingsScreen(
     onToggleAutoConnectLaunch: (Boolean) -> Unit,
     onToggleAutoScanNetwork: (Boolean) -> Unit,
     onToggleAutoReconnect: (Boolean) -> Unit,
+    onToggleRememberWinners: (Boolean) -> Unit,
     onSelectConnectionTimeoutSec: (Int) -> Unit,
     onToggleIpv6: (Boolean) -> Unit,
     onSelectDnsPreset: (DnsPreset) -> Unit,
@@ -91,6 +92,7 @@ fun SettingsScreen(
     onOpenHelp: () -> Unit,
     onOpenAbout: () -> Unit,
     onClearCache: () -> Unit,
+    onClearConnectionMemory: () -> Unit,
     onResetPreferences: () -> Unit,
     onClearVaultSecrets: () -> Unit,
     onCheckForUpdates: () -> Unit,
@@ -229,6 +231,11 @@ fun SettingsScreen(
                     label = strings.settingsAutoScanNetwork,
                     checked = preferences.autoScanOnNetworkChange,
                     onCheckedChange = onToggleAutoScanNetwork
+                )
+                SettingToggleRow(
+                    label = strings.settingsRememberWinners,
+                    checked = preferences.smartConnectRememberWinners,
+                    onCheckedChange = onToggleRememberWinners
                 )
 
                 HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
@@ -523,6 +530,16 @@ fun SettingsScreen(
                     ) {
                         Text(strings.settingsResetPreferences, maxLines = 1)
                     }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onClearConnectionMemory,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(CyberIcons.Radar, contentDescription = null, tint = cyber.accentPrimary, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.settingsClearConnectionMemory)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(

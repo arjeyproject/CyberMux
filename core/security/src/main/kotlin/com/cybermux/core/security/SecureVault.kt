@@ -127,5 +127,7 @@ class KeystoreSecureVault(
         const val KEY_ADMIN_SESSION_TOKEN = "admin_session_token"
         const val KEY_ADMIN_SESSION_EXPIRES = "admin_session_expires"
         const val KEY_ADMIN_OWNER_LABEL = "admin_owner_label"
+
+        fun workerUuidKey(workerId: String): String = "cf_worker_uuid_${workerId.trim()}"
     }
 }

@@ -264,6 +264,7 @@ fun CyberNavigationDrawerContent(
         is TunnelState.Connected -> strings.statusConnected to cyber.connected
         is TunnelState.Connecting -> strings.statusConnecting to cyber.connecting
         is TunnelState.Reconnecting -> strings.statusReconnecting to cyber.connecting
+        TunnelState.Disconnecting -> strings.statusDisconnecting to cyber.connecting
         is TunnelState.Error -> strings.statusError to cyber.error
         TunnelState.Disconnected -> strings.statusDisconnected to MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -462,7 +463,9 @@ fun AnimatedConnectOrb(
     val pressed by interactionSource.collectIsPressedAsState()
 
     val isConnected = tunnelState is TunnelState.Connected
-    val isConnecting = tunnelState is TunnelState.Connecting || tunnelState is TunnelState.Reconnecting
+    val isConnecting = tunnelState is TunnelState.Connecting ||
+        tunnelState is TunnelState.Reconnecting ||
+        tunnelState is TunnelState.Disconnecting
     val isError = tunnelState is TunnelState.Error
 
     val targetColor = when {
@@ -503,6 +506,7 @@ fun AnimatedConnectOrb(
     )
 
     val actionLabel = when {
+        tunnelState is TunnelState.Disconnecting -> strings.statusDisconnecting
         isConnected -> strings.tapToDisconnect
         isConnecting -> strings.statusConnecting
         else -> strings.tapToConnect
@@ -511,6 +515,7 @@ fun AnimatedConnectOrb(
         is TunnelState.Connected -> strings.statusConnected
         is TunnelState.Connecting -> strings.statusConnecting
         is TunnelState.Reconnecting -> strings.statusReconnecting
+        TunnelState.Disconnecting -> strings.statusDisconnecting
         is TunnelState.Error -> strings.statusError
         TunnelState.Disconnected -> strings.statusDisconnected
     }

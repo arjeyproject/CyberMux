@@ -242,6 +242,12 @@ private fun CyberMuxAppShell(
     }
 
     val tunnelState by viewModel.tunnelState.collectAsStateWithLifecycle()
+    val discoveryState by viewModel.discoveryState.collectAsStateWithLifecycle()
+    val connectionMemory by viewModel.connectionMemory.collectAsStateWithLifecycle()
+    val rememberedWinnerLabel by viewModel.rememberedWinnerLabel.collectAsStateWithLifecycle()
+    val personalWorkers by viewModel.personalWorkers.collectAsStateWithLifecycle()
+    val publicProxies by viewModel.publicProxies.collectAsStateWithLifecycle()
+    val verifyingProxies by viewModel.isVerifyingProxies.collectAsStateWithLifecycle()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val ipIntel by viewModel.ipIntelligence.collectAsStateWithLifecycle()
     val networkEnv by viewModel.networkEnvironment.collectAsStateWithLifecycle()
@@ -261,6 +267,8 @@ private fun CyberMuxAppShell(
     val updateStatus by viewModel.updateStatus.collectAsStateWithLifecycle()
     val checkingUpdates by viewModel.isCheckingUpdates.collectAsStateWithLifecycle()
     val torStatus by viewModel.torStatus.collectAsStateWithLifecycle()
+    val torAiResults by viewModel.torAiResults.collectAsStateWithLifecycle()
+    val testingTorAi by viewModel.isTestingTorAi.collectAsStateWithLifecycle()
     val cfState by viewModel.cloudflareState.collectAsStateWithLifecycle()
     val aiResults by viewModel.aiResults.collectAsStateWithLifecycle()
     val testingAllAi by viewModel.isTestingAllAi.collectAsStateWithLifecycle()
@@ -412,7 +420,11 @@ private fun CyberMuxAppShell(
                     id = "cloudflare_worker",
                     label = strings.drawerMyWorker,
                     icon = CyberIcons.Cloud,
-                    badge = if (cfState.activeWorkerUrl.isNotBlank()) "LIVE" else null,
+                    badge = when {
+                        personalWorkers.any { it.isTunnelCapable } -> "${personalWorkers.count { it.isTunnelCapable }} LIVE"
+                        cfState.activeWorkerUrl.isNotBlank() -> "LIVE"
+                        else -> null
+                    },
                     selected = currentRoute == CyberRoutes.CLOUDFLARE,
                     onClick = { navigateSubpage(CyberRoutes.CLOUDFLARE) }
                 )
@@ -499,15 +511,17 @@ private fun CyberMuxAppShell(
                                 pingResult = pingResult,
                                 activeSingBoxProfile = activeSingBoxProfile,
                                 singBoxProfileCount = singBoxProfiles.size,
+                                personalWorkers = personalWorkers,
+                                discoveryState = discoveryState,
+                                rememberedWinnerLabel = rememberedWinnerLabel,
                                 onOpenDrawer = { openDrawer() },
                                 onToggleConnect = {
-                                    if (tunnelState is TunnelState.Connected ||
-                                        tunnelState is TunnelState.Connecting ||
-                                        tunnelState is TunnelState.Reconnecting
-                                    ) {
-                                        viewModel.disconnectVpn()
-                                    } else {
-                                        onRequestVpnConnect(viewModel.buildStartRequest())
+                                    when (tunnelState) {
+                                        TunnelState.Disconnecting -> Unit
+                                        is TunnelState.Connected,
+                                        is TunnelState.Connecting,
+                                        is TunnelState.Reconnecting -> viewModel.disconnectVpn()
+                                        else -> onRequestVpnConnect(viewModel.buildStartRequest())
                                     }
                                 },
                                 onSelectEngine = { viewModel.setSelectedEngine(it) },
@@ -515,11 +529,31 @@ private fun CyberMuxAppShell(
                                 onTestPing = { viewModel.testHomePing() },
                                 onNavigateCleanIp = { navigateSubpage(CyberRoutes.CLEAN_IP) },
                                 onNavigateProfiles = { navigateTop(CyberRoutes.PROFILES) },
-                                onNavigateSettings = { navigateTop(CyberRoutes.SETTINGS) }
+                                onNavigateSettings = { navigateTop(CyberRoutes.SETTINGS) },
+                                onNavigateCloudflare = { navigateSubpage(CyberRoutes.CLOUDFLARE) },
+                                onConnectPersonalWorker = { workerId ->
+                                    viewModel.setActivePersonalWorkerId(workerId)
+                                    viewModel.setSelectedEngine(VpnEngineType.PERSONAL_WORKER)
+                                    onRequestVpnConnect(
+                                        viewModel.buildStartRequest(
+                                            engineOverride = VpnEngineType.PERSONAL_WORKER,
+                                            personalWorkerIdOverride = workerId
+                                        )
+                                    )
+                                },
+                                onRediscover = {
+                                    viewModel.setSelectedEngine(VpnEngineType.AUTO_BEST)
+                                    onRequestVpnConnect(
+                                        viewModel.buildStartRequest(
+                                            engineOverride = VpnEngineType.AUTO_BEST,
+                                            forceRediscover = true
+                                        )
+                                    )
+                                }
                             )
                         }
 
-                        // 2. PROFILES (Bottom Nav Tab 2 — Unified sing-box & WireGuard Manager)
+                        // 2. PROFILES (Bottom Nav Tab 2 — Unified sing-box, WireGuard & Public Proxies Manager)
                         composable(CyberRoutes.PROFILES) {
                             SingBoxScreen(
                                 profiles = profiles,
@@ -542,6 +576,23 @@ private fun CyberMuxAppShell(
                                 onTestProfile = { viewModel.testProfileLatency(it) },
                                 onExportBackupJson = { viewModel.exportProfilesBackupJson() },
                                 onRestoreBackupJson = { viewModel.restoreProfilesFromBackupJson(it) },
+                                publicProxies = publicProxies,
+                                isVerifyingProxies = verifyingProxies,
+                                onImportPublicProxies = { raw, src -> viewModel.importPublicProxies(raw, src) },
+                                onVerifyPublicProxies = { viewModel.verifyAllPublicProxies() },
+                                onPruneDeadPublicProxies = { viewModel.pruneDeadPublicProxies() },
+                                onDeletePublicProxy = { viewModel.deletePublicProxy(it) },
+                                onConnectPublicProxy = { ep ->
+                                    val tempProfile = viewModel.buildProfileForPublicProxy(ep)
+                                    viewModel.setSelectedEngine(VpnEngineType.SING_BOX)
+                                    onRequestVpnConnect(
+                                        viewModel.buildStartRequest(
+                                            engineOverride = VpnEngineType.SING_BOX,
+                                            profile = tempProfile
+                                        )
+                                    )
+                                    navigateTop(CyberRoutes.HOME)
+                                },
                                 onBack = null,
                                 onOpenDrawer = { openDrawer() }
                             )
@@ -565,6 +616,7 @@ private fun CyberMuxAppShell(
                                 onToggleAutoConnectLaunch = { viewModel.setAutoConnectOnLaunch(it) },
                                 onToggleAutoScanNetwork = { viewModel.setAutoScanOnNetworkChange(it) },
                                 onToggleAutoReconnect = { viewModel.setAutoReconnect(it) },
+                                onToggleRememberWinners = { viewModel.setSmartConnectRememberWinners(it) },
                                 onSelectConnectionTimeoutSec = { viewModel.setConnectionTimeoutSec(it) },
                                 onToggleIpv6 = { viewModel.setEnableIpv6(it) },
                                 onSelectDnsPreset = { viewModel.setDnsPreset(it) },
@@ -583,6 +635,7 @@ private fun CyberMuxAppShell(
                                 onOpenHelp = { navigateSubpage(CyberRoutes.HELP) },
                                 onOpenAbout = { navigateSubpage(CyberRoutes.ABOUT) },
                                 onClearCache = { viewModel.clearCache() },
+                                onClearConnectionMemory = { viewModel.clearConnectionMemory() },
                                 onResetPreferences = { viewModel.resetPreferences() },
                                 onClearVaultSecrets = { viewModel.clearEncryptedVault() },
                                 onCheckForUpdates = { viewModel.checkForUpdates() }
@@ -601,8 +654,8 @@ private fun CyberMuxAppShell(
                                 favorites = favorites,
                                 scanHistory = scanHistory,
                                 selectedEndpointAddress = preferences.selectedEndpointAddress,
-                                onStartQuickScan = { viewModel.startEndpointScan(deep = false) },
-                                onStartDeepScan = { viewModel.startEndpointScan(deep = true) },
+                                onStartQuickScan = { mode -> viewModel.startEndpointScan(mode = mode, deep = false) },
+                                onStartDeepScan = { mode -> viewModel.startEndpointScan(mode = mode, deep = true) },
                                 onStopScan = { viewModel.stopEndpointScan() },
                                 onToggleFavorite = { viewModel.toggleEndpointFavorite(it) },
                                 onPingEndpoint = { viewModel.pingScannedEndpoint(it) },
@@ -616,6 +669,25 @@ private fun CyberMuxAppShell(
                                         )
                                     )
                                     navigateTop(CyberRoutes.HOME)
+                                },
+                                onUseForPersonalWorker = { ep ->
+                                    val applied = viewModel.applyScannedEdgeIpToActiveWorker(ep)
+                                    if (applied) {
+                                        val activeId = preferences.activePersonalWorkerId
+                                            .ifBlank { personalWorkers.firstOrNull { it.isTunnelCapable }?.id.orEmpty() }
+                                        if (activeId.isNotBlank()) {
+                                            viewModel.setSelectedEngine(VpnEngineType.PERSONAL_WORKER)
+                                            onRequestVpnConnect(
+                                                viewModel.buildStartRequest(
+                                                    engineOverride = VpnEngineType.PERSONAL_WORKER,
+                                                    personalWorkerIdOverride = activeId
+                                                )
+                                            )
+                                            navigateTop(CyberRoutes.HOME)
+                                        }
+                                    } else {
+                                        navigateSubpage(CyberRoutes.CLOUDFLARE)
+                                    }
                                 },
                                 onBack = { navController.popBackStack() }
                             )
@@ -644,6 +716,23 @@ private fun CyberMuxAppShell(
                                 onTestProfile = { viewModel.testProfileLatency(it) },
                                 onExportBackupJson = { viewModel.exportProfilesBackupJson() },
                                 onRestoreBackupJson = { viewModel.restoreProfilesFromBackupJson(it) },
+                                publicProxies = publicProxies,
+                                isVerifyingProxies = verifyingProxies,
+                                onImportPublicProxies = { raw, src -> viewModel.importPublicProxies(raw, src) },
+                                onVerifyPublicProxies = { viewModel.verifyAllPublicProxies() },
+                                onPruneDeadPublicProxies = { viewModel.pruneDeadPublicProxies() },
+                                onDeletePublicProxy = { viewModel.deletePublicProxy(it) },
+                                onConnectPublicProxy = { ep ->
+                                    val tempProfile = viewModel.buildProfileForPublicProxy(ep)
+                                    viewModel.setSelectedEngine(VpnEngineType.SING_BOX)
+                                    onRequestVpnConnect(
+                                        viewModel.buildStartRequest(
+                                            engineOverride = VpnEngineType.SING_BOX,
+                                            profile = tempProfile
+                                        )
+                                    )
+                                    navigateTop(CyberRoutes.HOME)
+                                },
                                 onBack = { navController.popBackStack() },
                                 onOpenDrawer = null
                             )
@@ -655,11 +744,17 @@ private fun CyberMuxAppShell(
                                 tunnelState = tunnelState,
                                 selectedAetherMode = preferences.selectedAetherMode,
                                 selectedScanMode = preferences.aetherScanMode,
+                                selectedOpener = preferences.aetherOpener,
                                 fragmentH2Enabled = preferences.aetherFragmentH2,
+                                discoveryState = discoveryState,
+                                connectionMemory = connectionMemory,
                                 engineLogs = engineLogs,
                                 onSelectAetherMode = { viewModel.setSelectedAetherMode(it) },
                                 onSelectScanMode = { viewModel.setAetherScanMode(it) },
+                                onSelectOpener = { viewModel.setAetherOpener(it) },
                                 onToggleFragmentH2 = { viewModel.setAetherFragmentH2(it) },
+                                onRunProtocolDiscovery = { viewModel.discoverAetherProtocols() },
+                                onClearConnectionMemory = { viewModel.clearConnectionMemory() },
                                 onConnectAether = { mode, nat64, exitFilter ->
                                     viewModel.setSelectedAetherMode(mode)
                                     viewModel.setSelectedEngine(VpnEngineType.AETHER_MASQUE)
@@ -705,8 +800,12 @@ private fun CyberMuxAppShell(
                                 torStatus = torStatus,
                                 vpnModeEnabled = preferences.torVpnMode,
                                 autoRetryEnabled = preferences.torAutoRetry,
+                                selectedExitCountry = preferences.torExitCountryCode,
+                                torAiResults = torAiResults,
+                                isTestingTorAi = testingTorAi,
                                 onToggleVpnMode = { viewModel.setTorVpnMode(it) },
                                 onToggleAutoRetry = { viewModel.setTorAutoRetry(it) },
+                                onSelectExitCountry = { viewModel.setTorExitCountry(it) },
                                 onStartTor = {
                                     if (preferences.torVpnMode) {
                                         viewModel.setSelectedEngine(VpnEngineType.TOR)
@@ -718,11 +817,12 @@ private fun CyberMuxAppShell(
                                 onStopTor = { viewModel.stopTor() },
                                 onNewIdentity = { viewModel.requestTorNewIdentity() },
                                 onVerifyExitIp = { viewModel.verifyTorExitIp() },
+                                onTestAiViaTor = { viewModel.testAiServicesViaTor() },
                                 onBack = { navController.popBackStack() }
                             )
                         }
 
-                        // SUBPAGE: SELF-SERVICE CLOUDFLARE WORKER MANAGER
+                        // SUBPAGE: SELF-SERVICE PERSONAL CLOUDFLARE WORKER MANAGER
                         composable(CyberRoutes.CLOUDFLARE) {
                             CloudflareScreen(
                                 state = cfState,
@@ -730,11 +830,38 @@ private fun CyberMuxAppShell(
                                 onConnectToken = { viewModel.connectCloudflareToken(it) },
                                 onDisconnectToken = { viewModel.disconnectCloudflareToken() },
                                 onRefreshWorkers = { viewModel.refreshCloudflareWorkers() },
-                                onCreateMyWorker = { name, tpl -> viewModel.createMyCloudflareWorker(name, tpl) },
+                                onCreateMyWorker = { name, tpl, wsPath, cleanEdge, proxyFb, doh, frag ->
+                                    viewModel.createMyCloudflareWorker(
+                                        customName = name,
+                                        template = tpl,
+                                        wsPath = wsPath,
+                                        cleanEdgeIp = cleanEdge,
+                                        proxyFallback = proxyFb,
+                                        dohUpstream = doh,
+                                        enableTlsFragment = frag
+                                    )
+                                },
                                 onUpdateWorker = { worker, tpl -> viewModel.updateCloudflareWorker(worker, tpl) },
                                 onConnectExistingWorker = { name, url -> viewModel.connectExistingWorker(name, url) },
                                 onDeleteWorker = { viewModel.deleteCloudflareWorker(it) },
                                 onTestWorkerHealth = { viewModel.testCloudflareWorkerHealth(it) },
+                                onConnectPersonalWorker = { workerId ->
+                                    viewModel.setActivePersonalWorkerId(workerId)
+                                    viewModel.setSelectedEngine(VpnEngineType.PERSONAL_WORKER)
+                                    onRequestVpnConnect(
+                                        viewModel.buildStartRequest(
+                                            engineOverride = VpnEngineType.PERSONAL_WORKER,
+                                            personalWorkerIdOverride = workerId
+                                        )
+                                    )
+                                    navigateTop(CyberRoutes.HOME)
+                                },
+                                onTestPersonalWorkerHealth = { viewModel.testPersonalWorkerHealth(it) },
+                                onRedeployPersonalWorker = { viewModel.redeployPersonalWorker(it) },
+                                onDeletePersonalWorker = { viewModel.deletePersonalWorker(it) },
+                                onUpdatePersonalWorkerCleanEdgeIp = { id, ip ->
+                                    viewModel.setPersonalWorkerCleanEdgeIp(id, ip)
+                                },
                                 onAnalyzeErrorCode = { viewModel.analyzeCloudflareErrorCode(it) },
                                 onBack = { navController.popBackStack() }
                             )

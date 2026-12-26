@@ -5,6 +5,33 @@ CyberMux follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.1.0] — 2026-12-26
+
+### خلاصه فارسی (نسخه ۲.۱.۰)
+نسخه **۲.۱.۰ سایبرماکس** بزرگ‌ترین ارتقای زیرساخت شبکه، هوشمندی اتصال، ورکر شخصی کلادفلر، تور و اسکنر چندعاملی آی‌پی تمیز است:
+- **هوشمندی Aether Core v2.5.0 و حافظه اتصال هوشمند (Smart Connect Memory):** رفع ریشه‌ای خطاهای راه‌اندازی اتر در اندروید (مسیرهای پایدار پیکربندی/هویت با `$HOME`/`XDG_*` و `--config`/`--masque-config`/`--wg-config`، اصلاح پرچم‌های `--peer`/`--gool-peer`/`--wiw-outer`، و تأیید واقعی دست‌دهی SOCKS5)، افزودن رجیستری ۹ قابلیت تأییدشده (`MASQUE H3/H2`، `WARP`، `Gool NAT64`، `Gool Classic`، `MiM H3/H2`)، حالت‌های `Opener` (`auto`/`stun`/`quic-v2`/`off`)، موتور کشف و رتبه‌بندی خودکار پروتکل با تست واقعی ترافیک و حافظه هوشمند تفکیک‌شده بر اساس وای‌فای/داده همراه و اپراتور (Room DB v2).
+- **ورکر تونل شخصی کلادفلر (VLESS-over-WS + TLS + DoH):** قالب اختصاصی و کاملاً تمیز ES Module با `cloudflare:sockets` برای جریان واقعی TCP و DoH برای DNS پورت ۵۳، اعتبارسنجی خودکار اسکریپت پیش از انتشار، نگهداری امن UUID در Android Keystore، پشتیبانی از چند ورکر شخصی، اتصال مستقیم از طریق موتور `PERSONAL_WORKER` (سینگ‌باکس + تکه‌تکه‌سازی TLS + آی‌پی لبه تمیز) و کارت میان‌بر اختصاصی روی صفحه خانه.
+- **ارتقای شبکه تور (`tor-android 0.4.9.5`):** استخراج خودکار فایل‌های داخلی GeoIP برای انتخاب نرم کشور خروجی (`ExitNodes {CC}` با `StrictNodes 0`)، نمایش آی‌پی خروجی واقعی به همراه پرچم/کشور/اپراتور واقعی، نشان آمادگی SOCKS5 و دکمه **«تست سرویس‌های هوش مصنوعی از طریق تور»**.
+- **اسکنر چندعاملی آی‌پی تمیز و مدیریت پراکسی‌های عمومی:** اسکنر جدید با سه حالت (`WARP UDP`، `CF Edge TLS` و `ترکیبی`) که علاوه بر هندشیک Noise، اتصال واقعی TCP، هندشیک TLS با SNI، `/cdn-cgi/trace` و سرعت دانلود (KB/s) را می‌سنجد و امکان اتصال مستقیم آی‌پی لبه تمیز به ورکر شخصی را فراهم می‌کند؛ به همراه تب **پراکسی‌های عمومی** با هشدار شفاف امنیتی، تأیید آی‌پی خروجی و دسترس‌پذیری هوش مصنوعی و حذف خودکار پراکسی‌های از کار افتاده.
+
+### Added
+- **Aether Core v2.5.0 Capability Registry & Automatic Protocol Discovery:** Source-audited 9-capability registry (`MASQUE H3 Auto/STUN`, `MASQUE H2 Fragment/Plain`, `WireGuard WARP`, `Gool NAT64`, `Gool Classic`, `MiM H2 Fragment`, `MiM H3`), UDP `--opener` selector (`auto`, `stun`, `quic-v2`, `off`), all 5 verified scan modes (`turbo`, `balanced`, `thorough`, `verified`, `ironclad`), and standalone **Discover & Rank Protocols** testing real traffic, DNS/DoH, latency, jitter, and throughput.
+- **Network-Aware Smart Connect Memory (`Room` schema v2, `MIGRATION_1_2`):** Persists winning protocols per network environment (`WIFI`/`CELLULAR` + ASN/ISP fingerprint) locally without storing plaintext secrets. Warm connects try the remembered winner first, fall back to full discovery on failure with a 15-minute failure cooldown and 14-day staleness policy, and expose Home-screen **Remembered Winner** + **Rediscover** controls plus Settings toggles.
+- **Personal Cloudflare Worker Tunnel System (`VpnEngineType.PERSONAL_WORKER`):**
+  - Clean-room ES Module VLESS-over-WebSocket Worker using official `cloudflare:sockets` for real TCP streams and DoH for port-53 DNS (with honest disclosure that raw arbitrary UDP is unsupported by Cloudflare Workers).
+  - Pre-deployment `WorkerScriptValidator`, Node.js automated test coverage (`test/personal-worker.test.mjs`), Keystore-encrypted per-worker UUID storage, multi-worker Room persistence (`personal_workers`), configurable WS path / Clean Edge IP / ProxyIP fallback / DoH upstream / TLS ClientHello fragmentation, and direct sing-box v1.14.11 tunnel execution verified with `sing-box check`.
+  - Dedicated **Personal Cloudflare Worker** shortcut card and engine pill on the Home screen.
+- **Tor `0.4.9.5` GeoIP Exit Preference & AI Diagnostics:** Automatic extraction of bundled `geoip`/`geoip6` resources for soft `ExitNodes {CC}` (`StrictNodes 0`), verified actual exit IP / ISO flag / country / ISP display, SOCKS5 readiness badge + one-tap `socks5h://` copy, explicit non-VPN proxy scope warning, and **Test AI Services via Tor**.
+- **Multi-Factor Clean IP Scanner & Public Proxy Manager:**
+  - Added `CloudflareEdgeTlsProber` (TCP + strict TLS SNI + `/cdn-cgi/trace` + 64 KB throughput) alongside `RealWarpHandshakeProber` with `WARP UDP`, `CF Edge TLS`, and `Combined` scan modes, quality badges (`Low Latency`, `Fast`, `Stable`, `CF-Edge-TLS`), and one-tap **Use for Worker** binding.
+  - Added **Public Proxies** tab in Profiles with explicit untrusted-proxy security warning, bulk import (`socks5://`, `http://`, `host:port`, rejecting loopback), real exit IP + AI reachability verification, dead-proxy pruning, and direct sing-box connection.
+
+### Repaired & Improved
+- **Aether Core v2.5.0 Android Root-Cause Fixes:** Fixed missing `$HOME`/`XDG_*` env vars and explicit persistent `--config`/`--masque-config`/`--wg-config`/`--native-lib-dir` flags, corrected `--peer` vs `--gool-peer` vs `--wiw-outer` vs MiM peer semantics against upstream `aether/src/cli.rs`, and upgraded startup readiness from raw TCP port open to genuine SOCKS5 greeting handshake verification.
+- **Unified Tunnel Lifecycle & Quality Verification:** Added `TunnelState.Disconnecting` state, unified `TunnelQualityVerifier` (SOCKS5 greeting → HTTPS trace → jitter sample → DoH JSON check → throughput benchmark), `ProtocolQualityScorer` prioritizing verified stability over raw latency, and verified download/upload KB/s display on Home.
+
+---
+
 ## [2.0.0] — 2026-12-26
 
 ### خلاصه فارسی (نسخه ۲.۰.۰)

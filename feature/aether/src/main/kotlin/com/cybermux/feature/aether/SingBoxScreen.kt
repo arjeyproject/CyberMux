@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,6 +35,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,8 +62,10 @@ import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.StatusPill
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.LocalCyberStrings
+import com.cybermux.core.model.CountryFlagHelper
 import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.ProxyProtocol
+import com.cybermux.core.model.PublicProxyEndpoint
 import com.cybermux.core.model.VpnEngineType
 import com.cybermux.vpn.config.ConfigParseResult
 import com.cybermux.vpn.config.ProfileBundleManager
@@ -69,14 +74,12 @@ import com.cybermux.vpn.config.SingBoxConfigValidator
 import com.cybermux.vpn.config.SingBoxValidationReport
 
 private enum class ProfileFilterTab {
-    ALL, SING_BOX, WIREGUARD
+    ALL, SING_BOX, WIREGUARD, PUBLIC_PROXIES
 }
 
 /**
- * Unified Connection Profiles Manager supporting both sing-box (v1.14.11 URIs & JSON)
- * and WireGuard (.conf) profiles. Includes Clipboard, File, QR Image, Paste, schema validation,
- * secret-free preview, duplicate detection, Backup/Restore JSON bundle, Export/Share,
- * latency test before activation, rename/edit/delete, and 1-tap connect.
+ * Unified Connection Profiles Manager supporting both sing-box (v1.14.11 URIs & JSON),
+ * WireGuard (.conf) profiles, and validated free/user-provided Public Proxy endpoints.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -92,6 +95,13 @@ fun SingBoxScreen(
     onTestProfile: (ProxyProfile) -> Unit,
     onExportBackupJson: () -> String,
     onRestoreBackupJson: (String) -> Unit,
+    publicProxies: List<PublicProxyEndpoint> = emptyList(),
+    isVerifyingProxies: Boolean = false,
+    onImportPublicProxies: (rawText: String, sourceLabel: String) -> Unit = { _, _ -> },
+    onVerifyPublicProxies: () -> Unit = {},
+    onPruneDeadPublicProxies: () -> Unit = {},
+    onDeletePublicProxy: (String) -> Unit = {},
+    onConnectPublicProxy: (PublicProxyEndpoint) -> Unit = {},
     onBack: (() -> Unit)? = null,
     onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -107,6 +117,7 @@ fun SingBoxScreen(
             ProfileFilterTab.ALL -> profiles
             ProfileFilterTab.SING_BOX -> profiles.filter { it.engineType == VpnEngineType.SING_BOX }
             ProfileFilterTab.WIREGUARD -> profiles.filter { it.protocol == ProxyProtocol.WIREGUARD }
+            ProfileFilterTab.PUBLIC_PROXIES -> emptyList()
         }
     }
 
@@ -120,6 +131,9 @@ fun SingBoxScreen(
 
     var editingProfile by remember { mutableStateOf<ProxyProfile?>(null) }
     var pendingDeleteProfile by remember { mutableStateOf<ProxyProfile?>(null) }
+    var showImportPublicProxyDialog by rememberSaveable { mutableStateOf(false) }
+    var publicProxyDraft by remember { mutableStateOf("") }
+    var publicProxySourceDraft by remember { mutableStateOf("User Provided") }
 
     fun inspectDraft(text: String, preferredName: String = "") {
         rawDraft = text
@@ -296,6 +310,54 @@ fun SingBoxScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteProfile = null }) { Text(strings.cancelAction) }
+            }
+        )
+    }
+
+    // Import Public Proxies Dialog
+    if (showImportPublicProxyDialog) {
+        AlertDialog(
+            onDismissRequest = { showImportPublicProxyDialog = false },
+            title = { Text(strings.publicProxiesImportBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.publicProxiesWarning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cyber.connecting
+                    )
+                    OutlinedTextField(
+                        value = publicProxySourceDraft,
+                        onValueChange = { publicProxySourceDraft = it },
+                        singleLine = true,
+                        label = { Text("Source Label") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = publicProxyDraft,
+                        onValueChange = { publicProxyDraft = it },
+                        minLines = 4,
+                        maxLines = 8,
+                        label = { Text("One per line: socks5://ip:port, http://ip:port, or ip:port") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = publicProxyDraft.isNotBlank(),
+                    onClick = {
+                        onImportPublicProxies(
+                            publicProxyDraft,
+                            publicProxySourceDraft.trim().ifBlank { "User Provided" }
+                        )
+                        publicProxyDraft = ""
+                        showImportPublicProxyDialog = false
+                    }
+                ) { Text(strings.saveAction) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showImportPublicProxyDialog = false }) { Text(strings.cancelAction) }
             }
         )
     }
@@ -660,12 +722,19 @@ fun SingBoxScreen(
                 ) {
                     Text(strings.singboxSavedProfilesTitle, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "${filteredProfiles.size}",
+                        text = if (selectedFilter == ProfileFilterTab.PUBLIC_PROXIES) {
+                            "${publicProxies.size}"
+                        } else {
+                            "${filteredProfiles.size}"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = cyber.accentPrimary
                     )
                 }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     FilterChip(
                         selected = selectedFilter == ProfileFilterTab.ALL,
                         onClick = { selectedFilter = ProfileFilterTab.ALL },
@@ -681,11 +750,154 @@ fun SingBoxScreen(
                         onClick = { selectedFilter = ProfileFilterTab.WIREGUARD },
                         label = { Text("WireGuard (${profiles.count { it.protocol == ProxyProtocol.WIREGUARD }})") }
                     )
+                    FilterChip(
+                        selected = selectedFilter == ProfileFilterTab.PUBLIC_PROXIES,
+                        onClick = { selectedFilter = ProfileFilterTab.PUBLIC_PROXIES },
+                        label = { Text("${strings.publicProxiesTab} (${publicProxies.size})") }
+                    )
                 }
             }
         }
 
-        if (filteredProfiles.isEmpty()) {
+        if (selectedFilter == ProfileFilterTab.PUBLIC_PROXIES) {
+            item(key = "public_proxy_warning") {
+                GlassCard(accentBorder = cyber.connecting.copy(alpha = 0.55f)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(Icons.Rounded.Warning, contentDescription = null, tint = cyber.connecting, modifier = Modifier.size(19.dp))
+                        Text(
+                            text = strings.publicProxiesWarning,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (isVerifyingProxies) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = cyber.accentPrimary)
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { showImportPublicProxyDialog = true },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text(strings.publicProxiesImportBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = onVerifyPublicProxies,
+                            enabled = publicProxies.isNotEmpty() && !isVerifyingProxies,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.publicProxiesTestAllBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = onPruneDeadPublicProxies,
+                            enabled = publicProxies.isNotEmpty() && !isVerifyingProxies,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Text(strings.publicProxiesPruneBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            if (publicProxies.isEmpty()) {
+                item(key = "empty_public_proxies") {
+                    GlassCard {
+                        Text(
+                            text = "No public proxies imported yet. Paste socks5:// or http:// proxy endpoints to verify real exit IP, latency, and AI reachability before connecting.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            } else {
+                items(publicProxies, key = { "pp_${it.id}" }) { ep ->
+                    val statusColor = when {
+                        ep.verifiedReachable -> cyber.connected
+                        ep.consecutiveFailures > 0 -> cyber.error
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    GlassCard(accentBorder = statusColor.copy(alpha = 0.45f), contentPadding = PaddingValues(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = AppLocaleManager.ltrIsolate("${ep.protocol.name} • ${ep.host}:${ep.port}"),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val flag = CountryFlagHelper.toFlagEmoji(ep.verifiedCountryCode)
+                                Text(
+                                    text = AppLocaleManager.ltrIsolate(
+                                        buildString {
+                                            append(ep.sourceLabel)
+                                            if (ep.verifiedExitIp.isNotBlank()) {
+                                                append(" • Exit: ")
+                                                if (flag.isNotBlank()) append("$flag ")
+                                                append(ep.verifiedExitIp)
+                                            }
+                                            ep.latencyMs?.let { append(" • ${it}ms") }
+                                            if (ep.aiReachable == true) append(" • AI OK")
+                                            else if (ep.aiReachable == false) append(" • AI Blocked")
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                ep.lastError?.takeIf { it.isNotBlank() && !ep.verifiedReachable }?.let { err ->
+                                    Text(err, style = MaterialTheme.typography.labelSmall, color = cyber.error)
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                StatusPill(
+                                    text = when {
+                                        ep.verifiedReachable -> strings.badgeVerified
+                                        ep.consecutiveFailures > 0 -> strings.badgeUnavailable
+                                        else -> strings.badgeUntested
+                                    },
+                                    color = statusColor
+                                )
+                                IconButton(onClick = { onDeletePublicProxy(ep.id) }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = strings.deleteAction, tint = cyber.error, modifier = Modifier.size(17.dp))
+                                }
+                            }
+                        }
+                        if (ep.verifiedReachable) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = { onConnectPublicProxy(ep) },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(vertical = 7.dp)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.connectAction)
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (filteredProfiles.isEmpty()) {
             item(key = "empty_profiles") {
                 GlassCard {
                     Text(

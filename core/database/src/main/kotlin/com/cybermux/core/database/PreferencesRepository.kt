@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.cybermux.core.model.AetherOpenerMode
 import com.cybermux.core.model.AetherProtocolMode
 import com.cybermux.core.model.AetherScanMode
 import com.cybermux.core.model.AppLanguage
@@ -45,14 +46,18 @@ class PreferencesRepository(private val context: Context) {
         val SELECTED_ENGINE = stringPreferencesKey("selected_engine")
         val SELECTED_AETHER_MODE = stringPreferencesKey("selected_aether_mode")
         val AETHER_SCAN_MODE = stringPreferencesKey("aether_scan_mode")
+        val AETHER_OPENER = stringPreferencesKey("aether_opener")
         val AETHER_FRAGMENT_H2 = booleanPreferencesKey("aether_fragment_h2")
         val SELECTED_ENDPOINT = stringPreferencesKey("selected_endpoint_address")
         val ACTIVE_SINGBOX_PROFILE_ID = stringPreferencesKey("active_singbox_profile_id")
+        val ACTIVE_PERSONAL_WORKER_ID = stringPreferencesKey("active_personal_worker_id")
+        val SMART_CONNECT_REMEMBER = booleanPreferencesKey("smart_connect_remember_winners")
         val SCANNER_TIMEOUT_MS = intPreferencesKey("scanner_timeout_ms")
         val SCANNER_CONCURRENCY = intPreferencesKey("scanner_concurrency")
         val SCANNER_PROBES = intPreferencesKey("scanner_probes_per_endpoint")
         val TOR_VPN_MODE = booleanPreferencesKey("tor_vpn_mode")
         val TOR_AUTO_RETRY = booleanPreferencesKey("tor_auto_retry")
+        val TOR_EXIT_COUNTRY = stringPreferencesKey("tor_exit_country_code")
         val ADMIN_WORKER_URL = stringPreferencesKey("admin_worker_url")
         val CONNECTED_WORKER_NAME = stringPreferencesKey("connected_worker_name")
         val CONNECTED_WORKER_URL = stringPreferencesKey("connected_worker_url")
@@ -86,15 +91,20 @@ class PreferencesRepository(private val context: Context) {
             selectedAetherMode = p[Keys.SELECTED_AETHER_MODE]?.let { runCatching { AetherProtocolMode.valueOf(it) }.getOrNull() }
                 ?: AetherProtocolMode.MASQUE_H3,
             aetherScanMode = p[Keys.AETHER_SCAN_MODE]?.let { runCatching { AetherScanMode.valueOf(it) }.getOrNull() }
-                ?: AetherScanMode.TURBO,
+                ?: AetherScanMode.BALANCED,
+            aetherOpener = p[Keys.AETHER_OPENER]?.let { runCatching { AetherOpenerMode.valueOf(it) }.getOrNull() }
+                ?: AetherOpenerMode.AUTO,
             aetherFragmentH2 = p[Keys.AETHER_FRAGMENT_H2] ?: true,
             selectedEndpointAddress = p[Keys.SELECTED_ENDPOINT] ?: "",
             activeSingBoxProfileId = p[Keys.ACTIVE_SINGBOX_PROFILE_ID] ?: "",
+            activePersonalWorkerId = p[Keys.ACTIVE_PERSONAL_WORKER_ID] ?: "",
+            smartConnectRememberWinners = p[Keys.SMART_CONNECT_REMEMBER] ?: true,
             scannerTimeoutMs = (p[Keys.SCANNER_TIMEOUT_MS] ?: 1200).coerceIn(400, 4000),
             scannerConcurrency = (p[Keys.SCANNER_CONCURRENCY] ?: 20).coerceIn(4, 40),
-            scannerProbesPerEndpoint = (p[Keys.SCANNER_PROBES] ?: 4).coerceIn(2, 6),
+            scannerProbesPerEndpoint = (p[Keys.SCANNER_PROBES] ?: 3).coerceIn(2, 6),
             torVpnMode = p[Keys.TOR_VPN_MODE] ?: true,
             torAutoRetry = p[Keys.TOR_AUTO_RETRY] ?: true,
+            torExitCountryCode = p[Keys.TOR_EXIT_COUNTRY] ?: "",
             adminWorkerUrl = p[Keys.ADMIN_WORKER_URL] ?: DEFAULT_ADMIN_WORKER_URL,
             connectedWorkerName = p[Keys.CONNECTED_WORKER_NAME] ?: "",
             connectedWorkerUrl = p[Keys.CONNECTED_WORKER_URL] ?: ""
@@ -125,9 +135,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setSelectedEngine(engine: VpnEngineType) = edit { it[Keys.SELECTED_ENGINE] = engine.name }
     suspend fun setSelectedAetherMode(mode: AetherProtocolMode) = edit { it[Keys.SELECTED_AETHER_MODE] = mode.name }
     suspend fun setAetherScanMode(mode: AetherScanMode) = edit { it[Keys.AETHER_SCAN_MODE] = mode.name }
+    suspend fun setAetherOpener(opener: AetherOpenerMode) = edit { it[Keys.AETHER_OPENER] = opener.name }
     suspend fun setAetherFragmentH2(enabled: Boolean) = edit { it[Keys.AETHER_FRAGMENT_H2] = enabled }
     suspend fun setSelectedEndpointAddress(address: String) = edit { it[Keys.SELECTED_ENDPOINT] = address.trim() }
     suspend fun setActiveSingBoxProfileId(id: String) = edit { it[Keys.ACTIVE_SINGBOX_PROFILE_ID] = id.trim() }
+    suspend fun setActivePersonalWorkerId(id: String) = edit { it[Keys.ACTIVE_PERSONAL_WORKER_ID] = id.trim() }
+    suspend fun setSmartConnectRememberWinners(enabled: Boolean) = edit { it[Keys.SMART_CONNECT_REMEMBER] = enabled }
     suspend fun setScannerConfig(timeoutMs: Int, concurrency: Int, probes: Int) = edit {
         it[Keys.SCANNER_TIMEOUT_MS] = timeoutMs.coerceIn(400, 4000)
         it[Keys.SCANNER_CONCURRENCY] = concurrency.coerceIn(4, 40)
@@ -135,6 +148,10 @@ class PreferencesRepository(private val context: Context) {
     }
     suspend fun setTorVpnMode(vpnMode: Boolean) = edit { it[Keys.TOR_VPN_MODE] = vpnMode }
     suspend fun setTorAutoRetry(enabled: Boolean) = edit { it[Keys.TOR_AUTO_RETRY] = enabled }
+    suspend fun setTorExitCountryCode(code: String) = edit {
+        val clean = code.trim().uppercase()
+        it[Keys.TOR_EXIT_COUNTRY] = if (clean.length == 2 && clean.all { c -> c in 'A'..'Z' }) clean else ""
+    }
     suspend fun setAdminWorkerUrl(url: String) = edit { it[Keys.ADMIN_WORKER_URL] = url.trim() }
     suspend fun setConnectedWorker(name: String, url: String) = edit {
         it[Keys.CONNECTED_WORKER_NAME] = name.trim()

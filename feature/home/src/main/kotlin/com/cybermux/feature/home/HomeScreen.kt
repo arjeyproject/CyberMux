@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,8 +65,10 @@ import com.cybermux.core.model.CountryFlagHelper
 import com.cybermux.core.model.IpIntelligence
 import com.cybermux.core.model.NetworkEnvironmentInfo
 import com.cybermux.core.model.NetworkTransportType
+import com.cybermux.core.model.PersonalWorkerConfig
 import com.cybermux.core.model.PingTestResult
 import com.cybermux.core.model.PingTestStatus
+import com.cybermux.core.model.ProtocolDiscoveryState
 import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.TunnelHealth
 import com.cybermux.core.model.TunnelState
@@ -82,6 +85,9 @@ fun HomeScreen(
     pingResult: PingTestResult,
     activeSingBoxProfile: ProxyProfile?,
     singBoxProfileCount: Int,
+    personalWorkers: List<PersonalWorkerConfig>,
+    discoveryState: ProtocolDiscoveryState,
+    rememberedWinnerLabel: String?,
     onOpenDrawer: () -> Unit,
     onToggleConnect: () -> Unit,
     onSelectEngine: (VpnEngineType) -> Unit,
@@ -90,6 +96,9 @@ fun HomeScreen(
     onNavigateCleanIp: () -> Unit,
     onNavigateProfiles: () -> Unit,
     onNavigateSettings: () -> Unit,
+    onNavigateCloudflare: () -> Unit,
+    onConnectPersonalWorker: (String) -> Unit,
+    onRediscover: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -107,7 +116,7 @@ fun HomeScreen(
 
     val statusColor = when (tunnelState) {
         is TunnelState.Connected -> cyber.connected
-        is TunnelState.Connecting, is TunnelState.Reconnecting -> cyber.connecting
+        is TunnelState.Connecting, is TunnelState.Reconnecting, TunnelState.Disconnecting -> cyber.connecting
         is TunnelState.Error -> cyber.error
         TunnelState.Disconnected -> cyber.accentPrimary
     }
@@ -115,6 +124,7 @@ fun HomeScreen(
         is TunnelState.Connected -> strings.statusConnected
         is TunnelState.Connecting -> strings.statusConnecting
         is TunnelState.Reconnecting -> "${strings.statusReconnecting} (#${tunnelState.attempt})"
+        TunnelState.Disconnecting -> strings.statusDisconnecting
         is TunnelState.Error -> strings.statusError
         TunnelState.Disconnected -> strings.statusDisconnected
     }
@@ -124,6 +134,11 @@ fun HomeScreen(
         formatDuration(((nowMs - connected.connectedAtEpochMs) / 1000L).coerceAtLeast(0L))
     } else {
         null
+    }
+
+    val tunnelWorkers = remember(personalWorkers) { personalWorkers.filter { it.isTunnelCapable } }
+    val activePersonalWorker = remember(tunnelWorkers, preferences.activePersonalWorkerId) {
+        tunnelWorkers.firstOrNull { it.id == preferences.activePersonalWorkerId } ?: tunnelWorkers.firstOrNull()
     }
 
     LazyColumn(
@@ -178,11 +193,38 @@ fun HomeScreen(
                             Text(
                                 text = tunnelState.detail.ifBlank { strings.connectingLabel },
                                 style = MaterialTheme.typography.bodySmall,
+                                color = cyber.connecting,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (discoveryState.isDiscovering && discoveryState.totalCount > 0) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = AppLocaleManager.ltrIsolate(
+                                        "${discoveryState.phaseLabel} (${discoveryState.completedCount}/${discoveryState.totalCount})"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { tunnelState.progressPercent / 100f },
+                                modifier = Modifier.fillMaxWidth(0.72f),
+                                color = cyber.connecting
+                            )
+                        }
+                        TunnelState.Disconnecting -> {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = strings.statusDisconnecting,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = cyber.connecting
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             LinearProgressIndicator(
-                                progress = { tunnelState.progressPercent / 100f },
                                 modifier = Modifier.fillMaxWidth(0.72f),
                                 color = cyber.connecting
                             )
@@ -252,6 +294,9 @@ fun HomeScreen(
                                         }
                                     }
                                 }
+                                if (!tunnelState.isDeviceWideVpn) {
+                                    StatusPill(text = "SOCKS5", color = cyber.connecting)
+                                }
                                 val (healthLabel, healthColor) = when (tunnelState.metrics.health) {
                                     TunnelHealth.EXCELLENT -> strings.healthExcellent to cyber.connected
                                     TunnelHealth.GOOD -> strings.healthGood to cyber.accentPrimary
@@ -268,6 +313,21 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val dlKbps = tunnelState.metrics.measuredDownloadKbps
+                            val ulKbps = tunnelState.metrics.measuredUploadKbps
+                            if (dlKbps != null && dlKbps > 0) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = AppLocaleManager.ltrIsolate(
+                                        buildString {
+                                            append("Verified: ↓ $dlKbps KB/s")
+                                            if (ulKbps != null && ulKbps > 0) append(" • ↑ $ulKbps KB/s")
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cyber.accentPrimary
+                                )
+                            }
                         }
                         is TunnelState.Error -> {
                             Spacer(modifier = Modifier.height(8.dp))
@@ -301,21 +361,56 @@ fun HomeScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (preferences.selectedEngine == VpnEngineType.AUTO_BEST && !rememberedWinnerLabel.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = cyber.accentPrimary.copy(alpha = 0.12f),
+                                        border = BorderStroke(1.dp, cyber.accentPrimary.copy(alpha = 0.35f))
+                                    ) {
+                                        Text(
+                                            text = "${strings.homeSmartMemoryBadge}: ${AppLocaleManager.ltrIsolate(rememberedWinnerLabel)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cyber.accentPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = onRediscover,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.homeRediscoverAction,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cyber.accentPrimary
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 3. Minimal Horizontal Connection Mode Strip (Smart Auto recommended + real engines)
+        // 3. Minimal Horizontal Connection Mode Strip (Smart Auto + real verified engines)
         item(key = "engine_strip") {
-            val engineEntries = listOf(
-                EnginePillMeta(VpnEngineType.AUTO_BEST, strings.engineAutoBest, CyberIcons.Bolt),
-                EnginePillMeta(VpnEngineType.WARP_WIREGUARD, strings.engineWarpWireGuard, CyberIcons.Shield),
-                EnginePillMeta(VpnEngineType.AETHER_MASQUE, strings.engineAetherMasque, CyberIcons.Hub),
-                EnginePillMeta(VpnEngineType.SING_BOX, strings.engineSingBox, CyberIcons.Layers),
-                EnginePillMeta(VpnEngineType.TOR, strings.engineTor, CyberIcons.Globe)
-            )
+            val engineEntries = buildList {
+                add(EnginePillMeta(VpnEngineType.AUTO_BEST, strings.engineAutoBest, CyberIcons.Bolt))
+                add(EnginePillMeta(VpnEngineType.WARP_WIREGUARD, strings.engineWarpWireGuard, CyberIcons.Shield))
+                add(EnginePillMeta(VpnEngineType.AETHER_MASQUE, strings.engineAetherMasque, CyberIcons.Hub))
+                if (tunnelWorkers.isNotEmpty() || preferences.selectedEngine == VpnEngineType.PERSONAL_WORKER) {
+                    add(EnginePillMeta(VpnEngineType.PERSONAL_WORKER, strings.enginePersonalWorker, CyberIcons.Cloud))
+                }
+                add(EnginePillMeta(VpnEngineType.SING_BOX, strings.engineSingBox, CyberIcons.Layers))
+                add(EnginePillMeta(VpnEngineType.TOR, strings.engineTor, CyberIcons.Globe))
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = strings.quickEnginesTitle,
@@ -340,6 +435,8 @@ fun HomeScreen(
                                 onSelectEngine(meta.type)
                                 if (meta.type == VpnEngineType.SING_BOX && singBoxProfileCount == 0) {
                                     onNavigateProfiles()
+                                } else if (meta.type == VpnEngineType.PERSONAL_WORKER && tunnelWorkers.isEmpty()) {
+                                    onNavigateCloudflare()
                                 }
                             }
                         )
@@ -490,7 +587,7 @@ fun HomeScreen(
                     if (displayLatency != null) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = AppLocaleManager.ltrIsolate("${displayLatency} ms"),
+                            text = AppLocaleManager.ltrIsolate("$displayLatency ms"),
                             style = MaterialTheme.typography.labelMedium,
                             color = latencyColor(displayLatency, cyber)
                         )
@@ -507,22 +604,49 @@ fun HomeScreen(
             )
         }
 
-        // 6. Active Profile & Scanned Clean Endpoint Compact Strip
+        // 6. Personal Cloudflare Worker Shortcut Card
+        item(key = "personal_worker_shortcut") {
+            PersonalWorkerShortcutCard(
+                activeWorker = activePersonalWorker,
+                isWorkerConnected = connected?.engine == VpnEngineType.PERSONAL_WORKER,
+                onConnectWorker = onConnectPersonalWorker,
+                onOpenManager = onNavigateCloudflare
+            )
+        }
+
+        // 7. Active Profile / Clean Endpoint Compact Strip
         item(key = "profile_and_endpoint_strip") {
             val isProfileMode = preferences.selectedEngine == VpnEngineType.SING_BOX ||
                 !connected?.activeProfileName.isNullOrBlank()
-            val labelText = if (isProfileMode) strings.activeProfileLabel else strings.scannedIpCompactLabel
-            val valueText = if (isProfileMode) {
-                connected?.activeProfileName
+            val isWorkerMode = preferences.selectedEngine == VpnEngineType.PERSONAL_WORKER
+            val labelText = when {
+                isWorkerMode -> strings.homeWorkerShortcutTitle
+                isProfileMode -> strings.activeProfileLabel
+                else -> strings.scannedIpCompactLabel
+            }
+            val valueText = when {
+                isWorkerMode -> activePersonalWorker?.workerHost ?: strings.homeWorkerCreateAction
+                isProfileMode -> connected?.activeProfileName
                     ?: activeSingBoxProfile?.name
                     ?: strings.engineNeedsProfileBadge
-            } else {
-                connected?.endpointLabel
+                else -> connected?.endpointLabel
                     ?: preferences.selectedEndpointAddress.ifBlank { strings.notSelectedValue }
             }
-            val actionLabel = if (isProfileMode) strings.navProfiles else strings.navCleanIp
-            val actionClick = if (isProfileMode) onNavigateProfiles else onNavigateCleanIp
-            val stripIcon = if (isProfileMode) CyberIcons.Profiles else CyberIcons.Radar
+            val actionLabel = when {
+                isWorkerMode -> strings.homeWorkerManageAction
+                isProfileMode -> strings.navProfiles
+                else -> strings.navCleanIp
+            }
+            val actionClick = when {
+                isWorkerMode -> onNavigateCloudflare
+                isProfileMode -> onNavigateProfiles
+                else -> onNavigateCleanIp
+            }
+            val stripIcon = when {
+                isWorkerMode -> CyberIcons.Cloud
+                isProfileMode -> CyberIcons.Profiles
+                else -> CyberIcons.Radar
+            }
 
             Surface(
                 modifier = Modifier
@@ -577,6 +701,104 @@ fun HomeScreen(
                             color = cyber.accentPrimary
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonalWorkerShortcutCard(
+    activeWorker: PersonalWorkerConfig?,
+    isWorkerConnected: Boolean,
+    onConnectWorker: (String) -> Unit,
+    onOpenManager: () -> Unit
+) {
+    val strings = LocalCyberStrings.current
+    val cyber = LocalCyberColors.current
+
+    GlassCard(
+        accentBorder = if (isWorkerConnected) cyber.connected.copy(alpha = 0.55f) else cyber.cardBorder,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = CyberIcons.Cloud,
+                    contentDescription = null,
+                    tint = if (isWorkerConnected) cyber.connected else cyber.accentPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = activeWorker?.displayName?.ifBlank { activeWorker.scriptName }
+                            ?: strings.homeWorkerShortcutTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (activeWorker != null) {
+                            AppLocaleManager.ltrIsolate(
+                                buildString {
+                                    append(activeWorker.workerHost)
+                                    activeWorker.lastHealthLatencyMs?.let { append(" • ${it}ms") }
+                                    if (activeWorker.lastHealthColo.isNotBlank()) append(" (${activeWorker.lastHealthColo})")
+                                }
+                            )
+                        } else {
+                            strings.enginePersonalWorkerSub
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            if (activeWorker != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = onOpenManager,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(strings.homeWorkerManageAction, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                    Button(
+                        onClick = { onConnectWorker(activeWorker.id) },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isWorkerConnected) cyber.connected else cyber.accentPrimary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Text(
+                            text = if (isWorkerConnected) strings.statusConnected else strings.connectAction,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onOpenManager,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(strings.homeWorkerCreateAction, style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             }
         }
@@ -788,6 +1010,7 @@ private fun engineLabel(engine: VpnEngineType, strings: CyberStrings): String =
         VpnEngineType.AUTO_BEST -> strings.engineAutoBest
         VpnEngineType.WARP_WIREGUARD -> strings.engineWarpWireGuard
         VpnEngineType.AETHER_MASQUE -> strings.engineAetherMasque
+        VpnEngineType.PERSONAL_WORKER -> strings.enginePersonalWorker
         VpnEngineType.SING_BOX -> strings.engineSingBox
         VpnEngineType.TOR -> strings.engineTor
     }
@@ -801,6 +1024,6 @@ private fun formatDuration(totalSec: Long): String {
 
 private fun formatRate(bytesPerSec: Long): String = when {
     bytesPerSec >= 1_048_576L -> "%.1f MB/s".format(bytesPerSec / 1_048_576.0)
-    bytesPerSec >= 1_024L -> "%.0f KB/s".format(bytesPerSec / 1_024.0)
+    bytesPerSec >= 1_024L -> "%.1f KB/s".format(bytesPerSec / 1_024.0)
     else -> "$bytesPerSec B/s"
 }

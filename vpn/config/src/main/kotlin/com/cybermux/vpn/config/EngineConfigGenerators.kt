@@ -1,7 +1,10 @@
 package com.cybermux.vpn.config
 
+import com.cybermux.core.model.AetherOpenerMode
+import com.cybermux.core.model.AetherProtocolCapability
 import com.cybermux.core.model.AetherProtocolMode
 import com.cybermux.core.model.AetherScanMode
+import com.cybermux.core.model.PersonalWorkerConfig
 import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.ProxyProtocol
 import kotlinx.serialization.json.Json
@@ -14,6 +17,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.File
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Base64
@@ -23,7 +27,7 @@ object HevTunnelConfigGenerator {
 
     /**
      * Generates a valid hev-socks5-tunnel v2.21.0 YAML configuration bridging Android VpnService TUN
-     * to a loopback SOCKS5 proxy (Aether Core, sing-box, or Tor).
+     * to a loopback SOCKS5 proxy (Aether Core, sing-box, Personal Worker, or Tor).
      *
      * When [useMapDns] is true (required for Tor VPN mode since Tor does not support SOCKS5 UDP ASSOCIATE),
      * enables hev-socks5-tunnel's native `mapdns` engine so all DNS queries are mapped to 100.64.0.0/10
@@ -68,6 +72,153 @@ object HevTunnelConfigGenerator {
     }
 }
 
+/**
+ * Source-audited capability registry for official CluvexStudio/Aether v2.5.0 (verified against aether/src/cli.rs).
+ * CyberMux uses this registry to enumerate only genuinely compiled protocols and transports during discovery.
+ */
+object AetherCapabilityRegistry {
+    const val AETHER_VERSION = "2.5.0"
+
+    val capabilities: List<AetherProtocolCapability> = listOf(
+        AetherProtocolCapability(
+            id = "aether_masque_h3_auto",
+            mode = AetherProtocolMode.MASQUE_H3,
+            displayName = "MASQUE HTTP/3 (QUIC + Auto Opener)",
+            carrierTransport = "UDP / QUIC (HTTP/3)",
+            usesUdp = true,
+            usesTcp443 = false,
+            supportsTlsFragment = false,
+            defaultEnableFragment = false,
+            opener = AetherOpenerMode.AUTO,
+            dpiResistanceGrade = "High",
+            priorityOrder = 1,
+            notes = "Lowest latency Cloudflare WARP MASQUE over QUIC with automatic STUN/QUIC-v2 flow opener."
+        ),
+        AetherProtocolCapability(
+            id = "aether_masque_h2_frag",
+            mode = AetherProtocolMode.MASQUE_H2,
+            displayName = "MASQUE HTTP/2 (TCP:443 + TLS Fragment)",
+            carrierTransport = "TCP:443 / TLS + HTTP/2",
+            usesUdp = false,
+            usesTcp443 = true,
+            supportsTlsFragment = true,
+            defaultEnableFragment = true,
+            opener = AetherOpenerMode.OFF,
+            dpiResistanceGrade = "Very High",
+            priorityOrder = 2,
+            notes = "Most reliable fallback on UDP-filtered or DPI-heavy networks; splits TLS ClientHello over TCP:443."
+        ),
+        AetherProtocolCapability(
+            id = "aether_masque_h3_stun",
+            mode = AetherProtocolMode.MASQUE_H3,
+            displayName = "MASQUE HTTP/3 (QUIC + STUN Opener)",
+            carrierTransport = "UDP / QUIC + STUN",
+            usesUdp = true,
+            usesTcp443 = false,
+            supportsTlsFragment = false,
+            defaultEnableFragment = false,
+            opener = AetherOpenerMode.STUN,
+            dpiResistanceGrade = "High",
+            priorityOrder = 3,
+            notes = "Precedes QUIC handshake with RFC 5389 STUN packet to traverse stateful UDP DPI filters."
+        ),
+        AetherProtocolCapability(
+            id = "aether_masque_h2_plain",
+            mode = AetherProtocolMode.MASQUE_H2,
+            displayName = "MASQUE HTTP/2 (TCP:443 Standard)",
+            carrierTransport = "TCP:443 / TLS + HTTP/2",
+            usesUdp = false,
+            usesTcp443 = true,
+            supportsTlsFragment = true,
+            defaultEnableFragment = false,
+            opener = AetherOpenerMode.OFF,
+            dpiResistanceGrade = "Medium-High",
+            priorityOrder = 4,
+            notes = "Standard HTTPS/2 MASQUE tunnel without ClientHello fragmentation for strict middleboxes."
+        ),
+        AetherProtocolCapability(
+            id = "aether_wg_warp",
+            mode = AetherProtocolMode.WIREGUARD_WARP,
+            displayName = "Aether WireGuard WARP",
+            carrierTransport = "UDP:2408 / WireGuard Noise",
+            usesUdp = true,
+            usesTcp443 = false,
+            supportsTlsFragment = false,
+            defaultEnableFragment = false,
+            opener = AetherOpenerMode.OFF,
+            dpiResistanceGrade = "Medium",
+            priorityOrder = 5,
+            notes = "Fast Cloudflare WARP WireGuard engine with Aether's built-in endpoint scanner."
+        ),
+        AetherProtocolCapability(
+            id = "aether_gool_nat64",
+            mode = AetherProtocolMode.GOOL_NAT64,
+            displayName = "Gool (WG-in-MASQUE + NAT64 Exit)",
+            carrierTransport = "Dual-Hop MASQUE + WireGuard",
+            usesUdp = true,
+            usesTcp443 = false,
+            supportsTlsFragment = false,
+            defaultEnableFragment = false,
+            opener = AetherOpenerMode.AUTO,
+            supportsNat64Exit = true,
+            dpiResistanceGrade = "High",
+            priorityOrder = 6,
+            notes = "Multi-hop WireGuard inside MASQUE with optional NAT64 non-local exit routing."
+        ),
+        AetherProtocolCapability(
+            id = "aether_gool_classic",
+            mode = AetherProtocolMode.GOOL_CLASSIC,
+            displayName = "Gool Classic (WG-in-WG Dual Hop)",
+            carrierTransport = "UDP / Nested WireGuard",
+            usesUdp = true,
+            usesTcp443 = false,
+            supportsTlsFragment = false,
+            defaultEnableFragment = false,
+            opener = AetherOpenerMode.OFF,
+            dpiResistanceGrade = "Medium",
+            priorityOrder = 7,
+            notes = "Nested WireGuard-over-WireGuard WARP chain for bypassing single-hop exit throttling."
+        ),
+        AetherProtocolCapability(
+            id = "aether_mim_h2_frag",
+            mode = AetherProtocolMode.MIM_H2,
+            displayName = "MiM (MASQUE-in-MASQUE H2 + Fragment)",
+            carrierTransport = "Dual-Hop TCP:443 HTTP/2",
+            usesUdp = false,
+            usesTcp443 = true,
+            supportsTlsFragment = true,
+            defaultEnableFragment = true,
+            opener = AetherOpenerMode.OFF,
+            dpiResistanceGrade = "Maximum",
+            priorityOrder = 8,
+            notes = "Double-encapsulated MASQUE over TCP:443 with TLS fragmentation for heavily censored networks."
+        ),
+        AetherProtocolCapability(
+            id = "aether_mim_h3",
+            mode = AetherProtocolMode.MIM_H3,
+            displayName = "MiM (MASQUE-in-MASQUE H3 QUIC)",
+            carrierTransport = "Dual-Hop UDP / QUIC",
+            usesUdp = true,
+            usesTcp443 = false,
+            supportsTlsFragment = false,
+            defaultEnableFragment = false,
+            opener = AetherOpenerMode.AUTO,
+            dpiResistanceGrade = "Very High",
+            priorityOrder = 9,
+            notes = "Double-encapsulated MASQUE over QUIC HTTP/3."
+        )
+    )
+
+    fun byId(id: String): AetherProtocolCapability? = capabilities.firstOrNull { it.id == id }
+
+    fun orderedForDiscovery(preferTcpFirst: Boolean = false): List<AetherProtocolCapability> =
+        if (preferTcpFirst) {
+            capabilities.sortedWith(compareByDescending<AetherProtocolCapability> { it.usesTcp443 }.thenBy { it.priorityOrder })
+        } else {
+            capabilities.sortedBy { it.priorityOrder }
+        }
+}
+
 object AetherCommandBuilder {
     private val safeFilterRegex = Regex("^[!A-Za-z0-9,.:/\\-\\[\\]]{1,96}$")
     private val safeDnsRegex = Regex("^[0-9a-fA-F.:, ]{3,128}$")
@@ -77,8 +228,13 @@ object AetherCommandBuilder {
      * Builds an explicit, verified argument array for official CluvexStudio/Aether v2.5.0 (libaether.so).
      * Never passes shell commands — intended strictly for ProcessBuilder(List<String>).
      *
-     * Important fix: WireGuard-only UDP endpoints (e.g. :2408 from Clean IP Scanner) are NEVER forwarded
-     * as `--peer` to MASQUE/Gool/MiM modes, preventing Aether from skipping scan and failing on port 2408.
+     * Root-cause fixes audited against aether/src/cli.rs:
+     * - Passes explicit persistent config paths (--config, --masque-config, --wg-config) under Android's
+     *   noBackupFilesDir so WARP identity is reused across runs (preventing Cloudflare registration 429s).
+     * - Passes --native-lib-dir when provided on Android.
+     * - Passes --opener <auto|stun|quic-v2|off> for UDP/QUIC modes to traverse DPI.
+     * - Distinguishes --gool (MASQUE outer on 443/500/1701/4500 + inner --gool-peer on 2408)
+     *   from --gool-classic (WireGuard-in-WireGuard using --wiw-outer on 2408).
      */
     fun buildArgs(
         binaryPath: String,
@@ -93,13 +249,19 @@ object AetherCommandBuilder {
         dnsPrimary: String = "1.1.1.1",
         dnsSecondary: String = "1.0.0.1",
         enableH2Fragment: Boolean = true,
-        startupTimeoutSec: Int = 35
+        opener: AetherOpenerMode = AetherOpenerMode.AUTO,
+        startupTimeoutSec: Int = 35,
+        validateTimeoutSec: Int? = null,
+        workDirPath: String = "",
+        nativeLibDir: String = ""
     ): List<String> {
         val args = mutableListOf(binaryPath)
         when (mode) {
             AetherProtocolMode.MASQUE_H3 -> {
                 args += "--masque"
                 args += "--h3"
+                args += "--opener"
+                args += opener.cliValue
             }
             AetherProtocolMode.MASQUE_H2 -> {
                 args += "--masque"
@@ -111,21 +273,41 @@ object AetherCommandBuilder {
             }
             AetherProtocolMode.GOOL_NAT64 -> {
                 args += "--gool"
+                args += "--opener"
+                args += opener.cliValue
                 val cleanNat = nat64Country.trim()
                 if (cleanNat.isNotBlank() && safeFilterRegex.matches(cleanNat)) {
                     args += "--nat64"
                     args += cleanNat
                 }
             }
+            AetherProtocolMode.GOOL_CLASSIC -> {
+                args += "--gool-classic"
+            }
             AetherProtocolMode.MIM_H3 -> {
                 args += "--mim"
                 args += "--h3"
+                args += "--opener"
+                args += opener.cliValue
             }
             AetherProtocolMode.MIM_H2 -> {
                 args += "--mim"
                 args += "--h2"
                 if (enableH2Fragment) args += "--fragment"
             }
+        }
+
+        if (workDirPath.isNotBlank()) {
+            args += "--config"
+            args += File(workDirPath, "aether-config.json").absolutePath
+            args += "--masque-config"
+            args += File(workDirPath, "masque-identity.json").absolutePath
+            args += "--wg-config"
+            args += File(workDirPath, "wg-identity.json").absolutePath
+        }
+        if (nativeLibDir.isNotBlank()) {
+            args += "--native-lib-dir"
+            args += nativeLibDir
         }
 
         args += "--bind"
@@ -142,7 +324,11 @@ object AetherCommandBuilder {
         args += "--perf"
         args += "low"
         args += "--startup-secs"
-        args += startupTimeoutSec.coerceIn(15, 60).toString()
+        args += startupTimeoutSec.coerceIn(12, 60).toString()
+        if (validateTimeoutSec != null) {
+            args += "--validate-secs"
+            args += validateTimeoutSec.coerceIn(3, 25).toString()
+        }
         args += "--quick-reconnect"
         args += "--stats"
 
@@ -155,14 +341,27 @@ object AetherCommandBuilder {
             args += dnsList
         }
 
-        // Only pass --peer / --h2-peer when the endpoint port actually matches the selected transport protocol!
+        // Only pass peer override flags matching the exact outer/inner protocol port semantics of Aether v2.5.0
         val cleanPeer = endpointOverride.trim()
         val parsedPeer = WireGuardConfigParser.splitHostPort(cleanPeer)
         if (cleanPeer.isNotBlank() && parsedPeer != null && safeFilterRegex.matches(cleanPeer)) {
             val port = parsedPeer.second
             when (mode) {
-                AetherProtocolMode.WIREGUARD_WARP, AetherProtocolMode.GOOL_NAT64 -> {
+                AetherProtocolMode.WIREGUARD_WARP -> {
                     args += "--peer"
+                    args += cleanPeer
+                }
+                AetherProtocolMode.GOOL_NAT64 -> {
+                    if (port in masquePorts) {
+                        args += "--peer"
+                        args += cleanPeer
+                    } else if (port == 2408) {
+                        args += "--gool-peer"
+                        args += cleanPeer
+                    }
+                }
+                AetherProtocolMode.GOOL_CLASSIC -> {
+                    args += "--wiw-outer"
                     args += cleanPeer
                 }
                 AetherProtocolMode.MASQUE_H3 -> {
@@ -177,7 +376,7 @@ object AetherCommandBuilder {
                         args += cleanPeer
                     }
                 }
-                else -> Unit // Gool & MiM select dual-hop edges automatically via Aether's built-in scanner
+                AetherProtocolMode.MIM_H3, AetherProtocolMode.MIM_H2 -> Unit
             }
         }
 
@@ -188,6 +387,134 @@ object AetherCommandBuilder {
         }
 
         return args
+    }
+}
+
+/**
+ * Compiles a user-owned Personal Cloudflare Worker (deployed via CyberMux VLESS-over-WS ES Module template)
+ * into a schema-verified sing-box v1.14.11 JSON configuration with zero DNS leaks and strict TLS verification.
+ *
+ * Supports dialing an optional Clean Cloudflare Edge IP ([PersonalWorkerConfig.cleanEdgeIp]) while keeping
+ * SNI (`tls.server_name`) and WebSocket `Host` header strictly bound to [PersonalWorkerConfig.workerHost].
+ */
+object PersonalWorkerSingBoxBuilder {
+    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+    private val uuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+    fun buildConfigJson(
+        worker: PersonalWorkerConfig,
+        uuid: String,
+        socksPort: Int = 2080,
+        dnsPrimary: String = "1.1.1.1",
+        enableIpv6: Boolean = false
+    ): ConfigParseResult<String> {
+        val cleanHost = worker.workerHost.trim().removePrefix("https://").removePrefix("http://").substringBefore('/')
+        if (cleanHost.isBlank() || cleanHost.contains(' ')) {
+            return ConfigParseResult.Error("Personal Worker hostname is missing or invalid.")
+        }
+        val cleanUuid = uuid.trim()
+        if (!uuidRegex.matches(cleanUuid)) {
+            return ConfigParseResult.Error("Personal Worker UUID credential is missing or malformed.")
+        }
+        val dialServer = worker.cleanEdgeIp.trim().ifBlank { cleanHost }
+        val wsPath = worker.wsPath.trim().let { if (it.startsWith("/")) it else "/$it" }
+        val cleanDns = dnsPrimary.trim().ifBlank { "1.1.1.1" }
+        val directBootstrapIp = if (SingBoxConfigGenerator.isIpLiteral(cleanDns)) cleanDns else "1.1.1.1"
+        val dnsStrategy = if (enableIpv6) "prefer_ipv4" else "ipv4_only"
+
+        val doc = buildJsonObject {
+            put("log", buildJsonObject {
+                put("level", "warn")
+                put("timestamp", false)
+            })
+            put("dns", buildJsonObject {
+                put("servers", buildJsonArray {
+                    add(buildJsonObject {
+                        put("tag", "dns-remote")
+                        put("type", "https")
+                        put("server", cleanDns)
+                        put("detour", "proxy")
+                        if (!SingBoxConfigGenerator.isIpLiteral(cleanDns)) {
+                            put("domain_resolver", "dns-direct")
+                        }
+                    })
+                    add(buildJsonObject {
+                        put("tag", "dns-direct")
+                        put("type", "udp")
+                        put("server", directBootstrapIp)
+                    })
+                })
+                put("final", "dns-remote")
+                put("strategy", dnsStrategy)
+            })
+            put("inbounds", buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "socks")
+                    put("tag", "socks-in")
+                    put("listen", "127.0.0.1")
+                    put("listen_port", socksPort)
+                })
+            })
+            put("outbounds", buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "vless")
+                    put("tag", "proxy")
+                    put("server", dialServer)
+                    put("server_port", 443)
+                    put("uuid", cleanUuid)
+                    put("packet_encoding", "xudp")
+                    put("tls", buildJsonObject {
+                        put("enabled", true)
+                        put("server_name", cleanHost)
+                        put("insecure", false)
+                        put("alpn", buildJsonArray { add(JsonPrimitive("http/1.1")) })
+                        if (worker.enableTlsFragment) {
+                            put("fragment", true)
+                        }
+                        put("utls", buildJsonObject {
+                            put("enabled", true)
+                            put("fingerprint", "chrome")
+                        })
+                    })
+                    put("transport", buildJsonObject {
+                        put("type", "ws")
+                        put("path", wsPath)
+                        put("headers", buildJsonObject {
+                            put("Host", cleanHost)
+                        })
+                        put("max_early_data", 2048)
+                        put("early_data_header_name", "Sec-WebSocket-Protocol")
+                    })
+                })
+                add(buildJsonObject {
+                    put("type", "direct")
+                    put("tag", "direct")
+                })
+            })
+            put("route", buildJsonObject {
+                put("rules", buildJsonArray {
+                    add(buildJsonObject { put("action", "sniff") })
+                    add(buildJsonObject {
+                        put("protocol", "dns")
+                        put("action", "hijack-dns")
+                    })
+                })
+                put("final", "proxy")
+                put("default_domain_resolver", "dns-direct")
+            })
+        }
+        return ConfigParseResult.Ok(json.encodeToString(JsonObject.serializer(), doc))
+    }
+
+    /**
+     * Generates a standard importable VLESS-over-WS URI for a deployed Personal Worker (for user backup/copy only;
+     * never logged).
+     */
+    fun buildShareableVlessUri(worker: PersonalWorkerConfig, uuid: String): String {
+        val dialHost = worker.cleanEdgeIp.trim().ifBlank { worker.workerHost.trim() }
+        val encodedPath = java.net.URLEncoder.encode("${worker.wsPath.ifBlank { "/ws" }}?ed=2048", "UTF-8")
+        val encodedName = java.net.URLEncoder.encode(worker.displayName.ifBlank { worker.scriptName }, "UTF-8")
+        return "vless://${uuid.trim()}@$dialHost:443?encryption=none&security=tls&sni=${worker.workerHost.trim()}&fp=chrome&alpn=http/1.1&type=ws&host=${worker.workerHost.trim()}&path=$encodedPath#$encodedName"
     }
 }
 

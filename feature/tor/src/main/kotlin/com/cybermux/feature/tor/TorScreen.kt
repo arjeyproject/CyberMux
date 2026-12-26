@@ -2,6 +2,8 @@ package com.cybermux.feature.tor
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,8 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -30,6 +34,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cybermux.core.designsystem.CyberIcons
@@ -38,28 +45,52 @@ import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.StatusPill
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.LocalCyberStrings
+import com.cybermux.core.model.AiConnectivityResult
+import com.cybermux.core.model.AiProbeStatus
+import com.cybermux.core.model.CountryFlagHelper
 import com.cybermux.core.model.TorStatus
 
+private val TOR_EXIT_COUNTRY_OPTIONS = listOf(
+    "" to "Auto",
+    "US" to "US",
+    "DE" to "DE",
+    "NL" to "NL",
+    "CH" to "CH",
+    "SE" to "SE",
+    "GB" to "GB",
+    "FR" to "FR",
+    "CA" to "CA",
+    "SG" to "SG",
+    "JP" to "JP"
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TorScreen(
     torStatus: TorStatus,
     vpnModeEnabled: Boolean,
     autoRetryEnabled: Boolean,
+    selectedExitCountry: String,
+    torAiResults: List<AiConnectivityResult>,
+    isTestingTorAi: Boolean,
     onToggleVpnMode: (Boolean) -> Unit,
     onToggleAutoRetry: (Boolean) -> Unit,
+    onSelectExitCountry: (String) -> Unit,
     onStartTor: () -> Unit,
     onStopTor: () -> Unit,
     onNewIdentity: () -> Unit,
     onVerifyExitIp: () -> Unit,
+    onTestAiViaTor: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
     val cyber = LocalCyberColors.current
+    val clipboard = LocalClipboardManager.current
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 40.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 44.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "header") {
@@ -114,7 +145,12 @@ fun TorScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(strings.torBootstrapLabel, style = MaterialTheme.typography.titleMedium)
-                    StatusPill(text = "${torStatus.bootstrapPercent}%", color = statusColor)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (torStatus.socksReachable && torStatus.isRunning) {
+                            StatusPill(text = strings.torSocksReadyBadge, color = cyber.connected)
+                        }
+                        StatusPill(text = "${torStatus.bootstrapPercent}%", color = statusColor)
+                    }
                 }
                 Spacer(modifier = Modifier.height(10.dp))
                 LinearProgressIndicator(
@@ -192,7 +228,55 @@ fun TorScreen(
             }
         }
 
-        // Mode & Proxy Details
+        // Verified Actual Exit IP, Real Country & ISP Card
+        if (!torStatus.exitIp.isNullOrBlank()) {
+            item(key = "tor_exit_card") {
+                val flag = CountryFlagHelper.toFlagEmoji(torStatus.exitCountryCode)
+                val countryDisplay = listOfNotNull(
+                    flag.takeIf { it.isNotBlank() },
+                    torStatus.exitCountryName.takeIf { it.isNotBlank() }
+                        ?: torStatus.exitCountryCode.takeIf { it.isNotBlank() }
+                ).joinToString(" ").ifBlank { strings.unknownValue }
+
+                GlassCard(
+                    accentBorder = if (torStatus.isTorExitConfirmed) cyber.connected.copy(alpha = 0.6f)
+                    else cyber.connecting.copy(alpha = 0.5f)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.torActualExitLabel, style = MaterialTheme.typography.titleSmall)
+                        StatusPill(
+                            text = if (torStatus.isTorExitConfirmed) "Tor Verified" else "Proxy Checked",
+                            color = if (torStatus.isTorExitConfirmed) cyber.connected else cyber.connecting
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = AppLocaleManager.ltrIsolate(torStatus.exitIp ?: ""),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = cyber.accentPrimary
+                    )
+                    Text(
+                        text = "${strings.countryLabel}: $countryDisplay",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (torStatus.exitIsp.isNotBlank()) {
+                        Text(
+                            text = "${strings.ispLabel}: ${AppLocaleManager.ltrIsolate(torStatus.exitIsp)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        // Mode & Local SOCKS5 Proxy Details
         item(key = "tor_options") {
             GlassCard {
                 Row(
@@ -213,6 +297,14 @@ fun TorScreen(
                     }
                     Switch(checked = vpnModeEnabled, onCheckedChange = onToggleVpnMode)
                 }
+                if (!vpnModeEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = strings.torProxyWarning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cyber.connecting
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -222,23 +314,113 @@ fun TorScreen(
                     Text(strings.settingsAutoReconnect, style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = autoRetryEnabled, onCheckedChange = onToggleAutoRetry)
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { clipboard.setText(AnnotatedString("socks5h://127.0.0.1:${torStatus.socksPort}")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(CyberIcons.Copy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(AppLocaleManager.ltrIsolate("${strings.copyAction}: socks5h://127.0.0.1:${torStatus.socksPort}"))
+                }
+            }
+        }
 
-                torStatus.exitIp?.let { ip ->
+        // Soft Exit Country Preference (via bundled GeoIP)
+        item(key = "tor_exit_country") {
+            GlassCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.torExitCountryTitle, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    if (torStatus.geoIpLoaded) {
+                        StatusPill(text = "GeoIP", color = cyber.connected)
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TOR_EXIT_COUNTRY_OPTIONS.forEach { (code, label) ->
+                        val flag = if (code.isNotBlank()) CountryFlagHelper.toFlagEmoji(code) else ""
+                        FilterChip(
+                            selected = selectedExitCountry.equals(code, ignoreCase = true),
+                            onClick = { onSelectExitCountry(code) },
+                            label = { Text(if (flag.isNotBlank()) "$flag $label" else label) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = strings.torExitCountryNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // AI Service Reachability via Tor SOCKS5
+        item(key = "tor_ai_test") {
+            GlassCard {
+                Text(strings.diagAiSectionTitle, style = MaterialTheme.typography.titleSmall)
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onTestAiViaTor,
+                    enabled = torStatus.isRunning && torStatus.socksReachable && !isTestingTorAi,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(CyberIcons.Sparkle, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isTestingTorAi) strings.pingTestingLabel else strings.torTestAiBtn)
+                }
+                if (torAiResults.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(
-                            CyberIcons.Shield,
-                            contentDescription = null,
-                            tint = if (torStatus.isTorExitConfirmed) cyber.connected else cyber.connecting,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = AppLocaleManager.ltrIsolate(
-                                "Exit IP: $ip (${if (torStatus.isTorExitConfirmed) "Tor Verified" else "Proxy Checked"})"
-                            ),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = if (torStatus.isTorExitConfirmed) cyber.connected else cyber.connecting
-                        )
+                    HorizontalDivider(color = cyber.cardBorder)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    torAiResults.forEachIndexed { idx, res ->
+                        val statusColor = when (res.status) {
+                            AiProbeStatus.REACHABLE -> cyber.connected
+                            AiProbeStatus.CHALLENGED_OR_BLOCKED, AiProbeStatus.TESTING -> cyber.connecting
+                            AiProbeStatus.UNTESTED -> MaterialTheme.colorScheme.onSurfaceVariant
+                            else -> cyber.error
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(res.target.name, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = AppLocaleManager.ltrIsolate(
+                                        buildString {
+                                            res.httpStatusCode?.let { append("HTTP $it") }
+                                            res.tcpTlsLatencyMs?.let {
+                                                if (isNotEmpty()) append(" • ")
+                                                append("${it}ms")
+                                            }
+                                            if (res.diagnosticDetail.isNotBlank()) {
+                                                if (isNotEmpty()) append(" • ")
+                                                append(res.diagnosticDetail)
+                                            }
+                                        }.ifBlank { res.status.name }
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            StatusPill(text = res.status.name, color = statusColor)
+                        }
+                        if (idx < torAiResults.lastIndex) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
                     }
                 }
             }

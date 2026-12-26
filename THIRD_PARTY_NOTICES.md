@@ -30,10 +30,10 @@ Guardian Project, or CluvexStudio.
 - **Copyright:** Copyright (c) 2022 hev
 - **Usage:** Native Android TUN-to-SOCKS5 bridge (`hev-socks5-tunnel.aar`) used to route Android `VpnService` TUN traffic through local SOCKS5 engines (Aether Core, sing-box, Tor).
 
-## 5. Tor Android (`info.guardianproject:tor-android`)
-- **Source:** https://github.com/guardianproject/tor-android / https://gitlab.torproject.org/tpo/mobile/tor-android
-- **License:** 3-Clause BSD License (Tor, libevent, zlib, zstd) and Apache License 2.0 (OpenSSL 3.5)
-- **Usage:** Official Guardian Project `tor-android` library (`libtor.so`) powering CyberMux's Tor module.
+## 5. Tor Android (`info.guardianproject:tor-android`) & Tor GeoIP Database
+- **Source:** https://github.com/guardianproject/tor-android & https://gitlab.torproject.org/tpo/core/tor (tag `tor-0.4.9.5`)
+- **License:** 3-Clause BSD License (Tor, libevent, zlib, zstd), Apache License 2.0 (OpenSSL 3.5), and Creative Commons Attribution-ShareAlike 4.0 (CC BY-SA 4.0) for the IPFire Location Database (`geoip`, https://location.ipfire.org/) converted by Tor's `geoip-db-tool`.
+- **Usage:** Official Guardian Project `tor-android` 0.4.9.5 library (`libtor.so`) and pinned Tor 0.4.9.5 IPv4 GeoIP database powering CyberMux's Tor module and soft `ExitNodes {CC}` country preference.
 
 ## 6. ZXing Core (`com.google.zxing:core`)
 - **Source:** https://github.com/zxing/zxing

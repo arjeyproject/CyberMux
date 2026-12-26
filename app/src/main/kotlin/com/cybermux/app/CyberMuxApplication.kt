@@ -11,6 +11,7 @@ import com.cybermux.core.network.EndpointPingTester
 import com.cybermux.core.network.NetworkDiagnosticsRunner
 import com.cybermux.core.network.NetworkTransportInspector
 import com.cybermux.core.network.PublicIpDetector
+import com.cybermux.core.network.PublicProxyValidator
 import com.cybermux.core.security.KeystoreSecureVault
 import com.cybermux.core.security.SecureVault
 import com.cybermux.vpn.engines.CyberMuxVpnRuntime
@@ -25,6 +26,7 @@ class CyberMuxContainer(app: Application) {
     val vault: SecureVault = KeystoreSecureVault(app)
     val httpClient: OkHttpClient = CyberHttpFactory.createBaseClient()
     val ipDetector: PublicIpDetector = PublicIpDetector(httpClient)
+    val publicProxyValidator: PublicProxyValidator = PublicProxyValidator(httpClient)
     val pingTester: EndpointPingTester = EndpointPingTester(httpClient)
     val diagnosticsRunner: NetworkDiagnosticsRunner = NetworkDiagnosticsRunner(httpClient, pingTester)
     val transportInspector: NetworkTransportInspector = NetworkTransportInspector(app)

@@ -228,4 +228,102 @@ class NetworkAndCloudflareTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun protocolQualityScorer_prefersStableReliableTunnelOverUnstableFasterOne() {
+        // Unverified traffic must score 0
+        val unverified = ProtocolQualityScorer.score(
+            trafficVerified = false,
+            dnsVerified = false,
+            connectTimeMs = 500,
+            latencyMs = 20,
+            jitterMs = 2,
+            downloadKbps = 5000,
+            uploadKbps = 2000
+        )
+        assertEquals(0.0, unverified.second, 0.001)
+
+        // Slower but rock-solid tunnel (DNS verified, low jitter)
+        val stableSlower = ProtocolQualityScorer.score(
+            trafficVerified = true,
+            dnsVerified = true,
+            connectTimeMs = 2400,
+            latencyMs = 150,
+            jitterMs = 12,
+            downloadKbps = 450,
+            uploadKbps = 200
+        )
+        // Slightly faster raw latency but DNS broken & severe jitter
+        val unstableFaster = ProtocolQualityScorer.score(
+            trafficVerified = true,
+            dnsVerified = false,
+            connectTimeMs = 1000,
+            latencyMs = 95,
+            jitterMs = 260,
+            downloadKbps = 500,
+            uploadKbps = 0
+        )
+        assertTrue(
+            "Stable verified tunnel (${stableSlower.second}) should outrank unstable tunnel (${unstableFaster.second})",
+            stableSlower.second > unstableFaster.second
+        )
+    }
+
+    @Test
+    fun workerScriptValidator_validatesPersonalVlessWsTemplateAndRejectsInvalidOptions() {
+        val validOpts = PersonalWorkerDeployOptions(
+            uuid = "11111111-2222-4333-8444-555555555555",
+            wsPath = "/ws",
+            proxyIpFallback = "",
+            dohUpstream = "https://cloudflare-dns.com/dns-query"
+        )
+        val optCheck = WorkerScriptValidator.validateOptions(
+            scriptName = "cybermux-edge-test",
+            templateKind = WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL,
+            options = validOpts
+        )
+        assertTrue(optCheck.valid)
+
+        val script = CloudflareWorkerTemplates.renderTemplate(
+            kind = WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL,
+            scriptName = "cybermux-edge-test",
+            personalOptions = validOpts
+        )
+        val scriptCheck = WorkerScriptValidator.validateGeneratedScript(
+            script = script,
+            templateKind = WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL
+        )
+        assertTrue("Expected valid Personal VLESS-WS Worker script: ${scriptCheck.errors}", scriptCheck.valid)
+
+        // Invalid UUID and insecure http:// DoH must be rejected
+        val badOpts = WorkerScriptValidator.validateOptions(
+            scriptName = "cybermux-edge-test",
+            templateKind = WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL,
+            options = PersonalWorkerDeployOptions(uuid = "bad-uuid", wsPath = "/../bad", dohUpstream = "http://insecure")
+        )
+        assertFalse(badOpts.valid)
+        assertTrue(badOpts.errors.size >= 3)
+    }
+
+    @Test
+    fun publicProxyValidator_parsesValidLinesRejectsLocalhostAndDeduplicates() {
+        val input = """
+            # comment line
+            socks5://198.51.100.10:1080
+            socks5://198.51.100.10:1080
+            http://203.0.113.20:8080
+            198.51.100.30:1081
+            socks5://127.0.0.1:1080
+            http://localhost:8080
+            invalid-line-no-port
+        """.trimIndent()
+        val parsed = PublicProxyValidator(OkHttpClient()).parseProxyLines(input, sourceLabel = "Community List")
+        assertEquals(3, parsed.size)
+        assertEquals("198.51.100.10", parsed[0].host)
+        assertEquals(com.cybermux.core.model.ProxyProtocol.SOCKS5, parsed[0].protocol)
+        assertEquals("203.0.113.20", parsed[1].host)
+        assertEquals(com.cybermux.core.model.ProxyProtocol.HTTP, parsed[1].protocol)
+        assertEquals("198.51.100.30", parsed[2].host)
+        assertEquals(1081, parsed[2].port)
+    }
 }

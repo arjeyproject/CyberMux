@@ -19,9 +19,10 @@ google-services.json
 .env
 .env.*
 
-# Native engine binaries fetched & SHA-256 verified by scripts/fetch-native-engines.sh
+# Native engine binaries & Tor GeoIP fetched & SHA-256 verified by scripts/fetch-native-engines.sh
 vpn/engines/libs/*.aar
 vpn/engines/src/main/jniLibs/
+vpn/engines/src/main/assets/tor/
 
 # Cloudflare Workers local state
 backend/cloudflare-workers/node_modules/

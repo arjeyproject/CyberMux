@@ -20,11 +20,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -32,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,12 +61,21 @@ import com.cybermux.core.model.AppLanguage
 import com.cybermux.core.model.CloudflareAccountInfo
 import com.cybermux.core.model.CloudflareDiagnosticReport
 import com.cybermux.core.model.CloudflareWorkerSummary
+import com.cybermux.core.model.PersonalWorkerConfig
+import com.cybermux.core.model.WorkerDeploymentRecord
 import com.cybermux.core.model.WorkerTemplateKind
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class CloudflareUiState(
     val isLoading: Boolean = false,
     val account: CloudflareAccountInfo? = null,
     val workers: List<CloudflareWorkerSummary> = emptyList(),
+    val personalWorkers: List<PersonalWorkerConfig> = emptyList(),
+    val activePersonalWorkerId: String = "",
+    val deploymentHistory: List<WorkerDeploymentRecord> = emptyList(),
+    val bestScannedEdgeIp: String = "",
     val activeWorkerName: String = "",
     val activeWorkerUrl: String = "",
     val statusMessage: String? = null,
@@ -79,11 +91,24 @@ fun CloudflareScreen(
     onConnectToken: (String) -> Unit,
     onDisconnectToken: () -> Unit,
     onRefreshWorkers: () -> Unit,
-    onCreateMyWorker: (String, WorkerTemplateKind) -> Unit,
+    onCreateMyWorker: (
+        name: String,
+        template: WorkerTemplateKind,
+        wsPath: String,
+        cleanEdgeIp: String,
+        proxyFallback: String,
+        dohUpstream: String,
+        enableTlsFragment: Boolean
+    ) -> Unit,
     onUpdateWorker: (CloudflareWorkerSummary, WorkerTemplateKind) -> Unit,
     onConnectExistingWorker: (String, String) -> Unit,
     onDeleteWorker: (String) -> Unit,
     onTestWorkerHealth: (CloudflareWorkerSummary) -> Unit,
+    onConnectPersonalWorker: (String) -> Unit,
+    onTestPersonalWorkerHealth: (PersonalWorkerConfig) -> Unit,
+    onRedeployPersonalWorker: (PersonalWorkerConfig) -> Unit,
+    onDeletePersonalWorker: (PersonalWorkerConfig) -> Unit,
+    onUpdatePersonalWorkerCleanEdgeIp: (String, String) -> Unit,
     onAnalyzeErrorCode: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -94,12 +119,19 @@ fun CloudflareScreen(
 
     var tokenInput by remember { mutableStateOf("") }
     var workerNameInput by rememberSaveable { mutableStateOf("") }
-    var selectedTemplate by rememberSaveable { mutableStateOf(WorkerTemplateKind.HEALTH_DIAGNOSTICS) }
+    var selectedTemplate by rememberSaveable { mutableStateOf(WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL) }
+    var wsPathInput by rememberSaveable { mutableStateOf("/ws") }
+    var cleanEdgeIpInput by rememberSaveable { mutableStateOf("") }
+    var proxyFallbackInput by rememberSaveable { mutableStateOf("") }
+    var dohUpstreamInput by rememberSaveable { mutableStateOf("https://cloudflare-dns.com/dns-query") }
+    var enableTlsFragment by rememberSaveable { mutableStateOf(true) }
+
     var errorCodeInput by rememberSaveable { mutableStateOf("1101") }
     var showConnectExistingDialog by rememberSaveable { mutableStateOf(false) }
     var existingNameInput by rememberSaveable { mutableStateOf("") }
     var existingUrlInput by rememberSaveable { mutableStateOf("") }
     var pendingDeleteWorker by remember { mutableStateOf<CloudflareWorkerSummary?>(null) }
+    var pendingDeletePersonal by remember { mutableStateOf<PersonalWorkerConfig?>(null) }
     var deleteConfirmationText by remember { mutableStateOf("") }
     var pendingUpdateWorker by remember { mutableStateOf<CloudflareWorkerSummary?>(null) }
 
@@ -228,6 +260,44 @@ fun CloudflareScreen(
         )
     }
 
+    pendingDeletePersonal?.let { target ->
+        AlertDialog(
+            onDismissRequest = {
+                pendingDeletePersonal = null
+                deleteConfirmationText = ""
+            },
+            title = { Text("${strings.cfDeleteBtn} ${target.scriptName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(strings.cfConfirmDeleteHint)
+                    OutlinedTextField(
+                        value = deleteConfirmationText,
+                        onValueChange = { deleteConfirmationText = it },
+                        singleLine = true,
+                        label = { Text(target.scriptName) }
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = deleteConfirmationText.trim() == target.scriptName,
+                    colors = ButtonDefaults.buttonColors(containerColor = cyber.error),
+                    onClick = {
+                        onDeletePersonalWorker(target)
+                        pendingDeletePersonal = null
+                        deleteConfirmationText = ""
+                    }
+                ) { Text(strings.deleteAction) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingDeletePersonal = null
+                    deleteConfirmationText = ""
+                }) { Text(strings.cancelAction) }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 44.dp),
@@ -271,81 +341,106 @@ fun CloudflareScreen(
             }
         }
 
-        // Active connected Worker spotlight card (shown whenever user deployed or connected a Worker)
-        if (state.activeWorkerUrl.isNotBlank()) {
-            item(key = "active_worker") {
-                val activeWorker = state.workers.firstOrNull {
-                    it.name == state.activeWorkerName || it.subdomainUrl == state.activeWorkerUrl
-                } ?: CloudflareWorkerSummary(
-                    name = state.activeWorkerName.ifBlank { "cybermux-worker" },
-                    subdomainUrl = state.activeWorkerUrl
-                )
-                GlassCard(accentBorder = cyber.connected.copy(alpha = 0.65f)) {
+        // Personal Tunnel Workers (multi-worker manager with direct 1-tap VPN connect)
+        if (state.personalWorkers.isNotEmpty()) {
+            item(key = "personal_workers_header") {
+                Text(strings.cfPersonalWorkersTitle, style = MaterialTheme.typography.titleMedium)
+            }
+            items(state.personalWorkers, key = { "pw_${it.id}" }) { pw ->
+                val isActive = pw.id == state.activePersonalWorkerId
+                GlassCard(accentBorder = if (isActive) cyber.connected else cyber.accentPrimary.copy(alpha = 0.4f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = pw.displayName.ifBlank { pw.scriptName },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = cyber.accentPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isActive) {
+                                    StatusPill(text = strings.singboxActiveBadge, color = cyber.connected)
+                                }
+                            }
                             Text(
-                                text = strings.cfActiveWorkerTitle,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = cyber.connected,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = activeWorker.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = AppLocaleManager.ltrIsolate(state.activeWorkerUrl),
+                                text = AppLocaleManager.ltrIsolate("${pw.workerHost}${pw.wsPath}"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            activeWorker.lastHealthOk?.let { ok ->
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = if (ok) {
-                                        AppLocaleManager.ltrIsolate("Healthy • ${activeWorker.lastHealthLatencyMs ?: 0} ms")
-                                    } else {
-                                        "Error ${activeWorker.lastDiagnostic?.errorCode ?: "Check failed"}"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (ok) cyber.connected else cyber.error
-                                )
+                            Text(
+                                text = AppLocaleManager.ltrIsolate(
+                                    buildString {
+                                        if (pw.cleanEdgeIp.isNotBlank()) append("Edge: ${pw.cleanEdgeIp}")
+                                        else append("Edge: Direct SNI")
+                                        if (pw.enableTlsFragment) append(" • TLS Frag")
+                                        pw.lastHealthLatencyMs?.let { append(" • ${it}ms") }
+                                        if (pw.lastHealthColo.isNotBlank()) append(" (${pw.lastHealthColo})")
+                                    }
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (pw.lastHealthOk == false) cyber.error else cyber.connected,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onTestPersonalWorkerHealth(pw) }) {
+                                Icon(CyberIcons.HeartPulse, contentDescription = strings.cfTestHealthBtn, tint = cyber.connected, modifier = Modifier.size(19.dp))
+                            }
+                            if (state.account != null) {
+                                IconButton(onClick = { onRedeployPersonalWorker(pw) }) {
+                                    Icon(CyberIcons.Upload, contentDescription = strings.cfUpdateWorkerBtn, tint = cyber.accentPrimary, modifier = Modifier.size(19.dp))
+                                }
+                            }
+                            IconButton(onClick = { pendingDeletePersonal = pw }) {
+                                Icon(Icons.Rounded.Delete, contentDescription = strings.cfDeleteBtn, tint = cyber.error)
                             }
                         }
-                        StatusPill(
-                            text = if (activeWorker.lastHealthOk == false) strings.statusError else strings.badgeVerified,
-                            color = if (activeWorker.lastHealthOk == false) cyber.error else cyber.connected
-                        )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = { onTestWorkerHealth(activeWorker) },
-                            enabled = !state.isLoading,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Icon(CyberIcons.HeartPulse, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(strings.cfTestHealthBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (pw.isTunnelCapable) {
+                            Button(
+                                onClick = { onConnectPersonalWorker(pw.id) },
+                                enabled = !state.isLoading,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.cfConnectWorkerBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (state.bestScannedEdgeIp.isNotBlank() && pw.cleanEdgeIp != state.bestScannedEdgeIp) {
+                            OutlinedButton(
+                                onClick = { onUpdatePersonalWorkerCleanEdgeIp(pw.id, state.bestScannedEdgeIp) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(strings.cfUseScannedEdgeBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
                         }
                         OutlinedButton(
-                            onClick = { clipboard.setText(AnnotatedString(state.activeWorkerUrl)) },
-                            shape = RoundedCornerShape(12.dp)
+                            onClick = { clipboard.setText(AnnotatedString(pw.workerUrl)) },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Icon(CyberIcons.Copy, contentDescription = strings.copyAction, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(strings.copyAction)
+                            Icon(CyberIcons.Copy, contentDescription = strings.copyAction, modifier = Modifier.size(15.dp))
                         }
                     }
                 }
@@ -382,7 +477,6 @@ fun CloudflareScreen(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    // Prominent primary CTA: GET CLOUDFLARE TOKEN
                     Button(
                         onClick = onOpenTokenPage,
                         modifier = Modifier
@@ -489,7 +583,7 @@ fun CloudflareScreen(
             }
         }
 
-        // Section B: One-Tap Automatic Worker Creation (when account connected)
+        // Section B: One-Tap Personal Worker Generator & Deployment (when account connected)
         if (state.account != null) {
             item(key = "deploy_card") {
                 GlassCard(accentBorder = cyber.accentPrimary.copy(alpha = 0.55f)) {
@@ -522,9 +616,77 @@ fun CloudflareScreen(
                         label = { Text(strings.cfWorkerNameLabel) },
                         placeholder = { Text("cybermux-edge-auto") }
                     )
+
+                    if (selectedTemplate == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = wsPathInput,
+                            onValueChange = { wsPathInput = it.trim() },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(strings.cfWsPathLabel) }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = cleanEdgeIpInput,
+                            onValueChange = { cleanEdgeIpInput = it.trim() },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(strings.cfCleanEdgeIpLabel) },
+                            placeholder = { Text(state.bestScannedEdgeIp.ifBlank { "104.16.x.x" }) }
+                        )
+                        if (state.bestScannedEdgeIp.isNotBlank()) {
+                            TextButton(
+                                onClick = { cleanEdgeIpInput = state.bestScannedEdgeIp },
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Text("${strings.cfUseScannedEdgeBtn}: ${AppLocaleManager.ltrIsolate(state.bestScannedEdgeIp)}")
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedTextField(
+                            value = proxyFallbackInput,
+                            onValueChange = { proxyFallbackInput = it.trim() },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(strings.cfProxyFallbackLabel) }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = dohUpstreamInput,
+                            onValueChange = { dohUpstreamInput = it.trim() },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text(strings.cfDohUpstreamLabel) }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.cfTlsFragmentLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(checked = enableTlsFragment, onCheckedChange = { enableTlsFragment = it })
+                        }
+                    }
+
                     Spacer(modifier = Modifier.height(10.dp))
                     Button(
-                        onClick = { onCreateMyWorker(workerNameInput.trim(), selectedTemplate) },
+                        onClick = {
+                            onCreateMyWorker(
+                                workerNameInput.trim(),
+                                selectedTemplate,
+                                wsPathInput.trim().ifBlank { "/ws" },
+                                cleanEdgeIpInput.trim(),
+                                proxyFallbackInput.trim(),
+                                dohUpstreamInput.trim().ifBlank { "https://cloudflare-dns.com/dns-query" },
+                                enableTlsFragment
+                            )
+                        },
                         enabled = !state.isLoading,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -586,6 +748,9 @@ fun CloudflareScreen(
                                     if (isSelected) {
                                         StatusPill(text = strings.singboxActiveBadge, color = cyber.connected)
                                     }
+                                    if (worker.supportsTunnel) {
+                                        StatusPill(text = "VLESS-WS", color = cyber.accentPrimary)
+                                    }
                                 }
                                 worker.subdomainUrl?.let { url ->
                                     Text(
@@ -599,7 +764,10 @@ fun CloudflareScreen(
                                 worker.lastHealthOk?.let { ok ->
                                     Text(
                                         text = if (ok) {
-                                            AppLocaleManager.ltrIsolate("Healthy (${worker.lastHealthLatencyMs ?: 0} ms)")
+                                            AppLocaleManager.ltrIsolate(
+                                                "Healthy (${worker.lastHealthLatencyMs ?: 0} ms)" +
+                                                    if (worker.lastHealthColo.isNotBlank()) " • ${worker.lastHealthColo}" else ""
+                                            )
                                         } else {
                                             "Unhealthy (${worker.lastDiagnostic?.errorCode ?: "ERR"})"
                                         },
@@ -643,6 +811,49 @@ fun CloudflareScreen(
                             ) {
                                 Text(strings.singboxSetActiveBtn, style = MaterialTheme.typography.labelMedium)
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Deployment History
+        if (state.deploymentHistory.isNotEmpty()) {
+            item(key = "history_card") {
+                GlassCard {
+                    Text(strings.cfDeploymentHistoryTitle, style = MaterialTheme.typography.titleSmall)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    state.deploymentHistory.take(8).forEachIndexed { idx, rec ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = AppLocaleManager.ltrIsolate("${rec.action}: ${rec.scriptName}"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = AppLocaleManager.ltrIsolate(
+                                        "${formatDeployTime(rec.timestampEpochMs)} • ${rec.detail}"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            StatusPill(
+                                text = if (rec.succeeded) "OK" else "ERR",
+                                color = if (rec.succeeded) cyber.connected else cyber.error
+                            )
+                        }
+                        if (idx < state.deploymentHistory.take(8).lastIndex) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            HorizontalDivider(color = cyber.cardBorder)
+                            Spacer(modifier = Modifier.height(4.dp))
                         }
                     }
                 }
@@ -723,4 +934,9 @@ fun CloudflareScreen(
             }
         }
     }
+}
+
+private fun formatDeployTime(epochMs: Long): String {
+    val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+    return fmt.format(Date(epochMs))
 }
