@@ -337,7 +337,7 @@ object TorOutputParser {
 }
 
 /**
- * Official Guardian Project tor-android (0.4.9.18.1) engine runner.
+ * Official Guardian Project tor-android (0.4.9.5) engine runner.
  * Streams genuine Tor bootstrap progress, queries real circuits via CookieAuthentication control port,
  * supports SIGNAL NEWNYM, and binds strictly to 127.0.0.1.
  */

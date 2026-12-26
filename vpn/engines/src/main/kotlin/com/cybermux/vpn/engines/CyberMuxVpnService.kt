@@ -85,7 +85,7 @@ object CyberMuxVpnRuntime {
  * - WARP_WIREGUARD (pure-Kotlin Noise_IKpsk2 DirectWarpDataPlane + WARP enrollment or imported .conf)
  * - AETHER_MASQUE (official CluvexStudio/Aether v2.5.0 bridged via hev-socks5-tunnel)
  * - SING_BOX (official SagerNet/sing-box v1.14.11 bridged via hev-socks5-tunnel)
- * - TOR (official Guardian Project tor-android 0.4.9.18 bridged via hev-socks5-tunnel)
+ * - TOR (official Guardian Project tor-android 0.4.9.5 bridged via hev-socks5-tunnel)
  */
 class CyberMuxVpnService : VpnService() {
 

@@ -31,8 +31,16 @@ jobs:
 
       - name: Scan source code for hardcoded secrets and unsafe APIs
         run: |
-          if grep -rnE '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|TrustAllCerts|X-Auth-Key|allowBackup="true"|usesCleartextTraffic="true")' app core vpn feature backend scripts 2>/dev/null; then
+          if grep -rnIE --exclude-dir=build --exclude-dir=node_modules '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|TrustAllCerts|allowBackup="true"|usesCleartextTraffic="true")' app core vpn feature backend scripts 2>/dev/null; then
             echo "::error::Potential hardcoded secret or insecure Android security setting detected!"
+            exit 1
+          fi
+          if grep -rnI --exclude-dir=build --exclude-dir=node_modules --exclude="SecurityGuards.kt" 'X-Auth-Key' app core vpn feature backend scripts 2>/dev/null; then
+            echo "::error::Forbidden Cloudflare Global API Key header (X-Auth-Key) referenced outside SecretRedactor!"
+            exit 1
+          fi
+          if grep -nE 'addHeader\(.*X-Auth-Key|header\(.*X-Auth-Key' core/security/src/main/kotlin/com/cybermux/core/security/SecurityGuards.kt 2>/dev/null; then
+            echo "::error::Forbidden X-Auth-Key HTTP header usage detected in SecurityGuards.kt!"
             exit 1
           fi
           echo "Static secret & security hygiene checks passed."

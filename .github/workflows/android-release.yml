@@ -47,8 +47,19 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Set up Android SDK (API 36)
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER=$(ls -d "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::Android sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          echo "Using SDK_ROOT=$SDK_ROOT and SDKMANAGER=$SDKMANAGER"
+          (yes || true) | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;35.0.0" "platform-tools"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -90,7 +101,10 @@ jobs:
       - name: Collect artifacts & generate SHA-256 checksums
         run: |
           mkdir -p release-dist
-          cp app/build/outputs/apk/release/*.apk release-dist/
+          for apk in app/build/outputs/apk/release/*.apk; do
+            base="$(basename "$apk")"
+            cp "$apk" "release-dist/${base/#app-/CyberMux-${{ steps.meta.outputs.version }}-}"
+          done
           cp app/build/outputs/apk/debug/app-universal-debug.apk "release-dist/CyberMux-${{ steps.meta.outputs.version }}-universal-debug.apk" || true
           (cd release-dist && sha256sum *.apk > SHA256SUMS.txt)
           cat release-dist/SHA256SUMS.txt
@@ -111,7 +125,7 @@ jobs:
             ## CyberMux ${{ steps.meta.outputs.tag }}
 
             - **Signing status:** ${{ steps.signing.outputs.signed == 'true' && 'Signed with repository release keystore' || 'Unsigned release APKs (configure CYBERMUX_KEYSTORE_BASE64 / PASSWORD / ALIAS secrets for signed production release; debug universal APK also included for sideload testing)' }}
-            - **Included verified engines:** Pure-Kotlin WARP WireGuard (Noise IKpsk2), CluvexStudio Aether Core v2.5.0 (MASQUE H3/H2/Gool/MiM), SagerNet sing-box v1.14.11, Guardian Project tor-android 0.4.9.18, and MIT hev-socks5-tunnel v2.21.0.
+            - **Included verified engines:** Pure-Kotlin WARP WireGuard (Noise IKpsk2) + official WireGuard Android Tunnel, CluvexStudio Aether Core v2.5.0 (MASQUE H3/H2/Gool/MiM), SagerNet sing-box v1.14.11, Guardian Project tor-android 0.4.9.5, and MIT hev-socks5-tunnel v2.21.0.
             - **Verification:** Verify downloads against `SHA256SUMS.txt`.
           files: |
             release-dist/*.apk
