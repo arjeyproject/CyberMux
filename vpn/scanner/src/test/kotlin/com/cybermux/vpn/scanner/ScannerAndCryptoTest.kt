@@ -58,6 +58,64 @@ class ScannerAndCryptoTest {
 
         // Replay of same counter must be rejected
         assertNull(NoiseWireGuard.openTransport(wirePkt, 42, opened.second))
+
+        // Out-of-order UDP delivery (packet #2 arrives before packet #1) MUST succeed within 2048-bit window
+        val (pkt1, senderAfter1) = NoiseWireGuard.buildTransport(42, nextSender, "pkt-1".toByteArray())
+        val (pkt2, _) = NoiseWireGuard.buildTransport(42, senderAfter1, "pkt-2".toByteArray())
+        val opened2 = NoiseWireGuard.openTransport(pkt2, 42, opened.second)
+        assertNotNull("Expected packet #2 to be accepted", opened2)
+        val opened1 = NoiseWireGuard.openTransport(pkt1, 42, opened2!!.second)
+        assertNotNull("Expected delayed out-of-order packet #1 to be accepted", opened1)
+        assertArrayEquals("pkt-1".toByteArray(), opened1!!.first)
+        // Replaying packet #1 again MUST now be rejected
+        assertNull(NoiseWireGuard.openTransport(pkt1, 42, opened1.second))
+    }
+
+    @Test
+    fun noiseWireGuard_tai64nIsMonotonicBigEndianAndReservedBytesPreserved() {
+        val t1 = NoiseWireGuard.tai64n()
+        val t2 = NoiseWireGuard.tai64n()
+        assertEquals(12, t1.size)
+        assertEquals(12, t2.size)
+        // First byte of 0x400000000000000A + epochSec in big-endian must be 0x40
+        assertEquals(0x40.toByte(), t1[0])
+        val cmp = t1.zip(t2).firstOrNull { (a, b) -> a != b }?.let { (a, b) -> (a.toInt() and 0xFF) - (b.toInt() and 0xFF) } ?: 0
+        assertTrue("Expected strictly monotonic TAI64N timestamps", cmp < 0)
+
+        // WARP 3-byte client_id reserved header bytes
+        val client = WgCrypto.generateKeyPair()
+        val server = WgCrypto.generateKeyPair()
+        val reserved = byteArrayOf(0x11, 0x22, 0x33)
+        val init = NoiseWireGuard.buildInitiation(
+            localStaticPrivate = client.privateKey,
+            localStaticPublic = client.publicKey,
+            remoteStaticPublic = server.publicKey,
+            senderIndex = 7,
+            reserved = reserved
+        )
+        assertEquals(1, NoiseWireGuard.messageType(init.packet))
+        assertEquals(0x11.toByte(), init.packet[1])
+        assertEquals(0x22.toByte(), init.packet[2])
+        assertEquals(0x33.toByte(), init.packet[3])
+
+        // IPv4 & IPv6 padding trimming
+        val paddedIpv4 = ByteArray(32).apply {
+            this[0] = 0x45.toByte() // IPv4
+            this[2] = 0x00
+            this[3] = 20 // total length = 20
+        }
+        assertEquals(20, NoiseWireGuard.trimIpPacketPadding(paddedIpv4).size)
+
+        val paddedIpv6 = ByteArray(64).apply {
+            this[0] = 0x60.toByte() // IPv6
+            this[4] = 0x00
+            this[5] = 8 // payload length = 8 -> total = 48
+        }
+        assertEquals(48, NoiseWireGuard.trimIpPacketPadding(paddedIpv6).size)
+
+        assertTrue(WarpEndpointPool.isKnownCloudflareWarpIp("162.159.192.1"))
+        assertTrue(WarpEndpointPool.isKnownCloudflareWarpIp("188.114.99.224"))
+        assertTrue(!WarpEndpointPool.isKnownCloudflareWarpIp("198.51.100.10"))
     }
 
     @Test

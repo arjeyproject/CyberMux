@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,11 +35,17 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -59,7 +66,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -67,81 +73,346 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.cybermux.core.localization.LocalCyberStrings
+import com.cybermux.core.model.AppLanguage
 import com.cybermux.core.model.TunnelState
 
 /**
- * Original CyberMux hexagonal quantum-shield vector brand mark.
- * Adapts seamlessly to Black + Orange (dark) and White + Bubblegum Green (light).
+ * Original CyberMux geometric Prism-Mux brand symbol.
+ * Two opposing multiplexed signal streams converging around a central nexus core.
+ * Zero generic shields or padlocks — crisp legibility from 18dp to 108dp.
+ * Adapts to Black + Orange (dark) and White + Bubblegum Green (light).
  */
 @Composable
 fun CyberMuxLogoMark(
     modifier: Modifier = Modifier,
-    size: Dp = 38.dp,
+    size: Dp = 36.dp,
     forceDarkPalette: Boolean = false
 ) {
     val cyber = LocalCyberColors.current
     val primary = if (forceDarkPalette) CyberPalette.CyberOrange else cyber.accentPrimary
     val secondary = if (forceDarkPalette) CyberPalette.CyberOrangeGlow else cyber.accentSecondary
-    val innerStroke = if (forceDarkPalette || cyber.isDark) Color.White else CyberPalette.TextPrimaryLight
+    val contrastStream = if (forceDarkPalette || cyber.isDark) Color.White else CyberPalette.TextPrimaryLight
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-        val cx = w / 2f
-        val cy = h / 2f
-        val r = minOf(w, h) * 0.44f
 
-        val hex = Path().apply {
-            for (i in 0 until 6) {
-                val angle = Math.toRadians((60 * i - 90).toDouble())
-                val x = cx + (r * kotlin.math.cos(angle)).toFloat()
-                val y = cy + (r * kotlin.math.sin(angle)).toFloat()
-                if (i == 0) moveTo(x, y) else lineTo(x, y)
-            }
+        // Left multiplexed signal stream (Brand Accent)
+        val leftStream = Path().apply {
+            moveTo(w * 0.06f, h * 0.17f)
+            lineTo(w * 0.25f, h * 0.17f)
+            lineTo(w * 0.40f, h * 0.50f)
+            lineTo(w * 0.25f, h * 0.83f)
+            lineTo(w * 0.06f, h * 0.83f)
+            lineTo(w * 0.21f, h * 0.50f)
             close()
         }
+        drawPath(path = leftStream, color = primary)
 
-        drawPath(
-            path = hex,
-            brush = Brush.linearGradient(
-                colors = listOf(primary.copy(alpha = 0.22f), secondary.copy(alpha = 0.12f)),
-                start = Offset(0f, 0f),
-                end = Offset(w, h)
-            )
-        )
-        drawPath(
-            path = hex,
-            brush = Brush.linearGradient(
-                colors = listOf(secondary, primary),
-                start = Offset(0f, 0f),
-                end = Offset(w, h)
-            ),
-            style = Stroke(width = w * 0.068f, join = StrokeJoin.Round)
-        )
-
-        val mux = Path().apply {
-            moveTo(cx - r * 0.45f, cy + r * 0.27f)
-            lineTo(cx - r * 0.21f, cy - r * 0.27f)
-            lineTo(cx, cy + r * 0.07f)
-            lineTo(cx + r * 0.21f, cy - r * 0.27f)
-            lineTo(cx + r * 0.45f, cy + r * 0.27f)
+        // Right opposing counter-stream (Crisp Contrast)
+        val rightStream = Path().apply {
+            moveTo(w * 0.94f, h * 0.17f)
+            lineTo(w * 0.75f, h * 0.17f)
+            lineTo(w * 0.60f, h * 0.50f)
+            lineTo(w * 0.75f, h * 0.83f)
+            lineTo(w * 0.94f, h * 0.83f)
+            lineTo(w * 0.79f, h * 0.50f)
+            close()
         }
-        drawPath(
-            path = mux,
-            brush = Brush.horizontalGradient(listOf(innerStroke, primary)),
-            style = Stroke(width = w * 0.076f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        )
+        drawPath(path = rightStream, color = contrastStream)
 
-        drawCircle(
-            color = primary,
-            radius = w * 0.068f,
-            center = Offset(cx, cy + r * 0.34f)
+        // Central quantum nexus diamond core
+        val nexusCore = Path().apply {
+            moveTo(w * 0.50f, h * 0.32f)
+            lineTo(w * 0.565f, h * 0.50f)
+            lineTo(w * 0.50f, h * 0.68f)
+            lineTo(w * 0.435f, h * 0.50f)
+            close()
+        }
+        drawPath(path = nexusCore, color = secondary)
+    }
+}
+
+/**
+ * Matching CyberMux geometric wordmark.
+ */
+@Composable
+fun CyberMuxWordmark(
+    modifier: Modifier = Modifier,
+    forceDarkPalette: Boolean = false
+) {
+    val cyber = LocalCyberColors.current
+    val strings = LocalCyberStrings.current
+    val primary = if (forceDarkPalette) CyberPalette.CyberOrange else cyber.accentPrimary
+    val mainText = if (forceDarkPalette) Color.White else MaterialTheme.colorScheme.onBackground
+
+    if (strings.language == AppLanguage.PERSIAN) {
+        Text(
+            text = strings.appName,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.ExtraBold,
+            color = mainText,
+            modifier = modifier
         )
+    } else {
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = mainText, fontWeight = FontWeight.Bold)) {
+                    append("Cyber")
+                }
+                withStyle(SpanStyle(color = primary, fontWeight = FontWeight.ExtraBold)) {
+                    append("Mux")
+                }
+            },
+            style = MaterialTheme.typography.titleLarge,
+            letterSpacing = (-0.4).sp,
+            modifier = modifier
+        )
+    }
+}
+
+/**
+ * Compact top app bar with hamburger drawer button, CyberMux brand mark/title, and optional status pill.
+ */
+@Composable
+fun CyberTopAppBar(
+    onOpenDrawer: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    val strings = LocalCyberStrings.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            IconButton(
+                onClick = onOpenDrawer,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Icon(
+                    imageVector = CyberIcons.Menu,
+                    contentDescription = strings.drawerMenuDesc,
+                    tint = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(23.dp)
+                )
+            }
+            if (title == null) {
+                CyberMuxLogoMark(size = 28.dp)
+                CyberMuxWordmark()
+            } else {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}
+
+@Immutable
+data class CyberDrawerItem(
+    val id: String,
+    val label: String,
+    val icon: ImageVector,
+    val badge: String? = null,
+    val selected: Boolean = false,
+    val onClick: () -> Unit
+)
+
+@Immutable
+data class CyberDrawerSection(
+    val title: String,
+    val items: List<CyberDrawerItem>
+)
+
+/**
+ * Premium categorized hamburger navigation drawer sheet.
+ * Smooth rounded container, live status header, subtle dividers, 48dp+ touch targets, full RTL support.
+ */
+@Composable
+fun CyberNavigationDrawerContent(
+    tunnelState: TunnelState,
+    versionLabel: String,
+    sections: List<CyberDrawerSection>,
+    modifier: Modifier = Modifier
+) {
+    val cyber = LocalCyberColors.current
+    val strings = LocalCyberStrings.current
+    val (statusText, statusColor) = when (tunnelState) {
+        is TunnelState.Connected -> strings.statusConnected to cyber.connected
+        is TunnelState.Connecting -> strings.statusConnecting to cyber.connecting
+        is TunnelState.Reconnecting -> strings.statusReconnecting to cyber.connecting
+        is TunnelState.Error -> strings.statusError to cyber.error
+        TunnelState.Disconnected -> strings.statusDisconnected to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    ModalDrawerSheet(
+        modifier = modifier
+            .width(304.dp)
+            .fillMaxHeight(),
+        drawerContainerColor = if (cyber.isDark) CyberPalette.PitchBlack else Color.White,
+        drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // Brand header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cyber.cardSurface,
+                        border = BorderStroke(1.dp, cyber.cardBorder),
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            CyberMuxLogoMark(size = 30.dp)
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        CyberMuxWordmark()
+                        Text(
+                            text = versionLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                StatusPill(text = statusText, color = statusColor)
+            }
+
+            HorizontalDivider(color = cyber.cardBorder, thickness = 1.dp)
+
+            // Categorized scrollable sections
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                sections.forEachIndexed { sectionIndex, section ->
+                    if (sectionIndex > 0) {
+                        HorizontalDivider(
+                            color = cyber.cardBorder.copy(alpha = 0.7f),
+                            thickness = 1.dp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)
+                        )
+                    }
+                    Text(
+                        text = section.title,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = cyber.accentPrimary,
+                        letterSpacing = 0.8.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                    section.items.forEach { item ->
+                        val bg = if (item.selected) {
+                            cyber.accentPrimary.copy(alpha = if (cyber.isDark) 0.16f else 0.14f)
+                        } else {
+                            Color.Transparent
+                        }
+                        val tint = if (item.selected) {
+                            cyber.accentPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                        val iconTint = if (item.selected) {
+                            cyber.accentPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(bg)
+                                .then(
+                                    if (item.selected) {
+                                        Modifier.border(
+                                            1.dp,
+                                            cyber.accentPrimary.copy(alpha = 0.35f),
+                                            RoundedCornerShape(14.dp)
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable(onClick = item.onClick)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = item.icon,
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = tint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!item.badge.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = cyber.cardSecondary,
+                                    border = BorderStroke(1.dp, cyber.cardBorder)
+                                ) {
+                                    Text(
+                                        text = item.badge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cyber.accentPrimary,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
     }
 }
 
@@ -246,7 +517,7 @@ fun AnimatedConnectOrb(
 
     Box(
         modifier = modifier
-            .size(172.dp)
+            .size(168.dp)
             .scale(pressScale)
             .semantics {
                 role = Role.Button
@@ -264,7 +535,6 @@ fun AnimatedConnectOrb(
             val center = Offset(size.width / 2f, size.height / 2f)
             val baseRadius = size.minDimension * 0.36f
 
-            // Subtle ambient glow
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
@@ -278,7 +548,6 @@ fun AnimatedConnectOrb(
                 center = center
             )
 
-            // Active expanding ring only when connecting or connected
             if (isConnected || isConnecting) {
                 val haloRadius = baseRadius + (size.minDimension * 0.13f * pulse)
                 val haloAlpha = (1f - pulse) * 0.42f
@@ -290,7 +559,6 @@ fun AnimatedConnectOrb(
                 )
             }
 
-            // Crisp outer boundary ring
             drawCircle(
                 color = accentColor.copy(alpha = 0.28f),
                 radius = baseRadius + 8.dp.toPx(),
@@ -298,7 +566,6 @@ fun AnimatedConnectOrb(
                 style = Stroke(width = 1.25.dp.toPx())
             )
 
-            // Orbital progress sweep while connecting
             if (isConnecting) {
                 val arcRadius = baseRadius + 8.dp.toPx()
                 drawArc(
@@ -313,9 +580,8 @@ fun AnimatedConnectOrb(
             }
         }
 
-        // Tactile center disk
         Surface(
-            modifier = Modifier.size(120.dp),
+            modifier = Modifier.size(116.dp),
             shape = CircleShape,
             color = if (cyber.isDark) CyberPalette.CharcoalSurface else Color.White,
             border = BorderStroke(2.2.dp, accentColor),
@@ -339,7 +605,7 @@ fun AnimatedConnectOrb(
                     imageVector = CyberIcons.Power,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(38.dp)
+                    modifier = Modifier.size(36.dp)
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
@@ -364,7 +630,7 @@ data class NavDestinationItem(
 )
 
 /**
- * Rebuilt sleek floating capsule bottom navigation bar for 3 primary sections (Home, Settings, About).
+ * Floating capsule bottom navigation bar for the 3 primary sections (Home, Profiles, Settings).
  * Smooth animated pill indicator, generous 48dp+ touch targets, zero lag, debounced selection.
  */
 @Composable
@@ -413,7 +679,6 @@ fun WaterDropNavigationBar(
                 label = "navPillOffset"
             )
 
-            // Smooth sliding active capsule
             Box(
                 modifier = Modifier
                     .offset(x = indicatorOffset)
@@ -486,14 +751,29 @@ fun CyberNavigationRail(
     items: List<NavDestinationItem>,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
+    onOpenDrawer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cyber = LocalCyberColors.current
+    val strings = LocalCyberStrings.current
     NavigationRail(
         modifier = modifier,
         containerColor = cyber.cardSurface,
         header = {
-            CyberMuxLogoMark(size = 36.dp, modifier = Modifier.padding(vertical = 14.dp))
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(vertical = 10.dp)
+            ) {
+                IconButton(onClick = onOpenDrawer) {
+                    Icon(
+                        imageVector = CyberIcons.Menu,
+                        contentDescription = strings.drawerMenuDesc,
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                CyberMuxLogoMark(size = 32.dp)
+            }
         }
     ) {
         items.forEachIndexed { index, item ->

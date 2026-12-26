@@ -13,12 +13,27 @@ enum class VpnEngineType {
 
 @Serializable
 enum class AetherProtocolMode(val cliFlag: String, val displayName: String) {
-    MASQUE_H3("--masque", "MASQUE (HTTP/3 QUIC)"),
+    MASQUE_H3("--masque --h3", "MASQUE (HTTP/3 QUIC)"),
     MASQUE_H2("--masque --h2", "MASQUE (HTTP/2 TCP)"),
     WIREGUARD_WARP("--wg", "WireGuard WARP"),
     GOOL_NAT64("--gool", "Gool (WARP-in-MASQUE)"),
-    MIM_H3("--mim", "MiM (MASQUE-in-MASQUE H3)"),
+    MIM_H3("--mim --h3", "MiM (MASQUE-in-MASQUE H3)"),
     MIM_H2("--mim --h2", "MiM (MASQUE-in-MASQUE H2)")
+}
+
+@Serializable
+enum class AetherScanMode(val cliValue: String, val displayName: String) {
+    TURBO("turbo", "Turbo (Fastest)"),
+    BALANCED("balanced", "Balanced"),
+    VERIFIED("verified", "Verified Edges")
+}
+
+@Serializable
+enum class TunnelHealth {
+    EXCELLENT,
+    GOOD,
+    DEGRADED,
+    VERIFYING
 }
 
 @Serializable
@@ -44,7 +59,8 @@ data class TunnelMetrics(
     val totalUploadBytes: Long = 0L,
     val totalDownloadBytes: Long = 0L,
     val latencyMs: Int? = null,
-    val handshakeAgeSec: Long? = null
+    val handshakeAgeSec: Long? = null,
+    val health: TunnelHealth = TunnelHealth.GOOD
 )
 
 sealed interface TunnelState {
@@ -65,7 +81,9 @@ sealed interface TunnelState {
         val metrics: TunnelMetrics = TunnelMetrics(),
         val exitIp: String? = null,
         val colo: String? = null,
-        val localSocksPort: Int? = null
+        val localSocksPort: Int? = null,
+        val activeProfileName: String? = null,
+        val verifiedTraffic: Boolean = true
     ) : TunnelState
 
     data class Reconnecting(

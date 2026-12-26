@@ -394,6 +394,126 @@ object CyberIcons {
         }
     }
 
+    val Menu: ImageVector by lazy {
+        icon("Menu") {
+            strokePath {
+                moveTo(4f, 6.5f); horizontalLineTo(20f)
+                moveTo(4f, 12f); horizontalLineTo(16.5f)
+                moveTo(4f, 17.5f); horizontalLineTo(20f)
+            }
+        }
+    }
+
+    val Profiles: ImageVector by lazy {
+        icon("Profiles") {
+            strokePath {
+                moveTo(4.5f, 6f); horizontalLineTo(19.5f); verticalLineTo(11f); horizontalLineTo(4.5f); close()
+                moveTo(4.5f, 14f); horizontalLineTo(19.5f); verticalLineTo(19f); horizontalLineTo(4.5f); close()
+            }
+            circleFill(8f, 8.5f, 1.1f)
+            circleFill(8f, 16.5f, 1.1f)
+        }
+    }
+
+    val Dns: ImageVector by lazy {
+        icon("Dns") {
+            strokePath {
+                moveTo(4f, 5.5f); horizontalLineTo(20f); verticalLineTo(10.5f); horizontalLineTo(4f); close()
+                moveTo(4f, 13.5f); horizontalLineTo(20f); verticalLineTo(18.5f); horizontalLineTo(4f); close()
+                moveTo(11.5f, 8f); horizontalLineTo(17f)
+                moveTo(11.5f, 16f); horizontalLineTo(17f)
+            }
+            circleFill(7.5f, 8f, 1.1f)
+            circleFill(7.5f, 16f, 1.1f)
+        }
+    }
+
+    val Help: ImageVector by lazy {
+        icon("Help") {
+            circleStroke(12f, 12f, 8.5f)
+            strokePath {
+                moveTo(9.5f, 9.3f)
+                curveTo(9.5f, 7.8f, 10.6f, 6.8f, 12.1f, 6.8f)
+                curveTo(13.6f, 6.8f, 14.6f, 7.7f, 14.6f, 9.1f)
+                curveTo(14.6f, 10.4f, 13.7f, 11.1f, 12.5f, 11.8f)
+                curveTo(12f, 12.1f, 12f, 12.6f, 12f, 13.4f)
+            }
+            circleFill(12f, 16.6f, 1.1f)
+        }
+    }
+
+    val Info: ImageVector by lazy {
+        icon("Info") {
+            circleStroke(12f, 12f, 8.5f)
+            strokePath {
+                moveTo(12f, 11f); verticalLineTo(16.5f)
+            }
+            circleFill(12f, 7.8f, 1.1f)
+        }
+    }
+
+    val Share: ImageVector by lazy {
+        icon("Share") {
+            strokePath {
+                moveTo(8.5f, 10.8f); lineTo(15.5f, 6.8f)
+                moveTo(8.5f, 13.2f); lineTo(15.5f, 17.2f)
+            }
+            circleStroke(6.2f, 12f, 2.3f)
+            circleStroke(17.6f, 5.8f, 2.3f)
+            circleStroke(17.6f, 18.2f, 2.3f)
+        }
+    }
+
+    val Download: ImageVector by lazy {
+        icon("Download") {
+            strokePath {
+                moveTo(12f, 4.5f); verticalLineTo(15.5f)
+                moveTo(7.5f, 11.5f); lineTo(12f, 16f); lineTo(16.5f, 11.5f)
+                moveTo(5f, 19.5f); horizontalLineTo(19f)
+            }
+        }
+    }
+
+    val Palette: ImageVector by lazy {
+        icon("Palette") {
+            strokePath {
+                moveTo(12f, 3.5f)
+                arcTo(8.5f, 8.5f, 0f, isMoreThanHalf = true, isPositiveArc = false, 20.5f, 12f)
+                curveTo(20.5f, 14.1f, 19f, 15.2f, 17.1f, 15.2f)
+                horizontalLineTo(15.2f)
+                curveTo(14.1f, 15.2f, 13.4f, 16f, 13.4f, 17f)
+                curveTo(13.4f, 18.6f, 14.5f, 20.5f, 12f, 20.5f)
+            }
+            circleFill(8.2f, 10.5f, 1.1f)
+            circleFill(11.5f, 7.5f, 1.1f)
+            circleFill(15.5f, 9.2f, 1.1f)
+        }
+    }
+
+    val Language: ImageVector by lazy {
+        icon("Language") {
+            circleStroke(12f, 12f, 8.5f)
+            strokePath {
+                moveTo(3.8f, 9.2f); horizontalLineTo(20.2f)
+                moveTo(3.8f, 14.8f); horizontalLineTo(20.2f)
+                moveTo(12f, 3.5f)
+                curveTo(14.6f, 6.2f, 15.5f, 9f, 15.5f, 12f)
+                curveTo(15.5f, 15f, 14.6f, 17.8f, 12f, 20.5f)
+                curveTo(9.4f, 17.8f, 8.5f, 15f, 8.5f, 12f)
+                curveTo(8.5f, 9f, 9.4f, 6.2f, 12f, 3.5f)
+            }
+        }
+    }
+
+    val CheckCircle: ImageVector by lazy {
+        icon("CheckCircle") {
+            circleStroke(12f, 12f, 8.5f)
+            strokePath {
+                moveTo(8.4f, 12.2f); lineTo(10.9f, 14.7f); lineTo(15.8f, 9.6f)
+            }
+        }
+    }
+
     private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

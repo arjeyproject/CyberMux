@@ -21,671 +21,847 @@ object AppLocaleManager {
 }
 
 @Immutable
-data class CyberStrings(
-    val language: AppLanguage,
+interface CyberStrings {
+    val language: AppLanguage
     // Brand & Navigation
-    val appName: String,
-    val tagline: String,
-    val navHome: String,
-    val navCleanIp: String,
-    val navCloudflare: String,
-    val navAether: String,
-    val navTor: String,
-    val navSettings: String,
-    val navAbout: String,
-    val navAiCheck: String,
-    val navAdmin: String,
-    // Connection Status
-    val statusDisconnected: String,
-    val statusConnecting: String,
-    val statusConnected: String,
-    val statusReconnecting: String,
-    val statusError: String,
-    val tapToConnect: String,
-    val tapToDisconnect: String,
-    val connectingLabel: String,
+    val appName: String
+    val tagline: String
+    val navHome: String
+    val navProfiles: String
+    val navCleanIp: String
+    val navCloudflare: String
+    val navAether: String
+    val navTor: String
+    val navSettings: String
+    val navAbout: String
+    val navAiCheck: String
+    val navAdmin: String
+    val navHelp: String
+    // Hamburger Drawer Categories & Items
+    val drawerMenuDesc: String
+    val drawerSectionMain: String
+    val drawerSectionEngines: String
+    val drawerSectionTools: String
+    val drawerSectionCloudflare: String
+    val drawerSectionApp: String
+    val drawerConnectionProfiles: String
+    val drawerPingTest: String
+    val drawerIpInfo: String
+    val drawerDnsSettings: String
+    val drawerDiagnostics: String
+    val drawerMyWorker: String
+    val drawerCreateWorker: String
+    val drawerWorkerStatus: String
+    val drawerManageWorker: String
+    val drawerAppearance: String
+    val drawerLanguage: String
+    val drawerHelpGuide: String
+    // Connection Status & Health
+    val statusDisconnected: String
+    val statusConnecting: String
+    val statusConnected: String
+    val statusReconnecting: String
+    val statusError: String
+    val tapToConnect: String
+    val tapToDisconnect: String
+    val connectingLabel: String
+    val healthExcellent: String
+    val healthGood: String
+    val healthDegraded: String
+    val verifiedTrafficBadge: String
     // Home Dashboard
-    val engineMethodLabel: String,
-    val publicIpLabel: String,
-    val countryLabel: String,
-    val ispLabel: String,
-    val endpointLabel: String,
-    val scannedIpCompactLabel: String,
-    val latencyLabel: String,
-    val uploadLabel: String,
-    val downloadLabel: String,
-    val durationLabel: String,
-    val quickEnginesTitle: String,
-    val connectionInfoTitle: String,
-    val testPingBtn: String,
-    val pingTestingLabel: String,
-    val pingFailedLabel: String,
-    val pingIdleHint: String,
-    val refreshIpAction: String,
-    val openAiDiagnosticsAction: String,
-    val unknownValue: String,
-    val notSelectedValue: String,
-    val networkWifiLabel: String,
-    val networkCellularLabel: String,
-    val networkEthernetLabel: String,
-    val networkOfflineLabel: String,
+    val engineMethodLabel: String
+    val publicIpLabel: String
+    val countryLabel: String
+    val ispLabel: String
+    val endpointLabel: String
+    val scannedIpCompactLabel: String
+    val activeProfileLabel: String
+    val latencyLabel: String
+    val uploadLabel: String
+    val downloadLabel: String
+    val durationLabel: String
+    val quickEnginesTitle: String
+    val connectionInfoTitle: String
+    val testPingBtn: String
+    val pingTestingLabel: String
+    val pingFailedLabel: String
+    val pingIdleHint: String
+    val refreshIpAction: String
+    val openAiDiagnosticsAction: String
+    val unknownValue: String
+    val notSelectedValue: String
+    val networkWifiLabel: String
+    val networkCellularLabel: String
+    val networkEthernetLabel: String
+    val networkOfflineLabel: String
     // Engines
-    val engineAutoBest: String,
-    val engineWarpWireGuard: String,
-    val engineAetherMasque: String,
-    val engineSingBox: String,
-    val engineTor: String,
-    val engineAutoBestSub: String,
-    val engineWarpSub: String,
-    val engineAetherSub: String,
-    val engineSingBoxSub: String,
-    val engineTorSub: String,
-    val engineReadyBadge: String,
-    val engineNeedsProfileBadge: String,
+    val engineAutoBest: String
+    val engineWarpWireGuard: String
+    val engineAetherMasque: String
+    val engineSingBox: String
+    val engineTor: String
+    val engineAutoBestSub: String
+    val engineWarpSub: String
+    val engineAetherSub: String
+    val engineSingBoxSub: String
+    val engineTorSub: String
+    val engineReadyBadge: String
+    val engineNeedsProfileBadge: String
     // First-Launch YouTube Onboarding & Social
-    val youtubeTitle: String,
-    val youtubeSubtitle: String,
-    val youtubeSubscribeBtn: String,
-    val youtubeOpenChannelBtn: String,
-    val youtubeDisclaimer: String,
-    val subscribeToUnlockBtn: String,
-    val onboardingWelcomeTitle: String,
-    val onboardingWelcomeBody: String,
-    val onboardingConfirmTitle: String,
-    val onboardingConfirmBody: String,
-    val onboardingContinueBtn: String,
-    val onboardingReopenYoutubeBtn: String,
-    val onboardingVoluntaryNote: String,
+    val youtubeTitle: String
+    val youtubeSubtitle: String
+    val youtubeSubscribeBtn: String
+    val youtubeOpenChannelBtn: String
+    val youtubeDisclaimer: String
+    val subscribeToUnlockBtn: String
+    val onboardingWelcomeTitle: String
+    val onboardingWelcomeBody: String
+    val onboardingConfirmTitle: String
+    val onboardingConfirmBody: String
+    val onboardingContinueBtn: String
+    val onboardingReopenYoutubeBtn: String
+    val onboardingVoluntaryNote: String
     // Clean IP Scanner
-    val scannerTitle: String,
-    val scannerSubtitle: String,
-    val scanStartBtn: String,
-    val scanQuickBtn: String,
-    val scanDeepBtn: String,
-    val scanStopBtn: String,
-    val tabScanEndpoints: String,
-    val tabBestEndpoint: String,
-    val tabRecommendedIsp: String,
-    val tabAllEndpoints: String,
-    val tabFavorites: String,
-    val tabRecentResults: String,
-    val tabScanHistory: String,
-    val useAndConnectBtn: String,
-    val badgeVerified: String,
-    val badgeDegraded: String,
-    val badgeUnavailable: String,
-    val badgeUntested: String,
-    val ispAwareNotice: String,
-    val noEndpointsYet: String,
-    val packetLossLabel: String,
-    val qualityScoreLabel: String,
-    val lastScanTimeLabel: String,
-    val scanTimeoutLabel: String,
-    val scanConcurrencyLabel: String,
-    // Cloudflare Manager
-    val cfTitle: String,
-    val cfSubtitle: String,
-    val cfConnectTokenLabel: String,
-    val cfVerifyConnectBtn: String,
-    val cfDisconnectBtn: String,
-    val cfNoGlobalKeyNotice: String,
-    val cfInfraLimitationNotice: String,
-    val cfCreateDeployTitle: String,
-    val cfWorkerNameLabel: String,
-    val cfDeployBtn: String,
-    val cfDeployedWorkersTitle: String,
-    val cfTestHealthBtn: String,
-    val cfDeleteBtn: String,
-    val cfConfirmDeleteHint: String,
-    val cfErrorDiagnosticsTitle: String,
-    val cfAnalyzeErrorBtn: String,
-    // Aether & sing-box Importer
-    val aetherTitle: String,
-    val aetherSubtitle: String,
-    val aetherProtocolLabel: String,
-    val aetherNat64Label: String,
-    val aetherExitFilterLabel: String,
-    val aetherConnectBtn: String,
-    val aetherImportProfileBtn: String,
-    val aetherAddProfileTitle: String,
-    val aetherTestBtn: String,
-    val aetherProfilesTitle: String,
-    val aetherEngineLogsTitle: String,
-    val aetherHonestNotice: String,
-    val singboxTitle: String,
-    val singboxSubtitle: String,
-    val singboxImportHeader: String,
-    val singboxClipboardBtn: String,
-    val singboxImportFileBtn: String,
-    val singboxImportQrBtn: String,
-    val singboxPasteBtn: String,
-    val singboxSavedProfilesTitle: String,
-    val singboxActiveBadge: String,
-    val singboxPreviewTitle: String,
-    val singboxNoProfiles: String,
-    val singboxSetActiveBtn: String,
-    val warpWgTitle: String,
-    val warpWgSubtitle: String,
-    val warpMtuLabel: String,
-    val warpResetKeysBtn: String,
+    val scannerTitle: String
+    val scannerSubtitle: String
+    val scanStartBtn: String
+    val scanQuickBtn: String
+    val scanDeepBtn: String
+    val scanStopBtn: String
+    val tabScanEndpoints: String
+    val tabBestEndpoint: String
+    val tabRecommendedIsp: String
+    val tabAllEndpoints: String
+    val tabFavorites: String
+    val tabRecentResults: String
+    val tabScanHistory: String
+    val useAndConnectBtn: String
+    val badgeVerified: String
+    val badgeDegraded: String
+    val badgeUnavailable: String
+    val badgeUntested: String
+    val ispAwareNotice: String
+    val noEndpointsYet: String
+    val packetLossLabel: String
+    val qualityScoreLabel: String
+    val lastScanTimeLabel: String
+    val scanTimeoutLabel: String
+    val scanConcurrencyLabel: String
+    // Cloudflare Self-Service Worker Manager
+    val cfTitle: String
+    val cfSubtitle: String
+    val cfGetTokenBtn: String
+    val cfCreateMyWorkerBtn: String
+    val cfConnectExistingBtn: String
+    val cfUpdateWorkerBtn: String
+    val cfRefreshStatusBtn: String
+    val cfPasteTokenBtn: String
+    val cfTokenGuideTitle: String
+    val cfTokenGuideStep1: String
+    val cfTokenGuideStep2: String
+    val cfTokenGuideStep3: String
+    val cfRequiredPermsLabel: String
+    val cfActiveWorkerTitle: String
+    val cfConnectTokenLabel: String
+    val cfVerifyConnectBtn: String
+    val cfDisconnectBtn: String
+    val cfNoGlobalKeyNotice: String
+    val cfInfraLimitationNotice: String
+    val cfCreateDeployTitle: String
+    val cfWorkerNameLabel: String
+    val cfDeployBtn: String
+    val cfDeployedWorkersTitle: String
+    val cfTestHealthBtn: String
+    val cfDeleteBtn: String
+    val cfConfirmDeleteHint: String
+    val cfErrorDiagnosticsTitle: String
+    val cfAnalyzeErrorBtn: String
+    // Profiles, Aether & sing-box Importer
+    val aetherTitle: String
+    val aetherSubtitle: String
+    val aetherProtocolLabel: String
+    val aetherScanModeLabel: String
+    val aetherFragmentLabel: String
+    val aetherNat64Label: String
+    val aetherExitFilterLabel: String
+    val aetherConnectBtn: String
+    val aetherImportProfileBtn: String
+    val aetherAddProfileTitle: String
+    val aetherTestBtn: String
+    val aetherProfilesTitle: String
+    val aetherEngineLogsTitle: String
+    val aetherHonestNotice: String
+    val singboxTitle: String
+    val singboxSubtitle: String
+    val singboxImportHeader: String
+    val singboxClipboardBtn: String
+    val singboxImportFileBtn: String
+    val singboxImportQrBtn: String
+    val singboxPasteBtn: String
+    val singboxSavedProfilesTitle: String
+    val singboxActiveBadge: String
+    val singboxPreviewTitle: String
+    val singboxNoProfiles: String
+    val singboxSetActiveBtn: String
+    val profilesBackupBtn: String
+    val profilesRestoreBtn: String
+    val profilesShareBtn: String
+    val profilesFilterAll: String
+    val profilesDuplicateWarning: String
+    val warpWgTitle: String
+    val warpWgSubtitle: String
+    val warpMtuLabel: String
+    val warpResetKeysBtn: String
     // Tor
-    val torTitle: String,
-    val torSubtitle: String,
-    val torStartBtn: String,
-    val torStopBtn: String,
-    val torNewIdentityBtn: String,
-    val torCheckExitIpBtn: String,
-    val torBootstrapLabel: String,
-    val torModeVpnLabel: String,
-    val torModeProxyLabel: String,
-    val torCircuitsTitle: String,
-    val torLimitationsWarning: String,
-    // AI Connectivity
-    val aiTitle: String,
-    val aiSubtitle: String,
-    val aiRunAllTestsBtn: String,
-    val aiOpenServiceBtn: String,
-    val aiHonestDisclaimer: String,
-    val aiDnsLabel: String,
-    val aiHttpsLabel: String,
+    val torTitle: String
+    val torSubtitle: String
+    val torStartBtn: String
+    val torStopBtn: String
+    val torNewIdentityBtn: String
+    val torCheckExitIpBtn: String
+    val torBootstrapLabel: String
+    val torModeVpnLabel: String
+    val torModeProxyLabel: String
+    val torCircuitsTitle: String
+    val torLimitationsWarning: String
+    // Network Tools & AI Diagnostics
+    val aiTitle: String
+    val aiSubtitle: String
+    val aiRunAllTestsBtn: String
+    val aiOpenServiceBtn: String
+    val aiHonestDisclaimer: String
+    val aiDnsLabel: String
+    val aiHttpsLabel: String
+    val diagRunFullSuiteBtn: String
+    val diagDualStackTitle: String
+    val diagDnsLeakTitle: String
+    val diagStabilityTitle: String
+    val diagIpIntelTitle: String
+    val diagAiSectionTitle: String
     // Admin
-    val adminTitle: String,
-    val adminSubtitle: String,
-    val adminWorkerUrlLabel: String,
-    val adminAccessCodeLabel: String,
-    val adminSignInBtn: String,
-    val adminSignOutBtn: String,
-    val adminSecurityNotice: String,
-    val adminMaintenanceMode: String,
-    val adminFeatureFlags: String,
-    val adminAuditLogs: String,
-    val adminProtocolAvailability: String,
+    val adminTitle: String
+    val adminSubtitle: String
+    val adminWorkerUrlLabel: String
+    val adminAccessCodeLabel: String
+    val adminSignInBtn: String
+    val adminSignOutBtn: String
+    val adminSecurityNotice: String
+    val adminMaintenanceMode: String
+    val adminFeatureFlags: String
+    val adminAuditLogs: String
+    val adminProtocolAvailability: String
     // Settings
-    val settingsTitle: String,
-    val settingsSectionGeneral: String,
-    val settingsSectionEngines: String,
-    val settingsSectionAdvanced: String,
-    val settingsSectionApplication: String,
-    val settingsLanguage: String,
-    val settingsTheme: String,
-    val settingsThemeSystem: String,
-    val settingsThemeDark: String,
-    val settingsThemeLight: String,
-    val settingsDynamicColor: String,
-    val settingsAutoReconnect: String,
-    val settingsAutoConnectLaunch: String,
-    val settingsAutoScanNetwork: String,
-    val settingsIpv6: String,
-    val settingsDns: String,
-    val settingsSplitTunnel: String,
-    val settingsKillSwitch: String,
-    val settingsKillSwitchAction: String,
-    val settingsNotifications: String,
-    val settingsPrivacyLogs: String,
-    val settingsClearCache: String,
-    val settingsResetPreferences: String,
-    val settingsClearSecrets: String,
-    val settingsCheckUpdates: String,
-    val settingsAbout: String,
-    val settingsLicenses: String,
-    val settingsVersionTapHint: String,
+    val settingsTitle: String
+    val settingsSectionGeneral: String
+    val settingsSectionEngines: String
+    val settingsSectionAdvanced: String
+    val settingsSectionApplication: String
+    val settingsLanguage: String
+    val settingsTheme: String
+    val settingsThemeSystem: String
+    val settingsThemeDark: String
+    val settingsThemeLight: String
+    val settingsDynamicColor: String
+    val settingsAutoReconnect: String
+    val settingsAutoConnectLaunch: String
+    val settingsAutoScanNetwork: String
+    val settingsConnectionTimeout: String
+    val settingsIpv6: String
+    val settingsDns: String
+    val settingsSplitTunnel: String
+    val settingsKillSwitch: String
+    val settingsKillSwitchAction: String
+    val settingsNotifications: String
+    val settingsPrivacyLogs: String
+    val settingsClearCache: String
+    val settingsResetPreferences: String
+    val settingsClearSecrets: String
+    val settingsCheckUpdates: String
+    val settingsAbout: String
+    val settingsLicenses: String
+    val settingsVersionTapHint: String
+    // Help Center
+    val helpTitle: String
+    val helpSubtitle: String
+    val helpTroubleshootTitle: String
+    val helpEnginesTitle: String
+    val helpProfilesTitle: String
+    val helpCloudflareTitle: String
+    val helpFaqTitle: String
     // About & Social
-    val aboutTitle: String,
-    val aboutSubtitle: String,
-    val aboutDeveloperTitle: String,
-    val aboutDeveloperBody: String,
-    val aboutPrivacyTitle: String,
-    val aboutPrivacyBody: String,
-    val aboutCommunityTitle: String,
-    val aboutTelegramTitle: String,
-    val aboutTelegramSubtitle: String,
-    val aboutOpenTelegramBtn: String,
+    val aboutTitle: String
+    val aboutSubtitle: String
+    val aboutDeveloperTitle: String
+    val aboutDeveloperBody: String
+    val aboutPrivacyTitle: String
+    val aboutPrivacyBody: String
+    val aboutCommunityTitle: String
+    val aboutTelegramTitle: String
+    val aboutTelegramSubtitle: String
+    val aboutOpenTelegramBtn: String
     // Common Actions
-    val retryAction: String,
-    val cancelAction: String,
-    val saveAction: String,
-    val editAction: String,
-    val deleteAction: String,
-    val closeAction: String,
-    val copyAction: String,
-    val connectAction: String,
+    val retryAction: String
+    val cancelAction: String
+    val saveAction: String
+    val editAction: String
+    val deleteAction: String
+    val closeAction: String
+    val copyAction: String
+    val connectAction: String
     val loadingLabel: String
-)
+}
 
 object CyberStringsRegistry {
-    val english = CyberStrings(
-        language = AppLanguage.ENGLISH,
-        appName = "CyberMux",
-        tagline = "Simple, Transparent Internet Access",
-        navHome = "Home",
-        navCleanIp = "Clean IP",
-        navCloudflare = "Cloudflare",
-        navAether = "Aether",
-        navTor = "Tor",
-        navSettings = "Settings",
-        navAbout = "About",
-        navAiCheck = "Diagnostics",
-        navAdmin = "Admin",
-        statusDisconnected = "Disconnected",
-        statusConnecting = "Connecting…",
-        statusConnected = "Connected",
-        statusReconnecting = "Reconnecting…",
-        statusError = "Connection Failed",
-        tapToConnect = "Connect",
-        tapToDisconnect = "Disconnect",
-        connectingLabel = "Establishing Tunnel",
-        engineMethodLabel = "Engine",
-        publicIpLabel = "Public IP",
-        countryLabel = "Country",
-        ispLabel = "ISP / ASN",
-        endpointLabel = "Endpoint",
-        scannedIpCompactLabel = "Clean Endpoint",
-        latencyLabel = "Ping",
-        uploadLabel = "Upload",
-        downloadLabel = "Download",
-        durationLabel = "Duration",
-        quickEnginesTitle = "VPN Engines",
-        connectionInfoTitle = "Connection Info",
-        testPingBtn = "TEST PING",
-        pingTestingLabel = "Testing…",
-        pingFailedLabel = "Unreachable",
-        pingIdleHint = "Measure real latency to selected endpoint",
-        refreshIpAction = "Refresh IP",
-        openAiDiagnosticsAction = "Connection & AI Diagnostics",
-        unknownValue = "Unavailable",
-        notSelectedValue = "Auto",
-        networkWifiLabel = "Wi-Fi",
-        networkCellularLabel = "Mobile Data",
-        networkEthernetLabel = "Ethernet",
-        networkOfflineLabel = "Offline",
-        engineAutoBest = "Auto Best",
-        engineWarpWireGuard = "WARP / WG",
-        engineAetherMasque = "Aether Core",
-        engineSingBox = "sing-box",
-        engineTor = "Tor",
-        engineAutoBestSub = "Smart WARP / MASQUE",
-        engineWarpSub = "WireGuard Noise UDP",
-        engineAetherSub = "MASQUE H3 / H2 / Gool",
-        engineSingBoxSub = "VLESS, VMess, Trojan, Hy2",
-        engineTorSub = "3-hop Onion Routing",
-        engineReadyBadge = "Ready",
-        engineNeedsProfileBadge = "Import Config",
-        youtubeTitle = "CyberMux on YouTube",
-        youtubeSubtitle = "@CyberMux • Tutorials, updates & clean-IP guides",
-        youtubeSubscribeBtn = "Subscribe",
-        youtubeOpenChannelBtn = "Open Channel",
-        youtubeDisclaimer = "YouTube subscriptions may be private, so CyberMux never fakes verification.",
-        subscribeToUnlockBtn = "SUBSCRIBE TO UNLOCK",
-        onboardingWelcomeTitle = "Welcome to CyberMux",
-        onboardingWelcomeBody = "Fast, lightweight, transparent multi-protocol VPN designed to make internet access simple for everyone. Follow our official YouTube channel @CyberMux for tutorials and updates.",
-        onboardingConfirmTitle = "Ready to continue?",
-        onboardingConfirmBody = "Thanks for visiting @CyberMux on YouTube! Because YouTube keeps private subscriptions hidden from apps, CyberMux uses an honest voluntary confirmation instead of fake checks.",
-        onboardingContinueBtn = "I've Subscribed — Continue",
-        onboardingReopenYoutubeBtn = "Open @CyberMux Again",
-        onboardingVoluntaryNote = "Subscription is voluntary and you can revisit @CyberMux anytime in About.",
-        scannerTitle = "Clean IP Scanner",
-        scannerSubtitle = "ISP-aware Cloudflare WARP handshake probing — never ping-only.",
-        scanStartBtn = "START SCAN",
-        scanQuickBtn = "Quick Scan",
-        scanDeepBtn = "Deep Scan",
-        scanStopBtn = "STOP SCAN",
-        tabScanEndpoints = "Scan",
-        tabBestEndpoint = "Best",
-        tabRecommendedIsp = "For Your ISP",
-        tabAllEndpoints = "All",
-        tabFavorites = "Favorites",
-        tabRecentResults = "Recent",
-        tabScanHistory = "History",
-        useAndConnectBtn = "Use & Connect",
-        badgeVerified = "Verified",
-        badgeDegraded = "Degraded",
-        badgeUnavailable = "Unavailable",
-        badgeUntested = "Untested",
-        ispAwareNotice = "Wi-Fi and Mobile Data are evaluated separately using real public ASN/ISP detection — never assuming SIM carrier equals your active ISP.",
-        noEndpointsYet = "No verified endpoints yet. Tap START SCAN to run genuine WireGuard Noise handshake checks on your active network.",
-        packetLossLabel = "Loss",
-        qualityScoreLabel = "Score",
-        lastScanTimeLabel = "Last scan",
-        scanTimeoutLabel = "Probe Timeout (ms)",
-        scanConcurrencyLabel = "Max Concurrency",
-        cfTitle = "Cloudflare Workers",
-        cfSubtitle = "Manage your own Workers with least-privilege Scoped API Tokens.",
-        cfConnectTokenLabel = "Scoped API Token (Bearer)",
-        cfVerifyConnectBtn = "Verify & Connect",
-        cfDisconnectBtn = "Disconnect Token",
-        cfNoGlobalKeyNotice = "Never enter a Cloudflare Global API Key. Use a Scoped API Token with Workers Scripts:Edit and Account Settings:Read only.",
-        cfInfraLimitationNotice = "Platform honesty: Cloudflare Workers are HTTP/WebSocket edge runtimes, not raw UDP VPN servers.",
-        cfCreateDeployTitle = "Deploy Hardened Worker Template",
-        cfWorkerNameLabel = "Worker Script Name",
-        cfDeployBtn = "Deploy / Update Worker",
-        cfDeployedWorkersTitle = "Your Deployed Workers",
-        cfTestHealthBtn = "Test Health",
-        cfDeleteBtn = "Delete",
-        cfConfirmDeleteHint = "Type the Worker name to confirm permanent deletion:",
-        cfErrorDiagnosticsTitle = "Cloudflare Error Diagnostics (1101 / 1102 / 1027 / 1016 / 52x)",
-        cfAnalyzeErrorBtn = "Analyze Code",
-        aetherTitle = "Aether Core",
-        aetherSubtitle = "Official Aether Core v2.5.0 (MASQUE H3/H2, WARP, Gool, MiM).",
-        aetherProtocolLabel = "Transport Mode",
-        aetherNat64Label = "NAT64 Exit Region (Gool)",
-        aetherExitFilterLabel = "Exit Country Filter (e.g. !IR,RU or DE,NL)",
-        aetherConnectBtn = "Connect Aether",
-        aetherImportProfileBtn = "Import",
-        aetherAddProfileTitle = "Add or Import Profile",
-        aetherTestBtn = "Ping",
-        aetherProfilesTitle = "Saved Profiles",
-        aetherEngineLogsTitle = "Engine Diagnostics",
-        aetherHonestNotice = "Aether Core (GNU AGPLv3) tunnels Cloudflare WARP via MASQUE HTTP/3, HTTP/2, WireGuard, Gool, or MiM.",
-        singboxTitle = "sing-box Configurations",
-        singboxSubtitle = "Import, validate (v1.14.11 schema), preview, and manage proxy profiles.",
-        singboxImportHeader = "Import Configuration",
-        singboxClipboardBtn = "Clipboard",
-        singboxImportFileBtn = "Import File",
-        singboxImportQrBtn = "QR Image",
-        singboxPasteBtn = "Paste Text",
-        singboxSavedProfilesTitle = "Saved Profiles",
-        singboxActiveBadge = "Active",
-        singboxPreviewTitle = "Validated Preview",
-        singboxNoProfiles = "No sing-box profiles yet. Import from Clipboard, JSON File, QR Image, or Paste vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, or JSON.",
-        singboxSetActiveBtn = "Select",
-        warpWgTitle = "WARP & WireGuard",
-        warpWgSubtitle = "Direct Noise_IKpsk2 WARP enrollment, MTU, and WireGuard .conf profiles.",
-        warpMtuLabel = "Tunnel MTU (1200–1480)",
-        warpResetKeysBtn = "Reset Cached WARP Identity",
-        torTitle = "Tor Network",
-        torSubtitle = "Guardian Project tor-android 0.4.9.5.",
-        torStartBtn = "Start Tor",
-        torStopBtn = "Stop Tor",
-        torNewIdentityBtn = "New Identity",
-        torCheckExitIpBtn = "Verify Exit IP",
-        torBootstrapLabel = "Bootstrap Progress",
-        torModeVpnLabel = "Full-Device VPN (TCP + Tor DNS)",
-        torModeProxyLabel = "Local SOCKS5 Proxy Only (127.0.0.1)",
-        torCircuitsTitle = "Active Circuits",
-        torLimitationsWarning = "Honest Tor disclosure: Tor routes traffic through 3 encrypted relays, so speeds are slower than WARP. Exit IPs rotate dynamically (never fixed), raw UDP is unsupported, and some services or AI platforms may block Tor exits.",
-        aiTitle = "Connection Diagnostics",
-        aiSubtitle = "Real DNS resolution, TLS handshake, and HTTPS reachability checks.",
-        aiRunAllTestsBtn = "Run All Diagnostics",
-        aiOpenServiceBtn = "Open",
-        aiHonestDisclaimer = "Diagnostics check DNS and HTTPS reachability only without sending prompts or credentials.",
-        aiDnsLabel = "DNS",
-        aiHttpsLabel = "HTTPS",
-        adminTitle = "Owner Admin Console",
-        adminSubtitle = "Server-side authenticated via Cloudflare Worker — zero secrets in APK.",
-        adminWorkerUrlLabel = "Admin Worker Base URL",
-        adminAccessCodeLabel = "Owner Bootstrap / Access Code",
-        adminSignInBtn = "Authenticate with Server",
-        adminSignOutBtn = "Sign Out",
-        adminSecurityNotice = "No admin password is stored inside the APK. Authentication is verified strictly server-side.",
-        adminMaintenanceMode = "Maintenance Mode",
-        adminFeatureFlags = "Remote Feature Flags",
-        adminAuditLogs = "Security Audit Logs",
-        adminProtocolAvailability = "Protocol Availability",
-        settingsTitle = "Settings",
-        settingsSectionGeneral = "General",
-        settingsSectionEngines = "VPN Engines",
-        settingsSectionAdvanced = "Advanced Network",
-        settingsSectionApplication = "Application",
-        settingsLanguage = "Language",
-        settingsTheme = "Theme",
-        settingsThemeSystem = "System",
-        settingsThemeDark = "Dark (Black & Orange)",
-        settingsThemeLight = "Light (White & Green)",
-        settingsDynamicColor = "Material You Dynamic Color",
-        settingsAutoReconnect = "Automatic Reconnect",
-        settingsAutoConnectLaunch = "Connect Automatically on Launch",
-        settingsAutoScanNetwork = "Refresh Network on Wi-Fi / Mobile Switch",
-        settingsIpv6 = "IPv6 Tunnel Routing",
-        settingsDns = "DNS Configuration",
-        settingsSplitTunnel = "Split Tunneling",
-        settingsKillSwitch = "System Kill Switch (Always-On VPN)",
-        settingsKillSwitchAction = "Open Android VPN Settings",
-        settingsNotifications = "Status Notifications",
-        settingsPrivacyLogs = "Privacy-Safe Minimal Logging",
-        settingsClearCache = "Clear Scan & Temp Cache",
-        settingsResetPreferences = "Reset Preferences",
-        settingsClearSecrets = "Wipe Encrypted Vault",
-        settingsCheckUpdates = "Check for Updates",
-        settingsAbout = "About CyberMux",
-        settingsLicenses = "Open-Source Licenses",
-        settingsVersionTapHint = "Version",
-        aboutTitle = "About CyberMux",
-        aboutSubtitle = "Lightweight, transparent multi-protocol VPN for Android.",
-        aboutDeveloperTitle = "Built by CyberMux",
-        aboutDeveloperBody = "Designed to make secure, reliable internet access simple for everyone — without fake metrics, hidden trackers, or bloated interfaces.",
-        aboutPrivacyTitle = "Privacy & Security",
-        aboutPrivacyBody = "Zero telemetry or analytics. Credentials stay encrypted on-device in Android Keystore, secrets are automatically redacted from logs, and all native engines are SHA-256 verified.",
-        aboutCommunityTitle = "Official Channels & Support",
-        aboutTelegramTitle = "CyberMux on Telegram",
-        aboutTelegramSubtitle = "@Cyber_Mux • Community, configs & release announcements",
-        aboutOpenTelegramBtn = "Open Telegram",
-        retryAction = "Retry",
-        cancelAction = "Cancel",
-        saveAction = "Save",
-        editAction = "Edit",
-        deleteAction = "Delete",
-        closeAction = "Close",
-        copyAction = "Copy",
-        connectAction = "Connect",
-        loadingLabel = "Loading…"
-    )
+    val english: CyberStrings = object : CyberStrings {
+        override val language = AppLanguage.ENGLISH
+        override val appName = "CyberMux"
+        override val tagline = "Simple, Transparent Internet Access"
+        override val navHome = "Home"
+        override val navProfiles = "Profiles"
+        override val navCleanIp = "Clean IP"
+        override val navCloudflare = "Cloudflare"
+        override val navAether = "Aether"
+        override val navTor = "Tor"
+        override val navSettings = "Settings"
+        override val navAbout = "About"
+        override val navAiCheck = "Diagnostics"
+        override val navAdmin = "Admin"
+        override val navHelp = "Help"
+        override val drawerMenuDesc = "Open navigation menu"
+        override val drawerSectionMain = "MAIN"
+        override val drawerSectionEngines = "VPN ENGINES"
+        override val drawerSectionTools = "NETWORK TOOLS"
+        override val drawerSectionCloudflare = "CLOUDFLARE"
+        override val drawerSectionApp = "APP"
+        override val drawerConnectionProfiles = "Connection Profiles"
+        override val drawerPingTest = "Ping Test"
+        override val drawerIpInfo = "IP Information"
+        override val drawerDnsSettings = "DNS Settings"
+        override val drawerDiagnostics = "Connection Diagnostics"
+        override val drawerMyWorker = "My Cloudflare Worker"
+        override val drawerCreateWorker = "Create Worker"
+        override val drawerWorkerStatus = "Worker Status"
+        override val drawerManageWorker = "Manage Worker"
+        override val drawerAppearance = "Appearance"
+        override val drawerLanguage = "Language"
+        override val drawerHelpGuide = "Help & User Guide"
+        override val statusDisconnected = "Disconnected"
+        override val statusConnecting = "Connecting…"
+        override val statusConnected = "Connected"
+        override val statusReconnecting = "Reconnecting…"
+        override val statusError = "Connection Failed"
+        override val tapToConnect = "Connect"
+        override val tapToDisconnect = "Disconnect"
+        override val connectingLabel = "Establishing Tunnel"
+        override val healthExcellent = "Excellent"
+        override val healthGood = "Good"
+        override val healthDegraded = "Degraded"
+        override val verifiedTrafficBadge = "Traffic Verified"
+        override val engineMethodLabel = "Engine"
+        override val publicIpLabel = "Public IP"
+        override val countryLabel = "Country"
+        override val ispLabel = "ISP / ASN"
+        override val endpointLabel = "Endpoint"
+        override val scannedIpCompactLabel = "Clean Endpoint"
+        override val activeProfileLabel = "Active Profile"
+        override val latencyLabel = "Ping"
+        override val uploadLabel = "Upload"
+        override val downloadLabel = "Download"
+        override val durationLabel = "Duration"
+        override val quickEnginesTitle = "Connection Mode"
+        override val connectionInfoTitle = "Connection Info"
+        override val testPingBtn = "TEST PING"
+        override val pingTestingLabel = "Testing…"
+        override val pingFailedLabel = "Unreachable"
+        override val pingIdleHint = "Measure real latency to active target"
+        override val refreshIpAction = "Refresh IP"
+        override val openAiDiagnosticsAction = "Network Tools & Diagnostics"
+        override val unknownValue = "Unavailable"
+        override val notSelectedValue = "Auto"
+        override val networkWifiLabel = "Wi-Fi"
+        override val networkCellularLabel = "Mobile Data"
+        override val networkEthernetLabel = "Ethernet"
+        override val networkOfflineLabel = "Offline"
+        override val engineAutoBest = "Smart Auto"
+        override val engineWarpWireGuard = "WARP / WG"
+        override val engineAetherMasque = "Aether Core"
+        override val engineSingBox = "sing-box"
+        override val engineTor = "Tor"
+        override val engineAutoBestSub = "Verified WARP → MASQUE H3/H2"
+        override val engineWarpSub = "WireGuard Noise UDP"
+        override val engineAetherSub = "MASQUE H3 / H2 / Gool"
+        override val engineSingBoxSub = "VLESS, VMess, Trojan, Hy2"
+        override val engineTorSub = "3-hop Onion + MapDNS"
+        override val engineReadyBadge = "Ready"
+        override val engineNeedsProfileBadge = "Import Config"
+        override val youtubeTitle = "CyberMux on YouTube"
+        override val youtubeSubtitle = "@CyberMux • Tutorials, updates & clean-IP guides"
+        override val youtubeSubscribeBtn = "Subscribe"
+        override val youtubeOpenChannelBtn = "Open Channel"
+        override val youtubeDisclaimer = "YouTube subscriptions may be private, so CyberMux never fakes verification."
+        override val subscribeToUnlockBtn = "SUBSCRIBE TO UNLOCK"
+        override val onboardingWelcomeTitle = "Welcome to CyberMux"
+        override val onboardingWelcomeBody = "Fast, lightweight, transparent multi-protocol VPN designed to make internet access simple for everyone. Follow our official YouTube channel @CyberMux for tutorials and updates."
+        override val onboardingConfirmTitle = "Ready to continue?"
+        override val onboardingConfirmBody = "Thanks for visiting @CyberMux on YouTube! Because YouTube keeps private subscriptions hidden from apps, CyberMux uses an honest voluntary confirmation instead of fake checks."
+        override val onboardingContinueBtn = "I've Subscribed — Continue"
+        override val onboardingReopenYoutubeBtn = "Open @CyberMux Again"
+        override val onboardingVoluntaryNote = "Subscription is voluntary and you can revisit @CyberMux anytime in About."
+        override val scannerTitle = "Clean IP Scanner"
+        override val scannerSubtitle = "ISP-aware Cloudflare WARP handshake probing — never ping-only."
+        override val scanStartBtn = "START SCAN"
+        override val scanQuickBtn = "Quick Scan"
+        override val scanDeepBtn = "Deep Scan"
+        override val scanStopBtn = "STOP SCAN"
+        override val tabScanEndpoints = "Scan"
+        override val tabBestEndpoint = "Best"
+        override val tabRecommendedIsp = "For Your ISP"
+        override val tabAllEndpoints = "All"
+        override val tabFavorites = "Favorites"
+        override val tabRecentResults = "Recent"
+        override val tabScanHistory = "History"
+        override val useAndConnectBtn = "Use & Connect"
+        override val badgeVerified = "Verified"
+        override val badgeDegraded = "Degraded"
+        override val badgeUnavailable = "Unavailable"
+        override val badgeUntested = "Untested"
+        override val ispAwareNotice = "Wi-Fi and Mobile Data are evaluated separately using real public ASN/ISP detection. Noise handshake reachability is separated from IP reputation."
+        override val noEndpointsYet = "No verified endpoints yet. Tap START SCAN to run genuine WireGuard Noise handshake checks on your active network."
+        override val packetLossLabel = "Loss"
+        override val qualityScoreLabel = "Score"
+        override val lastScanTimeLabel = "Last scan"
+        override val scanTimeoutLabel = "Probe Timeout (ms)"
+        override val scanConcurrencyLabel = "Max Concurrency"
+        override val cfTitle = "Cloudflare Worker"
+        override val cfSubtitle = "Deploy and manage your own Worker in one tap with least-privilege tokens."
+        override val cfGetTokenBtn = "GET CLOUDFLARE TOKEN"
+        override val cfCreateMyWorkerBtn = "CREATE MY WORKER"
+        override val cfConnectExistingBtn = "Connect Existing Worker"
+        override val cfUpdateWorkerBtn = "Update Worker"
+        override val cfRefreshStatusBtn = "Refresh Status"
+        override val cfPasteTokenBtn = "Paste Token"
+        override val cfTokenGuideTitle = "3-Step Token Setup"
+        override val cfTokenGuideStep1 = "1. Tap GET CLOUDFLARE TOKEN, sign in, and click Create Token."
+        override val cfTokenGuideStep2 = "2. Choose 'Edit Cloudflare Workers' template (Account Settings:Read + Workers Scripts:Edit)."
+        override val cfTokenGuideStep3 = "3. Copy the scoped token, return here, tap Paste Token, and verify."
+        override val cfRequiredPermsLabel = "Minimum scopes: Account Settings:Read • Workers Scripts:Edit (never Global API Key)"
+        override val cfActiveWorkerTitle = "Active Connected Worker"
+        override val cfConnectTokenLabel = "Scoped API Token (Bearer)"
+        override val cfVerifyConnectBtn = "Verify & Connect"
+        override val cfDisconnectBtn = "Disconnect Account"
+        override val cfNoGlobalKeyNotice = "Never enter a Cloudflare Global API Key. Use a Scoped API Token stored locally in Android Keystore."
+        override val cfInfraLimitationNotice = "Technical transparency: Cloudflare Workers run HTTP/HTTPS/WebSocket edge handlers — not raw UDP/IP VPN tunnels. Use WARP, Aether MASQUE, or sing-box for full-device VPN tunneling."
+        override val cfCreateDeployTitle = "Automatic Worker Deployment"
+        override val cfWorkerNameLabel = "Worker Name (auto-generated if blank)"
+        override val cfDeployBtn = "Deploy / Update Worker"
+        override val cfDeployedWorkersTitle = "Your Deployed Workers"
+        override val cfTestHealthBtn = "Test Worker"
+        override val cfDeleteBtn = "Delete"
+        override val cfConfirmDeleteHint = "Type the Worker name to confirm permanent deletion:"
+        override val cfErrorDiagnosticsTitle = "Cloudflare Error Diagnostics (1101 / 1102 / 1027 / 1016 / 52x)"
+        override val cfAnalyzeErrorBtn = "Analyze Code"
+        override val aetherTitle = "Aether Core"
+        override val aetherSubtitle = "Official Aether Core v2.5.0 (MASQUE H3/H2, WARP, Gool, MiM)."
+        override val aetherProtocolLabel = "Transport Mode"
+        override val aetherScanModeLabel = "Edge Scan Mode"
+        override val aetherFragmentLabel = "TLS ClientHello Fragmentation (HTTP/2 DPI Bypass)"
+        override val aetherNat64Label = "NAT64 Exit Region (Gool)"
+        override val aetherExitFilterLabel = "Exit Country Filter (e.g. !IR,RU or DE,NL)"
+        override val aetherConnectBtn = "Connect Aether"
+        override val aetherImportProfileBtn = "Import"
+        override val aetherAddProfileTitle = "Add or Import Profile"
+        override val aetherTestBtn = "Test"
+        override val aetherProfilesTitle = "Saved Profiles"
+        override val aetherEngineLogsTitle = "Engine Diagnostics"
+        override val aetherHonestNotice = "Aether Core (GNU AGPLv3) tunnels Cloudflare WARP via MASQUE HTTP/3, HTTP/2 (TCP/443 with TLS fragmentation), WireGuard, Gool, or MiM."
+        override val singboxTitle = "Connection Profiles"
+        override val singboxSubtitle = "Import, validate (sing-box v1.14.11 & WireGuard), backup, and manage profiles."
+        override val singboxImportHeader = "Import Configuration"
+        override val singboxClipboardBtn = "Clipboard"
+        override val singboxImportFileBtn = "Import File"
+        override val singboxImportQrBtn = "QR Image"
+        override val singboxPasteBtn = "Paste Text"
+        override val singboxSavedProfilesTitle = "Saved Profiles"
+        override val singboxActiveBadge = "Active"
+        override val singboxPreviewTitle = "Validated Preview"
+        override val singboxNoProfiles = "No saved profiles yet. Import from Clipboard, JSON/CONF File, QR Image, or Paste vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, WireGuard .conf, or sing-box JSON."
+        override val singboxSetActiveBtn = "Select"
+        override val profilesBackupBtn = "Backup"
+        override val profilesRestoreBtn = "Restore"
+        override val profilesShareBtn = "Share"
+        override val profilesFilterAll = "All"
+        override val profilesDuplicateWarning = "Identical profile already exists"
+        override val warpWgTitle = "WARP & WireGuard"
+        override val warpWgSubtitle = "Direct Noise_IKpsk2 WARP enrollment, MTU, and WireGuard .conf profiles."
+        override val warpMtuLabel = "Tunnel MTU (1200–1480)"
+        override val warpResetKeysBtn = "Reset Cached WARP Identity"
+        override val torTitle = "Tor Network"
+        override val torSubtitle = "Guardian Project tor-android 0.4.9.5 with MapDNS zero-leak routing."
+        override val torStartBtn = "Start Tor"
+        override val torStopBtn = "Stop Tor"
+        override val torNewIdentityBtn = "New Identity"
+        override val torCheckExitIpBtn = "Verify Exit IP"
+        override val torBootstrapLabel = "Bootstrap Progress"
+        override val torModeVpnLabel = "Full-Device VPN (TCP + MapDNS)"
+        override val torModeProxyLabel = "Local SOCKS5 Proxy Only (127.0.0.1)"
+        override val torCircuitsTitle = "Active Circuits"
+        override val torLimitationsWarning = "Honest Tor disclosure: Tor routes traffic through 3 encrypted relays, so speeds are slower than WARP. Exit IPs rotate dynamically (never fixed), raw UDP is unsupported, and some services or AI platforms may block Tor exits."
+        override val aiTitle = "Network Tools & Diagnostics"
+        override val aiSubtitle = "IP info, IPv4/IPv6 dual-stack, DNS/DoH leak check, stability, and AI reachability."
+        override val aiRunAllTestsBtn = "Test AI & HTTPS Services"
+        override val aiOpenServiceBtn = "Open"
+        override val aiHonestDisclaimer = "Diagnostics perform real DNS, DoH, TLS, and HTTPS reachability checks without sending user prompts, API keys, or personal data."
+        override val aiDnsLabel = "DNS"
+        override val aiHttpsLabel = "HTTPS"
+        override val diagRunFullSuiteBtn = "Run Full Network Diagnostics"
+        override val diagDualStackTitle = "IPv4 / IPv6 Dual-Stack Check"
+        override val diagDnsLeakTitle = "DNS & DoH Leak Diagnostics"
+        override val diagStabilityTitle = "Connection Stability & Jitter"
+        override val diagIpIntelTitle = "Public IP & Reputation Intelligence"
+        override val diagAiSectionTitle = "AI & HTTPS Service Reachability"
+        override val adminTitle = "Owner Admin Console"
+        override val adminSubtitle = "Server-side authenticated via Cloudflare Worker — zero secrets in APK."
+        override val adminWorkerUrlLabel = "Admin Worker Base URL"
+        override val adminAccessCodeLabel = "Owner Bootstrap / Access Code"
+        override val adminSignInBtn = "Authenticate with Server"
+        override val adminSignOutBtn = "Sign Out"
+        override val adminSecurityNotice = "No admin password is stored inside the APK. Authentication is verified strictly server-side."
+        override val adminMaintenanceMode = "Maintenance Mode"
+        override val adminFeatureFlags = "Remote Feature Flags"
+        override val adminAuditLogs = "Security Audit Logs"
+        override val adminProtocolAvailability = "Protocol Availability"
+        override val settingsTitle = "Settings"
+        override val settingsSectionGeneral = "General"
+        override val settingsSectionEngines = "VPN Engines"
+        override val settingsSectionAdvanced = "Advanced Network"
+        override val settingsSectionApplication = "Application"
+        override val settingsLanguage = "Language"
+        override val settingsTheme = "Theme"
+        override val settingsThemeSystem = "System"
+        override val settingsThemeDark = "Dark (Black & Orange)"
+        override val settingsThemeLight = "Light (White & Green)"
+        override val settingsDynamicColor = "Material You Dynamic Color"
+        override val settingsAutoReconnect = "Automatic Reconnect"
+        override val settingsAutoConnectLaunch = "Connect Automatically on Launch"
+        override val settingsAutoScanNetwork = "Refresh Network on Wi-Fi / Mobile Switch"
+        override val settingsConnectionTimeout = "Connection Timeout"
+        override val settingsIpv6 = "IPv6 Tunnel Routing"
+        override val settingsDns = "DNS Configuration"
+        override val settingsSplitTunnel = "Split Tunneling"
+        override val settingsKillSwitch = "System Kill Switch (Always-On VPN)"
+        override val settingsKillSwitchAction = "Open Android VPN Settings"
+        override val settingsNotifications = "Status Notifications"
+        override val settingsPrivacyLogs = "Privacy-Safe Minimal Logging"
+        override val settingsClearCache = "Clear Scan & Temp Cache"
+        override val settingsResetPreferences = "Reset Preferences"
+        override val settingsClearSecrets = "Wipe Encrypted Vault"
+        override val settingsCheckUpdates = "Check for Updates"
+        override val settingsAbout = "About CyberMux"
+        override val settingsLicenses = "Open-Source Licenses"
+        override val settingsVersionTapHint = "Version"
+        override val helpTitle = "Help & User Guide"
+        override val helpSubtitle = "Beginner-friendly setup, troubleshooting, and protocol guides."
+        override val helpTroubleshootTitle = "Connection Troubleshooting"
+        override val helpEnginesTitle = "Understanding VPN Engines"
+        override val helpProfilesTitle = "Importing Profiles (sing-box & WireGuard)"
+        override val helpCloudflareTitle = "Setting Up Your Cloudflare Worker"
+        override val helpFaqTitle = "Frequently Asked Questions"
+        override val aboutTitle = "About CyberMux"
+        override val aboutSubtitle = "Lightweight, transparent multi-protocol VPN for Android."
+        override val aboutDeveloperTitle = "Built by CyberMux"
+        override val aboutDeveloperBody = "Designed to make secure, reliable internet access simple for everyone — without fake metrics, hidden trackers, or bloated interfaces."
+        override val aboutPrivacyTitle = "Privacy & Security"
+        override val aboutPrivacyBody = "Zero telemetry or analytics. Credentials stay encrypted on-device in Android Keystore, secrets are automatically redacted from logs, and all native engines are SHA-256 verified."
+        override val aboutCommunityTitle = "Official Channels & Support"
+        override val aboutTelegramTitle = "CyberMux on Telegram"
+        override val aboutTelegramSubtitle = "@Cyber_Mux • Community, configs & release announcements"
+        override val aboutOpenTelegramBtn = "Open Telegram"
+        override val retryAction = "Retry"
+        override val cancelAction = "Cancel"
+        override val saveAction = "Save"
+        override val editAction = "Edit"
+        override val deleteAction = "Delete"
+        override val closeAction = "Close"
+        override val copyAction = "Copy"
+        override val connectAction = "Connect"
+        override val loadingLabel = "Loading…"
+    }
 
-    val persian = CyberStrings(
-        language = AppLanguage.PERSIAN,
-        appName = "سایبرماکس",
-        tagline = "دسترسی ساده و شفاف به اینترنت آزاد",
-        navHome = "خانه",
-        navCleanIp = "آی‌پی تمیز",
-        navCloudflare = "کلادفلر",
-        navAether = "اتر",
-        navTor = "تور",
-        navSettings = "تنظیمات",
-        navAbout = "درباره",
-        navAiCheck = "عیب‌یابی",
-        navAdmin = "مدیریت",
-        statusDisconnected = "قطع است",
-        statusConnecting = "در حال اتصال…",
-        statusConnected = "متصل شد",
-        statusReconnecting = "تلاش مجدد…",
-        statusError = "خطا در اتصال",
-        tapToConnect = "اتصال",
-        tapToDisconnect = "قطع اتصال",
-        connectingLabel = "در حال برقراری تونل",
-        engineMethodLabel = "موتور فعال",
-        publicIpLabel = "آی‌پی عمومی",
-        countryLabel = "کشور",
-        ispLabel = "اپراتور / ASN",
-        endpointLabel = "نقطه اتصال",
-        scannedIpCompactLabel = "آی‌پی تمیز",
-        latencyLabel = "پینگ",
-        uploadLabel = "آپلود",
-        downloadLabel = "دانلود",
-        durationLabel = "مدت اتصال",
-        quickEnginesTitle = "موتورهای VPN",
-        connectionInfoTitle = "اطلاعات اتصال",
-        testPingBtn = "تست پینگ",
-        pingTestingLabel = "در حال تست…",
-        pingFailedLabel = "ناموفق",
-        pingIdleHint = "اندازه‌گیری واقعی تأخیر نقطه اتصال انتخاب‌شده",
-        refreshIpAction = "بروزرسانی آی‌پی",
-        openAiDiagnosticsAction = "عیب‌یابی اتصال و هوش مصنوعی",
-        unknownValue = "نامشخص",
-        notSelectedValue = "خودکار",
-        networkWifiLabel = "وای‌فای",
-        networkCellularLabel = "داده همراه",
-        networkEthernetLabel = "اترنت",
-        networkOfflineLabel = "آفلاین",
-        engineAutoBest = "بهترین خودکار",
-        engineWarpWireGuard = "وارپ / وایرگارد",
-        engineAetherMasque = "هسته اتر",
-        engineSingBox = "سینگ‌باکس",
-        engineTor = "تور",
-        engineAutoBestSub = "انتخاب هوشمند وارپ / اتر",
-        engineWarpSub = "وایرگارد Noise UDP",
-        engineAetherSub = "MASQUE H3 / H2 / Gool",
-        engineSingBoxSub = "VLESS، VMess، Trojan، Hy2",
-        engineTorSub = "مسیریابی سه‌لایه پیازی",
-        engineReadyBadge = "آماده",
-        engineNeedsProfileBadge = "افزودن کانفیگ",
-        youtubeTitle = "کانال یوتیوب سایبرماکس",
-        youtubeSubtitle = "@CyberMux • آموزش‌ها، بروزرسانی‌ها و راهنمای آی‌پی تمیز",
-        youtubeSubscribeBtn = "سابسکرایب",
-        youtubeOpenChannelBtn = "باز کردن کانال",
-        youtubeDisclaimer = "اشتراک یوتیوب ممکن است خصوصی باشد؛ سایبرماکس هرگز تأیید جعلی انجام نمی‌دهد.",
-        subscribeToUnlockBtn = "سابسکرایب برای باز کردن",
-        onboardingWelcomeTitle = "به سایبرماکس خوش آمدید",
-        onboardingWelcomeBody = "یک VPN سبک، سریع و شفاف چندپروتکلی برای دسترسی آسان همه به اینترنت آزاد. برای آموزش‌ها و نسخه‌های جدید کانال رسمی یوتیوب @CyberMux را دنبال کنید.",
-        onboardingConfirmTitle = "آماده ورود هستید؟",
-        onboardingConfirmBody = "سپاس از همراهی شما با کانال @CyberMux! از آنجا که یوتیوب اشتراک‌های خصوصی را به برنامه‌ها نمایش نمی‌دهد، سایبرماکس بدون تأیید جعلی و به صورت داوطلبانه ادامه می‌دهد.",
-        onboardingContinueBtn = "سابسکرایب کردم — ادامه",
-        onboardingReopenYoutubeBtn = "باز کردن مجدد @CyberMux",
-        onboardingVoluntaryNote = "حمایت از کانال اختیاری است و هر زمان می‌توانید از بخش درباره به آن دسترسی داشته باشید.",
-        scannerTitle = "اسکنر آی‌پی تمیز",
-        scannerSubtitle = "تست واقعی هندشیک WARP متناسب با اپراتور فعلی شما — نه پینگ ساده.",
-        scanStartBtn = "شروع اسکن",
-        scanQuickBtn = "اسکن سریع",
-        scanDeepBtn = "اسکن عمیق",
-        scanStopBtn = "توقف اسکن",
-        tabScanEndpoints = "اسکن",
-        tabBestEndpoint = "بهترین",
-        tabRecommendedIsp = "پیشنهادی اپراتور",
-        tabAllEndpoints = "همه",
-        tabFavorites = "علاقه‌مندی",
-        tabRecentResults = "اخیر",
-        tabScanHistory = "تاریخچه",
-        useAndConnectBtn = "انتخاب و اتصال",
-        badgeVerified = "تأییدشده",
-        badgeDegraded = "ناپایدار",
-        badgeUnavailable = "در دسترس نیست",
-        badgeUntested = "تست‌نشده",
-        ispAwareNotice = "شبکه وای‌فای و داده همراه جداگانه با بررسی واقعی ASN/ISP شناسایی می‌شوند و اپراتور سیم‌کارت به اشتباه جایگزین اینترنت فعال نمی‌شود.",
-        noEndpointsYet = "هنوز آی‌پی تأییدشده‌ای ثبت نشده است. برای تست واقعی هندشیک روی شبکه فعلی، دکمه شروع اسکن را بزنید.",
-        packetLossLabel = "پکت‌لاس",
-        qualityScoreLabel = "امتیاز",
-        lastScanTimeLabel = "آخرین اسکن",
-        scanTimeoutLabel = "مهلت زمانی تست (میلی‌ثانیه)",
-        scanConcurrencyLabel = "تعداد تست هم‌زمان",
-        cfTitle = "ورکرهای کلادفلر",
-        cfSubtitle = "مدیریت ورکرهای شخصی با توکن محدود (Scoped API Token).",
-        cfConnectTokenLabel = "توکن API محدود (Bearer)",
-        cfVerifyConnectBtn = "بررسی و اتصال",
-        cfDisconnectBtn = "قطع توکن",
-        cfNoGlobalKeyNotice = "هرگز کلید سراسری کلادفلر (Global API Key) وارد نکنید. فقط از توکن محدود استفاده کنید.",
-        cfInfraLimitationNotice = "شفافیت فنی: ورکرهای کلادفلر توابع HTTP/WebSocket هستند و سرور VPN مبتنی بر UDP خام نیستند.",
-        cfCreateDeployTitle = "انتشار قالب امن ورکر",
-        cfWorkerNameLabel = "نام اسکریپت ورکر",
-        cfDeployBtn = "انتشار / بروزرسانی ورکر",
-        cfDeployedWorkersTitle = "ورکرهای منتشرشده شما",
-        cfTestHealthBtn = "تست سلامت",
-        cfDeleteBtn = "حذف",
-        cfConfirmDeleteHint = "برای تأیید حذف دائمی، نام ورکر را دقیق وارد کنید:",
-        cfErrorDiagnosticsTitle = "عیب‌یابی خطاهای کلادفلر (1101 / 1102 / 1027 / 1016 / 52x)",
-        cfAnalyzeErrorBtn = "تحلیل خطا",
-        aetherTitle = "هسته اتر (Aether Core)",
-        aetherSubtitle = "نسخه رسمی Aether v2.5.0 (MASQUE H3/H2، WARP، Gool، MiM).",
-        aetherProtocolLabel = "حالت انتقال",
-        aetherNat64Label = "منطقه خروج NAT64 (حالت Gool)",
-        aetherExitFilterLabel = "فیلتر کشور خروجی (مثلاً !IR,RU یا DE,NL)",
-        aetherConnectBtn = "اتصال با اتر",
-        aetherImportProfileBtn = "افزودن",
-        aetherAddProfileTitle = "افزودن یا ویرایش پروفایل",
-        aetherTestBtn = "پینگ",
-        aetherProfilesTitle = "پروفایل‌های ذخیره‌شده",
-        aetherEngineLogsTitle = "گزارش وضعیت موتور",
-        aetherHonestNotice = "هسته Aether (تحت مجوز AGPL-3.0) ترافیک وارپ را از طریق MASQUE HTTP/3، HTTP/2، WireGuard، Gool یا MiM تونل می‌کند.",
-        singboxTitle = "کانفیگ‌های sing-box",
-        singboxSubtitle = "وارد کردن، اعتبارسنجی (نسخه v1.14.11)، پیش‌نمایش و مدیریت پروفایل‌ها.",
-        singboxImportHeader = "وارد کردن کانفیگ",
-        singboxClipboardBtn = "کلیپ‌بورد",
-        singboxImportFileBtn = "فایل JSON",
-        singboxImportQrBtn = "تصویر QR",
-        singboxPasteBtn = "چسباندن متن",
-        singboxSavedProfilesTitle = "پروفایل‌های ذخیره‌شده",
-        singboxActiveBadge = "فعال",
-        singboxPreviewTitle = "پیش‌نمایش تأییدشده",
-        singboxNoProfiles = "هنوز پروفایل sing-box ذخیره نشده است. از کلیپ‌بورد، فایل JSON، تصویر QR یا متن لینک‌های vless://، vmess://، trojan://، ss://، hysteria2://، tuic:// وارد کنید.",
-        singboxSetActiveBtn = "انتخاب",
-        warpWgTitle = "وارپ و وایرگارد",
-        warpWgSubtitle = "ثبت مستقیم WARP، تنظیم MTU و پروفایل‌های WireGuard (.conf).",
-        warpMtuLabel = "مقدار MTU تونل (۱۲۰۰ تا ۱۴۸۰)",
-        warpResetKeysBtn = "بازنشانی کلیدهای ذخیره‌شده وارپ",
-        torTitle = "شبکه تور (Tor)",
-        torSubtitle = "مجهز به نسخه رسمی Guardian Project tor-android 0.4.9.5.",
-        torStartBtn = "شروع تور",
-        torStopBtn = "توقف تور",
-        torNewIdentityBtn = "هویت جدید",
-        torCheckExitIpBtn = "بررسی آی‌پی خروجی",
-        torBootstrapLabel = "پیشرفت راه‌اندازی",
-        torModeVpnLabel = "حالت VPN کل دستگاه (TCP + DNS تور)",
-        torModeProxyLabel = "فقط پراکسی محلی SOCKS5",
-        torCircuitsTitle = "مدارهای فعال",
-        torLimitationsWarning = "یادآوری شفاف: تور ترافیک را از ۳ گره رمزنگاری‌شده عبور می‌دهد، بنابراین سرعت کمتر از وارپ است. آی‌پی خروجی ثابت نیست و تغییر می‌کند، UDP خام پشتیبانی نمی‌شود و برخی سرویس‌ها ممکن است آی‌پی تور را محدود کنند.",
-        aiTitle = "عیب‌یابی اتصال",
-        aiSubtitle = "تست واقعی DNS، هندشیک TLS و دسترس‌پذیری HTTPS.",
-        aiRunAllTestsBtn = "اجرای همه تست‌ها",
-        aiOpenServiceBtn = "باز کردن",
-        aiHonestDisclaimer = "این تست فقط دسترس‌پذیری DNS و HTTPS را بررسی می‌کند و هیچ پیام یا کلید API ارسال نمی‌کند.",
-        aiDnsLabel = "دی‌ان‌اس",
-        aiHttpsLabel = "HTTPS",
-        adminTitle = "پنل مدیریت مالک",
-        adminSubtitle = "احراز هویت سمت سرور — بدون هیچ رمز ذخیره‌شده در فایل APK.",
-        adminWorkerUrlLabel = "آدرس ورکر مدیریت",
-        adminAccessCodeLabel = "کد دسترسی مالک",
-        adminSignInBtn = "احراز هویت با سرور",
-        adminSignOutBtn = "خروج از مدیریت",
-        adminSecurityNotice = "هیچ رمز مدیریتی داخل برنامه ذخیره نشده است و بررسی کاملاً سمت سرور انجام می‌شود.",
-        adminMaintenanceMode = "حالت تعمیر و نگهداری",
-        adminFeatureFlags = "پرچم‌های قابلیت",
-        adminAuditLogs = "گزارش‌های امنیتی",
-        adminProtocolAvailability = "دسترس‌پذیری پروتکل‌ها",
-        settingsTitle = "تنظیمات",
-        settingsSectionGeneral = "عمومی",
-        settingsSectionEngines = "موتورهای VPN",
-        settingsSectionAdvanced = "شبکه پیشرفته",
-        settingsSectionApplication = "برنامه",
-        settingsLanguage = "زبان برنامه",
-        settingsTheme = "پوسته ظاهری",
-        settingsThemeSystem = "پیش‌فرض سیستم",
-        settingsThemeDark = "تیره (مشکی و نارنجی)",
-        settingsThemeLight = "روشن (سفید و سبز پاستلی)",
-        settingsDynamicColor = "رنگ پویا (Material You)",
-        settingsAutoReconnect = "اتصال مجدد خودکار",
-        settingsAutoConnectLaunch = "اتصال خودکار هنگام باز شدن برنامه",
-        settingsAutoScanNetwork = "بروزرسانی خودکار با تغییر وای‌فای / داده همراه",
-        settingsIpv6 = "مسیریابی IPv6",
-        settingsDns = "تنظیمات DNS",
-        settingsSplitTunnel = "تونل هوشمند برنامه‌ها",
-        settingsKillSwitch = "کیل‌سوئیچ سیستمی (Always-On VPN)",
-        settingsKillSwitchAction = "باز کردن تنظیمات VPN اندروید",
-        settingsNotifications = "اعلان وضعیت اتصال",
-        settingsPrivacyLogs = "حداقل ثبت گزارش (حریم خصوصی)",
-        settingsClearCache = "پاک‌سازی حافظه پنهان اسکن",
-        settingsResetPreferences = "بازنشانی تنظیمات",
-        settingsClearSecrets = "پاک‌سازی گاوصندوق رمزنگاری‌شده",
-        settingsCheckUpdates = "بررسی بروزرسانی",
-        settingsAbout = "درباره سایبرماکس",
-        settingsLicenses = "مجوزهای متن‌باز",
-        settingsVersionTapHint = "نسخه",
-        aboutTitle = "درباره سایبرماکس",
-        aboutSubtitle = "پلتفرم سبک، شفاف و چندپروتکلی VPN برای اندروید.",
-        aboutDeveloperTitle = "توسعه‌یافته توسط CyberMux",
-        aboutDeveloperBody = "طراحی‌شده برای ساده‌سازی دسترسی ایمن و پایدار به اینترنت آزاد برای همه — بدون آمار جعلی، ردیاب پنهان یا رابط شلوغ.",
-        aboutPrivacyTitle = "حریم خصوصی و امنیت",
-        aboutPrivacyBody = "بدون هیچ ردیابی یا تله‌متری. کلیدها با Android Keystore روی دستگاه رمزنگاری می‌شوند، اطلاعات حساس از لاگ‌ها حذف می‌شوند و تمام موتورهای بومی با SHA-256 تأیید شده‌اند.",
-        aboutCommunityTitle = "کانال‌های رسمی و پشتیبانی",
-        aboutTelegramTitle = "کانال تلگرام سایبرماکس",
-        aboutTelegramSubtitle = "@Cyber_Mux • اطلاع‌رسانی نسخه‌ها، کانفیگ‌ها و پشتیبانی",
-        aboutOpenTelegramBtn = "باز کردن تلگرام",
-        retryAction = "تلاش مجدد",
-        cancelAction = "انصراف",
-        saveAction = "ذخیره",
-        editAction = "ویرایش",
-        deleteAction = "حذف",
-        closeAction = "بستن",
-        copyAction = "کپی",
-        connectAction = "اتصال",
-        loadingLabel = "در حال بارگذاری…"
-    )
+    val persian: CyberStrings = object : CyberStrings {
+        override val language = AppLanguage.PERSIAN
+        override val appName = "سایبرماکس"
+        override val tagline = "دسترسی ساده و شفاف به اینترنت آزاد"
+        override val navHome = "خانه"
+        override val navProfiles = "پروفایل‌ها"
+        override val navCleanIp = "آی‌پی تمیز"
+        override val navCloudflare = "کلادفلر"
+        override val navAether = "اتر"
+        override val navTor = "تور"
+        override val navSettings = "تنظیمات"
+        override val navAbout = "درباره"
+        override val navAiCheck = "عیب‌یابی"
+        override val navAdmin = "مدیریت"
+        override val navHelp = "راهنما"
+        override val drawerMenuDesc = "باز کردن منوی ناوبری"
+        override val drawerSectionMain = "اصلی"
+        override val drawerSectionEngines = "موتورهای VPN"
+        override val drawerSectionTools = "ابزارهای شبکه"
+        override val drawerSectionCloudflare = "کلادفلر"
+        override val drawerSectionApp = "برنامه"
+        override val drawerConnectionProfiles = "پروفایل‌های اتصال"
+        override val drawerPingTest = "تست پینگ"
+        override val drawerIpInfo = "اطلاعات آی‌پی"
+        override val drawerDnsSettings = "تنظیمات DNS"
+        override val drawerDiagnostics = "عیب‌یابی اتصال"
+        override val drawerMyWorker = "ورکر کلادفلر من"
+        override val drawerCreateWorker = "ساخت ورکر"
+        override val drawerWorkerStatus = "وضعیت ورکر"
+        override val drawerManageWorker = "مدیریت ورکر"
+        override val drawerAppearance = "ظاهر و پوسته"
+        override val drawerLanguage = "زبان برنامه"
+        override val drawerHelpGuide = "راهنما و آموزش"
+        override val statusDisconnected = "قطع است"
+        override val statusConnecting = "در حال اتصال…"
+        override val statusConnected = "متصل شد"
+        override val statusReconnecting = "تلاش مجدد…"
+        override val statusError = "خطا در اتصال"
+        override val tapToConnect = "اتصال"
+        override val tapToDisconnect = "قطع اتصال"
+        override val connectingLabel = "در حال برقراری تونل"
+        override val healthExcellent = "عالی"
+        override val healthGood = "خوب"
+        override val healthDegraded = "ناپایدار"
+        override val verifiedTrafficBadge = "ترافیک تأیید شد"
+        override val engineMethodLabel = "موتور فعال"
+        override val publicIpLabel = "آی‌پی عمومی"
+        override val countryLabel = "کشور"
+        override val ispLabel = "اپراتور / ASN"
+        override val endpointLabel = "نقطه اتصال"
+        override val scannedIpCompactLabel = "آی‌پی تمیز"
+        override val activeProfileLabel = "پروفایل فعال"
+        override val latencyLabel = "پینگ"
+        override val uploadLabel = "آپلود"
+        override val downloadLabel = "دانلود"
+        override val durationLabel = "مدت اتصال"
+        override val quickEnginesTitle = "روش اتصال"
+        override val connectionInfoTitle = "اطلاعات اتصال"
+        override val testPingBtn = "تست پینگ"
+        override val pingTestingLabel = "در حال تست…"
+        override val pingFailedLabel = "ناموفق"
+        override val pingIdleHint = "اندازه‌گیری واقعی تأخیر نقطه اتصال فعال"
+        override val refreshIpAction = "بروزرسانی آی‌پی"
+        override val openAiDiagnosticsAction = "ابزارهای شبکه و عیب‌یابی"
+        override val unknownValue = "نامشخص"
+        override val notSelectedValue = "خودکار"
+        override val networkWifiLabel = "وای‌فای"
+        override val networkCellularLabel = "داده همراه"
+        override val networkEthernetLabel = "اترنت"
+        override val networkOfflineLabel = "آفلاین"
+        override val engineAutoBest = "اتصال هوشمند"
+        override val engineWarpWireGuard = "وارپ / وایرگارد"
+        override val engineAetherMasque = "هسته اتر"
+        override val engineSingBox = "سینگ‌باکس"
+        override val engineTor = "تور"
+        override val engineAutoBestSub = "انتخاب هوشمند وارپ → MASQUE H3/H2"
+        override val engineWarpSub = "وایرگارد Noise UDP"
+        override val engineAetherSub = "MASQUE H3 / H2 / Gool"
+        override val engineSingBoxSub = "VLESS، VMess، Trojan، Hy2"
+        override val engineTorSub = "مسیریابی پیازی + MapDNS"
+        override val engineReadyBadge = "آماده"
+        override val engineNeedsProfileBadge = "افزودن کانفیگ"
+        override val youtubeTitle = "کانال یوتیوب سایبرماکس"
+        override val youtubeSubtitle = "@CyberMux • آموزش‌ها، بروزرسانی‌ها و راهنمای آی‌پی تمیز"
+        override val youtubeSubscribeBtn = "سابسکرایب"
+        override val youtubeOpenChannelBtn = "باز کردن کانال"
+        override val youtubeDisclaimer = "اشتراک یوتیوب ممکن است خصوصی باشد؛ سایبرماکس هرگز تأیید جعلی انجام نمی‌دهد."
+        override val subscribeToUnlockBtn = "سابسکرایب برای باز کردن"
+        override val onboardingWelcomeTitle = "به سایبرماکس خوش آمدید"
+        override val onboardingWelcomeBody = "یک VPN سبک، سریع و شفاف چندپروتکلی برای دسترسی آسان همه به اینترنت آزاد. برای آموزش‌ها و نسخه‌های جدید کانال رسمی یوتیوب @CyberMux را دنبال کنید."
+        override val onboardingConfirmTitle = "آماده ورود هستید؟"
+        override val onboardingConfirmBody = "سپاس از همراهی شما با کانال @CyberMux! از آنجا که یوتیوب اشتراک‌های خصوصی را به برنامه‌ها نمایش نمی‌دهد، سایبرماکس بدون تأیید جعلی و به صورت داوطلبانه ادامه می‌دهد."
+        override val onboardingContinueBtn = "سابسکرایب کردم — ادامه"
+        override val onboardingReopenYoutubeBtn = "باز کردن مجدد @CyberMux"
+        override val onboardingVoluntaryNote = "حمایت از کانال اختیاری است و هر زمان می‌توانید از بخش درباره به آن دسترسی داشته باشید."
+        override val scannerTitle = "اسکنر آی‌پی تمیز"
+        override val scannerSubtitle = "تست واقعی هندشیک WARP متناسب با اپراتور فعلی شما — نه پینگ ساده."
+        override val scanStartBtn = "شروع اسکن"
+        override val scanQuickBtn = "اسکن سریع"
+        override val scanDeepBtn = "اسکن عمیق"
+        override val scanStopBtn = "توقف اسکن"
+        override val tabScanEndpoints = "اسکن"
+        override val tabBestEndpoint = "بهترین"
+        override val tabRecommendedIsp = "پیشنهادی اپراتور"
+        override val tabAllEndpoints = "همه"
+        override val tabFavorites = "علاقه‌مندی"
+        override val tabRecentResults = "اخیر"
+        override val tabScanHistory = "تاریخچه"
+        override val useAndConnectBtn = "انتخاب و اتصال"
+        override val badgeVerified = "تأییدشده"
+        override val badgeDegraded = "ناپایدار"
+        override val badgeUnavailable = "در دسترس نیست"
+        override val badgeUntested = "تست‌نشده"
+        override val ispAwareNotice = "وای‌فای و داده همراه جداگانه با ASN/ISP واقعی بررسی می‌شوند. دسترس‌پذیری هندشیک Noise جدا از اعتبار آی‌پی گزارش می‌شود."
+        override val noEndpointsYet = "هنوز آی‌پی تأییدشده‌ای ثبت نشده است. برای تست واقعی هندشیک روی شبکه فعلی، دکمه شروع اسکن را بزنید."
+        override val packetLossLabel = "پکت‌لاس"
+        override val qualityScoreLabel = "امتیاز"
+        override val lastScanTimeLabel = "آخرین اسکن"
+        override val scanTimeoutLabel = "مهلت زمانی تست (میلی‌ثانیه)"
+        override val scanConcurrencyLabel = "تعداد تست هم‌زمان"
+        override val cfTitle = "ورکر کلادفلر"
+        override val cfSubtitle = "ساخت و مدیریت خودکار ورکر شخصی با توکن محدود در یک لمس."
+        override val cfGetTokenBtn = "دریافت توکن کلادفلر"
+        override val cfCreateMyWorkerBtn = "ساخت ورکر من"
+        override val cfConnectExistingBtn = "اتصال به ورکر موجود"
+        override val cfUpdateWorkerBtn = "بروزرسانی ورکر"
+        override val cfRefreshStatusBtn = "بروزرسانی وضعیت"
+        override val cfPasteTokenBtn = "چسباندن توکن"
+        override val cfTokenGuideTitle = "راهنمای ۳ مرحله‌ای دریافت توکن"
+        override val cfTokenGuideStep1 = "۱. دکمه دریافت توکن کلادفلر را بزنید، وارد حساب شوید و Create Token را انتخاب کنید."
+        override val cfTokenGuideStep2 = "۲. قالب Edit Cloudflare Workers را انتخاب کنید (دسترسی Account Settings:Read و Workers Scripts:Edit)."
+        override val cfTokenGuideStep3 = "۳. توکن ساخته‌شده را کپی کنید، به برنامه برگردید و دکمه چسباندن توکن و بررسی را بزنید."
+        override val cfRequiredPermsLabel = "حداقل دسترسی: Account Settings:Read • Workers Scripts:Edit (هرگز Global API Key ندهید)"
+        override val cfActiveWorkerTitle = "ورکر فعال متصل"
+        override val cfConnectTokenLabel = "توکن API محدود (Bearer)"
+        override val cfVerifyConnectBtn = "بررسی و اتصال"
+        override val cfDisconnectBtn = "قطع حساب کلادفلر"
+        override val cfNoGlobalKeyNotice = "هرگز کلید سراسری کلادفلر (Global API Key) وارد نکنید. توکن شما به‌صورت رمزنگاری‌شده در Android Keystore ذخیره می‌شود."
+        override val cfInfraLimitationNotice = "شفافیت فنی: ورکر کلادفلر یک سرویس HTTP/HTTPS/WebSocket است و سرور VPN مبتنی بر UDP خام نیست. برای تونل کامل VPN از وارپ، هسته اتر یا sing-box استفاده کنید."
+        override val cfCreateDeployTitle = "ساخت و انتشار خودکار ورکر"
+        override val cfWorkerNameLabel = "نام ورکر (در صورت خالی بودن خودکار ساخته می‌شود)"
+        override val cfDeployBtn = "انتشار / بروزرسانی ورکر"
+        override val cfDeployedWorkersTitle = "ورکرهای منتشرشده شما"
+        override val cfTestHealthBtn = "تست ورکر"
+        override val cfDeleteBtn = "حذف"
+        override val cfConfirmDeleteHint = "برای تأیید حذف دائمی، نام ورکر را دقیق وارد کنید:"
+        override val cfErrorDiagnosticsTitle = "عیب‌یابی خطاهای کلادفلر (1101 / 1102 / 1027 / 1016 / 52x)"
+        override val cfAnalyzeErrorBtn = "تحلیل خطا"
+        override val aetherTitle = "هسته اتر (Aether Core)"
+        override val aetherSubtitle = "نسخه رسمی Aether v2.5.0 (MASQUE H3/H2، WARP، Gool، MiM)."
+        override val aetherProtocolLabel = "حالت انتقال"
+        override val aetherScanModeLabel = "حالت اسکن لبه"
+        override val aetherFragmentLabel = "تکه‌تکه‌سازی TLS ClientHello (مقاوم در برابر فیلترینگ HTTP/2)"
+        override val aetherNat64Label = "منطقه خروج NAT64 (حالت Gool)"
+        override val aetherExitFilterLabel = "فیلتر کشور خروجی (مثلاً !IR,RU یا DE,NL)"
+        override val aetherConnectBtn = "اتصال با اتر"
+        override val aetherImportProfileBtn = "افزودن"
+        override val aetherAddProfileTitle = "افزودن یا ویرایش پروفایل"
+        override val aetherTestBtn = "تست"
+        override val aetherProfilesTitle = "پروفایل‌های ذخیره‌شده"
+        override val aetherEngineLogsTitle = "گزارش وضعیت موتور"
+        override val aetherHonestNotice = "هسته Aether (تحت مجوز AGPL-3.0) ترافیک وارپ را از طریق MASQUE HTTP/3، HTTP/2 (با تکه‌تکه‌سازی TLS)، WireGuard، Gool یا MiM تونل می‌کند."
+        override val singboxTitle = "پروفایل‌های اتصال"
+        override val singboxSubtitle = "وارد کردن، اعتبارسنجی (sing-box v1.14.11 و WireGuard)، پشتیبان‌گیری و مدیریت."
+        override val singboxImportHeader = "وارد کردن کانفیگ"
+        override val singboxClipboardBtn = "کلیپ‌بورد"
+        override val singboxImportFileBtn = "فایل کانفیگ"
+        override val singboxImportQrBtn = "تصویر QR"
+        override val singboxPasteBtn = "چسباندن متن"
+        override val singboxSavedProfilesTitle = "پروفایل‌های ذخیره‌شده"
+        override val singboxActiveBadge = "فعال"
+        override val singboxPreviewTitle = "پیش‌نمایش تأییدشده"
+        override val singboxNoProfiles = "هنوز پروفایلی ذخیره نشده است. از کلیپ‌بورد، فایل JSON/CONF، تصویر QR یا متن لینک‌های vless://، vmess://، trojan://، ss://، hysteria2://، tuic:// یا WireGuard وارد کنید."
+        override val singboxSetActiveBtn = "انتخاب"
+        override val profilesBackupBtn = "پشتیبان‌گیری"
+        override val profilesRestoreBtn = "بازیابی"
+        override val profilesShareBtn = "اشتراک"
+        override val profilesFilterAll = "همه"
+        override val profilesDuplicateWarning = "این پروفایل قبلاً ذخیره شده است"
+        override val warpWgTitle = "وارپ و وایرگارد"
+        override val warpWgSubtitle = "ثبت مستقیم WARP، تنظیم MTU و پروفایل‌های WireGuard (.conf)."
+        override val warpMtuLabel = "مقدار MTU تونل (۱۲۰۰ تا ۱۴۸۰)"
+        override val warpResetKeysBtn = "بازنشانی کلیدهای ذخیره‌شده وارپ"
+        override val torTitle = "شبکه تور (Tor)"
+        override val torSubtitle = "نسخه رسمی Guardian Project tor-android 0.4.9.5 با مسیریابی MapDNS بدون نشت."
+        override val torStartBtn = "شروع تور"
+        override val torStopBtn = "توقف تور"
+        override val torNewIdentityBtn = "هویت جدید"
+        override val torCheckExitIpBtn = "بررسی آی‌پی خروجی"
+        override val torBootstrapLabel = "پیشرفت راه‌اندازی"
+        override val torModeVpnLabel = "حالت VPN کل دستگاه (TCP + MapDNS)"
+        override val torModeProxyLabel = "فقط پراکسی محلی SOCKS5"
+        override val torCircuitsTitle = "مدارهای فعال"
+        override val torLimitationsWarning = "یادآوری شفاف: تور ترافیک را از ۳ گره رمزنگاری‌شده عبور می‌دهد، بنابراین سرعت کمتر از وارپ است. آی‌پی خروجی ثابت نیست و تغییر می‌کند، UDP خام پشتیبانی نمی‌شود و برخی سرویس‌ها ممکن است آی‌پی تور را محدود کنند."
+        override val aiTitle = "ابزارهای شبکه و عیب‌یابی"
+        override val aiSubtitle = "اطلاعات آی‌پی، بررسی IPv4/IPv6، تست نشت DNS/DoH، پایداری و سرویس‌های هوش مصنوعی."
+        override val aiRunAllTestsBtn = "تست سرویس‌های هوش مصنوعی و HTTPS"
+        override val aiOpenServiceBtn = "باز کردن"
+        override val aiHonestDisclaimer = "این ابزارها فقط تست واقعی DNS، DoH، TLS و دسترس‌پذیری HTTPS را انجام می‌دهند و هیچ پیام یا کلید API ارسال نمی‌کنند."
+        override val aiDnsLabel = "دی‌ان‌اس"
+        override val aiHttpsLabel = "HTTPS"
+        override val diagRunFullSuiteBtn = "اجرای عیب‌یابی کامل شبکه"
+        override val diagDualStackTitle = "بررسی هم‌زمان IPv4 / IPv6"
+        override val diagDnsLeakTitle = "عیب‌یابی DNS و نشت DoH"
+        override val diagStabilityTitle = "تست پایداری و جیتر اتصال"
+        override val diagIpIntelTitle = "اطلاعات آی‌پی عمومی و اعتبار"
+        override val diagAiSectionTitle = "دسترس‌پذیری سرویس‌های هوش مصنوعی"
+        override val adminTitle = "پنل مدیریت مالک"
+        override val adminSubtitle = "احراز هویت سمت سرور — بدون هیچ رمز ذخیره‌شده در فایل APK."
+        override val adminWorkerUrlLabel = "آدرس ورکر مدیریت"
+        override val adminAccessCodeLabel = "کد دسترسی مالک"
+        override val adminSignInBtn = "احراز هویت با سرور"
+        override val adminSignOutBtn = "خروج از مدیریت"
+        override val adminSecurityNotice = "هیچ رمز مدیریتی داخل برنامه ذخیره نشده است و بررسی کاملاً سمت سرور انجام می‌شود."
+        override val adminMaintenanceMode = "حالت تعمیر و نگهداری"
+        override val adminFeatureFlags = "پرچم‌های قابلیت"
+        override val adminAuditLogs = "گزارش‌های امنیتی"
+        override val adminProtocolAvailability = "دسترس‌پذیری پروتکل‌ها"
+        override val settingsTitle = "تنظیمات"
+        override val settingsSectionGeneral = "عمومی"
+        override val settingsSectionEngines = "موتورهای VPN"
+        override val settingsSectionAdvanced = "شبکه پیشرفته"
+        override val settingsSectionApplication = "برنامه"
+        override val settingsLanguage = "زبان برنامه"
+        override val settingsTheme = "پوسته ظاهری"
+        override val settingsThemeSystem = "پیش‌فرض سیستم"
+        override val settingsThemeDark = "تیره (مشکی و نارنجی)"
+        override val settingsThemeLight = "روشن (سفید و سبز پاستلی)"
+        override val settingsDynamicColor = "رنگ پویا (Material You)"
+        override val settingsAutoReconnect = "اتصال مجدد خودکار"
+        override val settingsAutoConnectLaunch = "اتصال خودکار هنگام باز شدن برنامه"
+        override val settingsAutoScanNetwork = "بروزرسانی خودکار با تغییر وای‌فای / داده همراه"
+        override val settingsConnectionTimeout = "مهلت زمانی اتصال"
+        override val settingsIpv6 = "مسیریابی IPv6"
+        override val settingsDns = "تنظیمات DNS"
+        override val settingsSplitTunnel = "تونل هوشمند برنامه‌ها"
+        override val settingsKillSwitch = "کیل‌سوئیچ سیستمی (Always-On VPN)"
+        override val settingsKillSwitchAction = "باز کردن تنظیمات VPN اندروید"
+        override val settingsNotifications = "اعلان وضعیت اتصال"
+        override val settingsPrivacyLogs = "حداقل ثبت گزارش (حریم خصوصی)"
+        override val settingsClearCache = "پاک‌سازی حافظه پنهان اسکن"
+        override val settingsResetPreferences = "بازنشانی تنظیمات"
+        override val settingsClearSecrets = "پاک‌سازی گاوصندوق رمزنگاری‌شده"
+        override val settingsCheckUpdates = "بررسی بروزرسانی"
+        override val settingsAbout = "درباره سایبرماکس"
+        override val settingsLicenses = "مجوزهای متن‌باز"
+        override val settingsVersionTapHint = "نسخه"
+        override val helpTitle = "راهنما و آموزش کاربری"
+        override val helpSubtitle = "راهنمای ساده شروع، عیب‌یابی، موتورها و ساخت ورکر کلادفلر."
+        override val helpTroubleshootTitle = "عیب‌یابی مشکلات اتصال"
+        override val helpEnginesTitle = "آشنایی با موتورهای VPN"
+        override val helpProfilesTitle = "وارد کردن پروفایل (sing-box و WireGuard)"
+        override val helpCloudflareTitle = "راهنمای ساخت ورکر کلادفلر"
+        override val helpFaqTitle = "سوالات متداول"
+        override val aboutTitle = "درباره سایبرماکس"
+        override val aboutSubtitle = "پلتفرم سبک، شفاف و چندپروتکلی VPN برای اندروید."
+        override val aboutDeveloperTitle = "توسعه‌یافته توسط CyberMux"
+        override val aboutDeveloperBody = "طراحی‌شده برای ساده‌سازی دسترسی ایمن و پایدار به اینترنت آزاد برای همه — بدون آمار جعلی، ردیاب پنهان یا رابط شلوغ."
+        override val aboutPrivacyTitle = "حریم خصوصی و امنیت"
+        override val aboutPrivacyBody = "بدون هیچ ردیابی یا تله‌متری. کلیدها با Android Keystore روی دستگاه رمزنگاری می‌شوند، اطلاعات حساس از لاگ‌ها حذف می‌شوند و تمام موتورهای بومی با SHA-256 تأیید شده‌اند."
+        override val aboutCommunityTitle = "کانال‌های رسمی و پشتیبانی"
+        override val aboutTelegramTitle = "کانال تلگرام سایبرماکس"
+        override val aboutTelegramSubtitle = "@Cyber_Mux • اطلاع‌رسانی نسخه‌ها، کانفیگ‌ها و پشتیبانی"
+        override val aboutOpenTelegramBtn = "باز کردن تلگرام"
+        override val retryAction = "تلاش مجدد"
+        override val cancelAction = "انصراف"
+        override val saveAction = "ذخیره"
+        override val editAction = "ویرایش"
+        override val deleteAction = "حذف"
+        override val closeAction = "بستن"
+        override val copyAction = "کپی"
+        override val connectAction = "اتصال"
+        override val loadingLabel = "در حال بارگذاری…"
+    }
 
     fun forLanguage(language: AppLanguage): CyberStrings =
         when (language) {

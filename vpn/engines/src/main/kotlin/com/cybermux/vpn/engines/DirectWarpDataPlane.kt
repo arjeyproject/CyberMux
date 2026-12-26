@@ -17,13 +17,20 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Pure-Kotlin userspace WireGuard Noise_IKpsk2 data plane bridging an Android VpnService TUN
- * stream directly to a protected UDP socket. Supports cryptographic handshake verification,
- * cookie replies, automatic 120s rekeying, 25s persistent keepalive, and live traffic counters.
- * Derived from MIT-licensed WarpScout core (see THIRD_PARTY_NOTICES.md).
+ * stream directly to a protected UDP socket.
+ *
+ * Repaired architecture:
+ * - Accepts pre-resolved [resolvedEndpoint] so hostname endpoints never deadlock inside TUN.
+ * - Supports standard WireGuard PresharedKey and Cloudflare WARP 3-byte client_id reserved bytes.
+ * - Uses RFC 6479 2048-bit replay window + IP packet unpadding via [NoiseWireGuard.openTransport].
+ * - Non-blocking [startAndAwaitHandshake] enables end-to-end tunnel connectivity verification
+ *   before CyberMux reports Connected.
+ * - Active TX-without-RX stall detector triggers rekey and clean failover if the path breaks silently.
  */
 class DirectWarpDataPlane(
     private val socket: DatagramSocket,
     private val endpointHost: String,
+    private val resolvedEndpoint: InetAddress,
     private val endpointPort: Int,
     private val localPrivateKeyBase64: String,
     private val peerPublicKeyBase64: String,
@@ -31,7 +38,9 @@ class DirectWarpDataPlane(
     private val tunOutput: OutputStream,
     private val mtu: Int = 1280,
     private val keepaliveSec: Int = 25,
-    private val onHandshakeVerified: (latencyMs: Int) -> Unit = {},
+    private val presharedKeyBase64: String? = null,
+    private val reservedBytes: ByteArray? = null,
+    private val handshakeTimeoutMs: Long = 7_500L,
     private val onLog: (String) -> Unit = {},
     private val onFatalError: (String) -> Unit = {}
 ) {
@@ -44,6 +53,10 @@ class DirectWarpDataPlane(
         private set
 
     @Volatile
+    var lastInboundMs: Long = 0L
+        private set
+
+    @Volatile
     var lastFailureReason: String? = null
         private set
 
@@ -51,50 +64,63 @@ class DirectWarpDataPlane(
     private var session: NoiseWireGuard.Session? = null
     private var peerIndex: Int = 0
     private var localIndex: Int = 0
+    private var presharedKeyBytes: ByteArray? = null
     private val handshakeInbox = LinkedBlockingQueue<ByteArray>(16)
 
     @Volatile
     private var lastOutboundMs: Long = 0L
 
-    fun runBlocking(): Boolean {
+    private var readerThread: Thread? = null
+    private var senderThread: Thread? = null
+    private var timerThread: Thread? = null
+
+    fun isAlive(): Boolean = !stopped.get() && readerThread?.isAlive == true
+
+    /**
+     * Connects the protected UDP socket, negotiates the Noise_IKpsk2 handshake, starts RX/TX/Timer
+     * worker threads, and returns the verified handshake latency in ms (or -1 on failure).
+     */
+    fun startAndAwaitHandshake(): Int {
         val localPriv = runCatching { WgCrypto.unBase64(localPrivateKeyBase64) }.getOrNull()
             ?.takeIf { it.size == NoiseWireGuard.KEY_LEN }
-            ?: return fail("Invalid local WireGuard PrivateKey.")
+            ?: return failInt("Invalid local WireGuard PrivateKey.")
         val localPub = WgCrypto.publicOf(localPriv)
         val peerPub = runCatching { WgCrypto.unBase64(peerPublicKeyBase64) }.getOrNull()
             ?.takeIf { it.size == NoiseWireGuard.KEY_LEN }
-            ?: return fail("Invalid peer WireGuard PublicKey.")
-
-        try {
-            val addr = InetAddress.getByName(endpointHost)
-            socket.soTimeout = 1500
-            socket.connect(InetSocketAddress(addr, endpointPort))
-        } catch (e: Exception) {
-            return fail("Unable to bind UDP endpoint $endpointHost:$endpointPort (${e.message})")
+            ?: return failInt("Invalid peer WireGuard PublicKey.")
+        presharedKeyBytes = presharedKeyBase64?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { WgCrypto.unBase64(raw) }.getOrNull()?.takeIf { it.size == NoiseWireGuard.KEY_LEN }
         }
 
-        val readerThread = Thread({ readerLoop() }, "cybermux-wg-rx").apply { isDaemon = true; start() }
+        try {
+            socket.soTimeout = 1500
+            socket.connect(InetSocketAddress(resolvedEndpoint, endpointPort))
+        } catch (e: Exception) {
+            return failInt("Unable to connect UDP socket to $endpointHost:$endpointPort (${e.message})")
+        }
+
+        val rx = Thread({ readerLoop() }, "cybermux-wg-rx").apply { isDaemon = true; start() }
+        readerThread = rx
 
         val handshakeLatency = negotiate(localPriv, localPub, peerPub)
         if (handshakeLatency < 0) {
             stop()
-            readerThread.join(800)
-            return false
+            runCatching { rx.join(600) }
+            return -1
         }
 
         onLog("WireGuard Noise_IKpsk2 handshake verified in ${handshakeLatency}ms")
-        onHandshakeVerified(handshakeLatency)
+        lastInboundMs = System.currentTimeMillis()
 
-        val timerThread = Thread({ timerLoop(localPriv, localPub, peerPub) }, "cybermux-wg-timer").apply {
+        timerThread = Thread({ timerLoop(localPriv, localPub, peerPub) }, "cybermux-wg-timer").apply {
             isDaemon = true
             start()
         }
-        val senderThread = Thread({ tunToUdpLoop() }, "cybermux-wg-tx").apply { isDaemon = true; start() }
-
-        readerThread.join()
-        senderThread.join(1000)
-        timerThread.interrupt()
-        return true
+        senderThread = Thread({ tunToUdpLoop() }, "cybermux-wg-tx").apply {
+            isDaemon = true
+            start()
+        }
+        return handshakeLatency
     }
 
     fun stop() {
@@ -102,20 +128,30 @@ class DirectWarpDataPlane(
             runCatching { socket.close() }
             runCatching { tunInput.close() }
             runCatching { tunOutput.close() }
+            timerThread?.interrupt()
+            senderThread?.interrupt()
+            readerThread?.interrupt()
         }
     }
 
     private fun negotiate(localPriv: ByteArray, localPub: ByteArray, peerPub: ByteArray): Int {
         val startedAt = System.currentTimeMillis()
         val outstanding = LinkedHashMap<Int, NoiseWireGuard.Initiation>()
-        val maxAttempts = 5
-        val spacingMs = 450L
+        val maxAttempts = 6
+        val spacingMs = 550L
         var sent = 0
         var nextSendAt = startedAt
 
         fun sendOne(cookie: ByteArray? = null) {
             val idx = WgCrypto.random.nextInt()
-            val init = NoiseWireGuard.buildInitiation(localPriv, localPub, peerPub, idx, lastCookie = cookie)
+            val init = NoiseWireGuard.buildInitiation(
+                localStaticPrivate = localPriv,
+                localStaticPublic = localPub,
+                remoteStaticPublic = peerPub,
+                senderIndex = idx,
+                lastCookie = cookie,
+                reserved = reservedBytes
+            )
             outstanding[idx] = init
             runCatching { socket.send(DatagramPacket(init.packet, init.packet.size)) }
             lastOutboundMs = System.currentTimeMillis()
@@ -124,7 +160,7 @@ class DirectWarpDataPlane(
 
         sendOne()
         nextSendAt = startedAt + spacingMs
-        val deadline = startedAt + 5_000L
+        val deadline = startedAt + handshakeTimeoutMs.coerceIn(3_000L, 15_000L)
 
         while (!stopped.get() && System.currentTimeMillis() < deadline) {
             val now = System.currentTimeMillis()
@@ -139,14 +175,19 @@ class DirectWarpDataPlane(
                 return -1
             } ?: continue
 
-            val type = if (reply.size >= 4) WgCrypto.readLe32(reply, 0) else -1
+            val type = NoiseWireGuard.messageType(reply)
             val ourIdx = when (type) {
                 NoiseWireGuard.TYPE_RESPONSE -> if (reply.size >= 12) WgCrypto.readLe32(reply, 8) else -1
                 NoiseWireGuard.TYPE_COOKIE -> if (reply.size >= 8) WgCrypto.readLe32(reply, 4) else -1
                 else -> -1
             }
             val init = outstanding[ourIdx] ?: continue
-            val parsed = NoiseWireGuard.consumeResponse(reply, init, peerPub)
+            val parsed = NoiseWireGuard.consumeResponse(
+                packet = reply,
+                initiation = init,
+                peerStaticPublic = peerPub,
+                presharedKey = presharedKeyBytes
+            )
             when (parsed.kind) {
                 NoiseWireGuard.ResponseKind.HANDSHAKE_RESPONSE -> {
                     val s = parsed.session ?: continue
@@ -190,7 +231,7 @@ class DirectWarpDataPlane(
                     lastFailureReason = "UDP port $endpointPort unreachable (ICMP port unreachable)."
                     onFatalError(lastFailureReason!!)
                 }
-                stopped.set(true)
+                stop()
                 return
             } catch (_: Exception) {
                 return
@@ -198,7 +239,7 @@ class DirectWarpDataPlane(
             val len = pkt.length
             if (len < 4) continue
             val data = buf.copyOfRange(0, len)
-            when (WgCrypto.readLe32(data, 0)) {
+            when (NoiseWireGuard.messageType(data)) {
                 NoiseWireGuard.TYPE_RESPONSE, NoiseWireGuard.TYPE_COOKIE -> handshakeInbox.offer(data)
                 NoiseWireGuard.TYPE_TRANSPORT -> deliverTransport(data)
             }
@@ -212,10 +253,10 @@ class DirectWarpDataPlane(
             session = opened.second
             opened.first
         }
-        if (plain.isEmpty()) return
+        lastInboundMs = System.currentTimeMillis()
+        if (plain.isEmpty()) return // WireGuard keepalive frame
         try {
             tunOutput.write(plain)
-            tunOutput.flush()
             bytesDown.addAndGet(plain.size.toLong())
         } catch (_: Exception) {
             stop()
@@ -223,7 +264,7 @@ class DirectWarpDataPlane(
     }
 
     private fun tunToUdpLoop() {
-        val buf = ByteArray(mtu.coerceIn(576, 1480))
+        val buf = ByteArray(mtu.coerceIn(576, 1480) + 64)
         var consecutiveErrors = 0
         while (!stopped.get()) {
             val n = try {
@@ -233,12 +274,18 @@ class DirectWarpDataPlane(
             }
             if (n < 0) break
             if (n == 0) {
-                runCatching { Thread.sleep(15) }
+                runCatching { Thread.sleep(10) }
                 continue
             }
             val transport = synchronized(lock) {
                 val s = session ?: return@synchronized null
-                val (built, next) = NoiseWireGuard.buildTransport(peerIndex, s, buf, n)
+                val (built, next) = NoiseWireGuard.buildTransport(
+                    receiverIndex = peerIndex,
+                    session = s,
+                    data = buf,
+                    dataLength = n,
+                    reserved = reservedBytes
+                )
                 session = next
                 built
             } ?: continue
@@ -261,6 +308,10 @@ class DirectWarpDataPlane(
     private fun timerLoop(localPriv: ByteArray, localPub: ByteArray, peerPub: ByteArray) {
         val rekeyAfterMs = 120_000L
         val keepaliveMs = (keepaliveSec.coerceAtLeast(10)) * 1_000L
+        var prevTxForStall = 0L
+        var prevRxForStall = 0L
+        var stallChecks = 0
+
         while (!stopped.get()) {
             try {
                 Thread.sleep(5_000L)
@@ -268,7 +319,29 @@ class DirectWarpDataPlane(
                 return
             }
             val now = System.currentTimeMillis()
-            if (sessionStartedAtMs > 0 && now - sessionStartedAtMs >= rekeyAfterMs) {
+
+            // Stall detection: if app is actively sending traffic (TX rising) with 0 RX for 25s, force rekey
+            val curTx = bytesUp.get()
+            val curRx = bytesDown.get()
+            if (curTx > prevTxForStall + 1024 && curRx == prevRxForStall) {
+                stallChecks++
+            } else {
+                stallChecks = 0
+            }
+            prevTxForStall = curTx
+            prevRxForStall = curRx
+
+            if (stallChecks >= 5) {
+                stallChecks = 0
+                onLog("WireGuard path stalled (TX without RX) — attempting rekey…")
+                val rekeyLatency = negotiate(localPriv, localPub, peerPub)
+                if (rekeyLatency < 0) {
+                    onFatalError("WireGuard path stalled and rekey failed on $endpointHost:$endpointPort.")
+                    stop()
+                    return
+                }
+                onLog("WireGuard stall recovered via rekey (${rekeyLatency}ms)")
+            } else if (sessionStartedAtMs > 0 && now - sessionStartedAtMs >= rekeyAfterMs) {
                 val rekeyLatency = negotiate(localPriv, localPub, peerPub)
                 if (rekeyLatency >= 0) {
                     onLog("WireGuard session rekeyed (${rekeyLatency}ms)")
@@ -286,7 +359,13 @@ class DirectWarpDataPlane(
     private fun sendKeepalive() {
         val pkt = synchronized(lock) {
             val s = session ?: return
-            val (built, next) = NoiseWireGuard.buildTransport(peerIndex, s, ByteArray(0), 0)
+            val (built, next) = NoiseWireGuard.buildTransport(
+                receiverIndex = peerIndex,
+                session = s,
+                data = ByteArray(0),
+                dataLength = 0,
+                reserved = reservedBytes
+            )
             session = next
             built
         }
@@ -296,9 +375,9 @@ class DirectWarpDataPlane(
         }
     }
 
-    private fun fail(reason: String): Boolean {
+    private fun failInt(reason: String): Int {
         lastFailureReason = reason
         onLog(reason)
-        return false
+        return -1
     }
 }

@@ -188,3 +188,49 @@ object CountryFlagHelper {
         return String(Character.toChars(first)) + String(Character.toChars(second))
     }
 }
+
+@Serializable
+data class DualStackCheckResult(
+    val ipv4Reachable: Boolean = false,
+    val ipv4Address: String = "",
+    val ipv4LatencyMs: Int? = null,
+    val ipv6Reachable: Boolean = false,
+    val ipv6Address: String = "",
+    val ipv6LatencyMs: Int? = null,
+    val checkedAtEpochMs: Long = 0L
+)
+
+@Serializable
+data class DnsDiagnosticResult(
+    val systemDnsReachable: Boolean = false,
+    val systemDnsLatencyMs: Int? = null,
+    val resolvedAddresses: List<String> = emptyList(),
+    val dohReachable: Boolean = false,
+    val dohLatencyMs: Int? = null,
+    val dohEndpoint: String = "",
+    val leakWarning: String = "",
+    val summary: String = "",
+    val checkedAtEpochMs: Long = 0L
+)
+
+@Serializable
+data class StabilityTestResult(
+    val samplesSent: Int = 0,
+    val samplesSucceeded: Int = 0,
+    val minLatencyMs: Int? = null,
+    val medianLatencyMs: Int? = null,
+    val maxLatencyMs: Int? = null,
+    val jitterMs: Int? = null,
+    val packetLossPercent: Double = 0.0,
+    val gradeLabel: String = "Untested",
+    val checkedAtEpochMs: Long = 0L
+)
+
+@Serializable
+data class NetworkDiagnosticsReport(
+    val isRunning: Boolean = false,
+    val dualStack: DualStackCheckResult? = null,
+    val dnsCheck: DnsDiagnosticResult? = null,
+    val stability: StabilityTestResult? = null,
+    val lastError: String? = null
+)

@@ -21,11 +21,14 @@ class SecurityGuardsTest {
     }
 
     @Test
-    fun secretRedactor_scrubsTokensHeadersAndPrivateKeys() {
-        val raw = "Authorization: Bearer super_secret_token_99999 PrivateKey=bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
+    fun secretRedactor_scrubsTokensHeadersPrivateKeysAndProxyUris() {
+        val raw = "Authorization: Bearer super_secret_token_99999 PrivateKey=bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo= " +
+            "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443?pbk=REALITY_PUBLIC_KEY_SECRET&sid=deadbeef"
         val redacted = SecretRedactor.redact(raw)
         assertFalse(redacted.contains("super_secret_token_99999"))
         assertFalse(redacted.contains("bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="))
+        assertFalse(redacted.contains("11111111-2222-3333-4444-555555555555"))
+        assertFalse(redacted.contains("REALITY_PUBLIC_KEY_SECRET"))
         assertTrue(redacted.contains("[REDACTED"))
     }
 

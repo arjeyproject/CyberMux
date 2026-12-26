@@ -196,10 +196,11 @@ object ProxyUriParser {
             "hysteria2", "hy2" -> parseStandardUri(raw, ProxyProtocol.HYSTERIA2, fallbackName, requireUserInfo = true)
             "tuic" -> parseStandardUri(raw, ProxyProtocol.TUIC, fallbackName, requireUserInfo = true)
             "socks5", "socks" -> parseStandardUri(raw, ProxyProtocol.SOCKS5, fallbackName, requireUserInfo = false)
+            "http", "https" -> parseStandardUri(raw, ProxyProtocol.HTTP, fallbackName, requireUserInfo = false)
             "vmess" -> parseVmess(raw, fallbackName)
             "ss" -> parseShadowsocks(raw, fallbackName)
             else -> ConfigParseResult.Error(
-                "Unsupported configuration format. Supported: vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, WireGuard .conf, or sing-box JSON."
+                "Unsupported configuration format. Supported: vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, socks5://, http://, WireGuard .conf, or sing-box JSON."
             )
         }
     }
@@ -308,4 +309,81 @@ object ProxyUriParser {
         }
         String(Base64.getDecoder().decode(normalized), Charsets.UTF_8)
     }.getOrNull()
+}
+
+/**
+ * Deterministic duplicate detection and JSON backup/restore codec for CyberMux VPN profiles.
+ */
+object ProfileBundleManager {
+    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = true }
+
+    @kotlinx.serialization.Serializable
+    data class ProfileBackupBundle(
+        val format: String = "cybermux-profiles-v1",
+        val exportedAtEpochMs: Long = System.currentTimeMillis(),
+        val profiles: List<ProxyProfile> = emptyList()
+    )
+
+    data class BundleRestoreResult(
+        val imported: List<ProxyProfile>,
+        val skippedDuplicates: Int,
+        val rejectedInvalid: Int
+    )
+
+    /** Normalizes raw config content to detect functionally identical profiles even if renamed. */
+    fun duplicateFingerprint(profile: ProxyProfile): String =
+        "${profile.engineType.name}|${profile.protocol.name}|${profile.rawConfig.trim()}"
+
+    fun findDuplicate(candidate: ProxyProfile, existing: List<ProxyProfile>): ProxyProfile? {
+        val fp = duplicateFingerprint(candidate)
+        return existing.firstOrNull { it.id != candidate.id && duplicateFingerprint(it) == fp }
+    }
+
+    fun exportToJson(profiles: List<ProxyProfile>): String {
+        val bundle = ProfileBackupBundle(
+            exportedAtEpochMs = System.currentTimeMillis(),
+            profiles = profiles
+        )
+        return json.encodeToString(ProfileBackupBundle.serializer(), bundle)
+    }
+
+    fun importFromJson(rawBundle: String, existing: List<ProxyProfile>): ConfigParseResult<BundleRestoreResult> {
+        val trimmed = rawBundle.trim()
+        if (trimmed.isEmpty() || trimmed.toByteArray(Charsets.UTF_8).size > 2_000_000) {
+            return ConfigParseResult.Error("Backup file is empty or exceeds 2 MB safety limit.")
+        }
+        val bundle = runCatching {
+            json.decodeFromString(ProfileBackupBundle.serializer(), trimmed)
+        }.getOrNull() ?: return ConfigParseResult.Error("Invalid CyberMux profile backup JSON format.")
+
+        val existingFps = existing.map { duplicateFingerprint(it) }.toMutableSet()
+        val imported = mutableListOf<ProxyProfile>()
+        var duplicates = 0
+        var invalid = 0
+
+        for (item in bundle.profiles) {
+            val check = ProxyUriParser.parseProfile(item.rawConfig, fallbackName = item.name)
+            if (check is ConfigParseResult.Error) {
+                invalid++
+                continue
+            }
+            val validated = (check as ConfigParseResult.Ok).value.copy(
+                name = item.name.trim().ifBlank { check.value.name }.take(64),
+                isFavorite = item.isFavorite
+            )
+            val fp = duplicateFingerprint(validated)
+            if (!existingFps.add(fp)) {
+                duplicates++
+            } else {
+                imported += validated
+            }
+        }
+        return ConfigParseResult.Ok(
+            BundleRestoreResult(
+                imported = imported,
+                skippedDuplicates = duplicates,
+                rejectedInvalid = invalid
+            )
+        )
+    }
 }

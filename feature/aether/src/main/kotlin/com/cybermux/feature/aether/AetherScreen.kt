@@ -20,10 +20,12 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,20 +42,26 @@ import com.cybermux.core.designsystem.StatusPill
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.LocalCyberStrings
 import com.cybermux.core.model.AetherProtocolMode
+import com.cybermux.core.model.AetherScanMode
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
 
 /**
  * Dedicated Settings > VPN Engines > Aether Core page (CluvexStudio/Aether v2.5.0).
- * Exposes only real, verified Aether Core options: MASQUE H3/H2, WireGuard WARP, Gool NAT64, MiM, and exit filter.
+ * Exposes only real, verified Aether Core options: MASQUE H3/H2, TLS Fragmentation,
+ * Edge Scan Mode (Turbo/Balanced/Verified), WireGuard WARP, Gool NAT64, MiM, and exit filter.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AetherScreen(
     tunnelState: TunnelState,
     selectedAetherMode: AetherProtocolMode,
+    selectedScanMode: AetherScanMode,
+    fragmentH2Enabled: Boolean,
     engineLogs: List<String>,
     onSelectAetherMode: (AetherProtocolMode) -> Unit,
+    onSelectScanMode: (AetherScanMode) -> Unit,
+    onToggleFragmentH2: (Boolean) -> Unit,
     onConnectAether: (mode: AetherProtocolMode, nat64: String, exitFilter: String) -> Unit,
     onDisconnect: () -> Unit,
     onBack: () -> Unit,
@@ -127,6 +135,42 @@ fun AetherScreen(
                             label = { Text(mode.displayName) }
                         )
                     }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = cyber.cardBorder)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(strings.aetherScanModeLabel, style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AetherScanMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = selectedScanMode == mode,
+                            onClick = { onSelectScanMode(mode) },
+                            label = { Text(mode.displayName) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = strings.aetherFragmentLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = fragmentH2Enabled,
+                        onCheckedChange = onToggleFragmentH2
+                    )
                 }
 
                 if (selectedAetherMode == AetherProtocolMode.GOOL_NAT64) {

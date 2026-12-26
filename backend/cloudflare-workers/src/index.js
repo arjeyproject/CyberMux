@@ -12,8 +12,8 @@ const SESSION_TTL_MS = 30 * 60 * 1000;
 const RATE_LIMIT_MAX_ATTEMPTS = 5;
 const RATE_LIMIT_WINDOW_SEC = 15 * 60;
 const DEFAULT_CONFIG = Object.freeze({
-  appVersion: "1.0.0",
-  latestReleaseTag: "v1.0.0",
+  appVersion: "2.0.0",
+  latestReleaseTag: "v2.0.0",
   scannerEnabled: true,
   maintenanceMode: false,
   protocolAvailability: {

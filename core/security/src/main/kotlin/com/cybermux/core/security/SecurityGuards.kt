@@ -42,12 +42,18 @@ object CloudflareTokenValidator {
 
 object SecretRedactor {
     private val bearerRegex = Regex("(?i)(Bearer\\s+)[A-Za-z0-9_\\-.=+/]{8,}")
-    private val headerSecretRegex = Regex("(?i)(X-Auth-Key|X-Admin-Bootstrap|Authorization|PrivateKey|password|secret|token)\\s*[:=]\\s*[^\\s,;\"'\\]}]+")
+    private val headerSecretRegex = Regex("(?i)(X-Auth-Key|X-Admin-Bootstrap|Authorization|PrivateKey|PresharedKey|password|secret|token|uuid|pbk|sid|private_key)\\s*[:=]\\s*[^\\s,;\"'\\]}&]+")
+    private val proxyUriCredsRegex = Regex("(?i)((?:vless|trojan|hysteria2|hy2|tuic|socks5|socks|ss)://)([^@\\s/]+)@")
+    private val vmessPayloadRegex = Regex("(?i)(vmess://)[A-Za-z0-9_+\\-/=]{12,}")
+    private val uuidRegex = Regex("(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b")
     private val base64KeyRegex = Regex("\\b[A-Za-z0-9+/]{42,44}=\\b")
 
     fun redact(input: String): String {
         var out = bearerRegex.replace(input, "$1[REDACTED]")
+        out = proxyUriCredsRegex.replace(out, "$1[REDACTED]@")
+        out = vmessPayloadRegex.replace(out, "$1[REDACTED]")
         out = headerSecretRegex.replace(out) { m -> "${m.groupValues[1]}=[REDACTED]" }
+        out = uuidRegex.replace(out, "[REDACTED_UUID]")
         out = base64KeyRegex.replace(out, "[REDACTED_KEY]")
         return out
     }

@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.cybermux.core.model.AetherProtocolMode
+import com.cybermux.core.model.AetherScanMode
 import com.cybermux.core.model.AppLanguage
 import com.cybermux.core.model.AppPreferences
 import com.cybermux.core.model.AppThemeMode
@@ -32,6 +33,7 @@ class PreferencesRepository(private val context: Context) {
         val AUTO_SCAN_ON_NETWORK_CHANGE = booleanPreferencesKey("auto_scan_on_network_change")
         val ENABLE_IPV6 = booleanPreferencesKey("enable_ipv6")
         val MTU = intPreferencesKey("mtu")
+        val CONNECTION_TIMEOUT_SEC = intPreferencesKey("connection_timeout_sec")
         val DNS_PRESET = stringPreferencesKey("dns_preset")
         val CUSTOM_DNS_PRIMARY = stringPreferencesKey("custom_dns_primary")
         val CUSTOM_DNS_SECONDARY = stringPreferencesKey("custom_dns_secondary")
@@ -42,6 +44,8 @@ class PreferencesRepository(private val context: Context) {
         val ONBOARDING_DISMISSED = booleanPreferencesKey("onboarding_dismissed")
         val SELECTED_ENGINE = stringPreferencesKey("selected_engine")
         val SELECTED_AETHER_MODE = stringPreferencesKey("selected_aether_mode")
+        val AETHER_SCAN_MODE = stringPreferencesKey("aether_scan_mode")
+        val AETHER_FRAGMENT_H2 = booleanPreferencesKey("aether_fragment_h2")
         val SELECTED_ENDPOINT = stringPreferencesKey("selected_endpoint_address")
         val ACTIVE_SINGBOX_PROFILE_ID = stringPreferencesKey("active_singbox_profile_id")
         val SCANNER_TIMEOUT_MS = intPreferencesKey("scanner_timeout_ms")
@@ -50,6 +54,8 @@ class PreferencesRepository(private val context: Context) {
         val TOR_VPN_MODE = booleanPreferencesKey("tor_vpn_mode")
         val TOR_AUTO_RETRY = booleanPreferencesKey("tor_auto_retry")
         val ADMIN_WORKER_URL = stringPreferencesKey("admin_worker_url")
+        val CONNECTED_WORKER_NAME = stringPreferencesKey("connected_worker_name")
+        val CONNECTED_WORKER_URL = stringPreferencesKey("connected_worker_url")
     }
 
     val preferences: Flow<AppPreferences> = context.cyberMuxDataStore.data.map { p ->
@@ -64,6 +70,7 @@ class PreferencesRepository(private val context: Context) {
             autoScanOnNetworkChange = p[Keys.AUTO_SCAN_ON_NETWORK_CHANGE] ?: false,
             enableIpv6 = p[Keys.ENABLE_IPV6] ?: false,
             mtu = (p[Keys.MTU] ?: 1280).coerceIn(1200, 1480),
+            connectionTimeoutSec = (p[Keys.CONNECTION_TIMEOUT_SEC] ?: 35).coerceIn(15, 90),
             dnsPreset = p[Keys.DNS_PRESET]?.let { runCatching { DnsPreset.valueOf(it) }.getOrNull() }
                 ?: DnsPreset.CLOUDFLARE,
             customDnsPrimary = p[Keys.CUSTOM_DNS_PRIMARY] ?: "1.1.1.1",
@@ -78,6 +85,9 @@ class PreferencesRepository(private val context: Context) {
                 ?: VpnEngineType.AUTO_BEST,
             selectedAetherMode = p[Keys.SELECTED_AETHER_MODE]?.let { runCatching { AetherProtocolMode.valueOf(it) }.getOrNull() }
                 ?: AetherProtocolMode.MASQUE_H3,
+            aetherScanMode = p[Keys.AETHER_SCAN_MODE]?.let { runCatching { AetherScanMode.valueOf(it) }.getOrNull() }
+                ?: AetherScanMode.TURBO,
+            aetherFragmentH2 = p[Keys.AETHER_FRAGMENT_H2] ?: true,
             selectedEndpointAddress = p[Keys.SELECTED_ENDPOINT] ?: "",
             activeSingBoxProfileId = p[Keys.ACTIVE_SINGBOX_PROFILE_ID] ?: "",
             scannerTimeoutMs = (p[Keys.SCANNER_TIMEOUT_MS] ?: 1200).coerceIn(400, 4000),
@@ -85,7 +95,9 @@ class PreferencesRepository(private val context: Context) {
             scannerProbesPerEndpoint = (p[Keys.SCANNER_PROBES] ?: 4).coerceIn(2, 6),
             torVpnMode = p[Keys.TOR_VPN_MODE] ?: true,
             torAutoRetry = p[Keys.TOR_AUTO_RETRY] ?: true,
-            adminWorkerUrl = p[Keys.ADMIN_WORKER_URL] ?: DEFAULT_ADMIN_WORKER_URL
+            adminWorkerUrl = p[Keys.ADMIN_WORKER_URL] ?: DEFAULT_ADMIN_WORKER_URL,
+            connectedWorkerName = p[Keys.CONNECTED_WORKER_NAME] ?: "",
+            connectedWorkerUrl = p[Keys.CONNECTED_WORKER_URL] ?: ""
         )
     }
 
@@ -97,6 +109,7 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setAutoScanOnNetworkChange(enabled: Boolean) = edit { it[Keys.AUTO_SCAN_ON_NETWORK_CHANGE] = enabled }
     suspend fun setEnableIpv6(enabled: Boolean) = edit { it[Keys.ENABLE_IPV6] = enabled }
     suspend fun setMtu(mtu: Int) = edit { it[Keys.MTU] = mtu.coerceIn(1200, 1480) }
+    suspend fun setConnectionTimeoutSec(sec: Int) = edit { it[Keys.CONNECTION_TIMEOUT_SEC] = sec.coerceIn(15, 90) }
     suspend fun setDnsPreset(preset: DnsPreset) = edit { it[Keys.DNS_PRESET] = preset.name }
     suspend fun setCustomDns(primary: String, secondary: String) = edit {
         it[Keys.CUSTOM_DNS_PRIMARY] = primary.trim()
@@ -111,6 +124,8 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setOnboardingDismissed(dismissed: Boolean) = edit { it[Keys.ONBOARDING_DISMISSED] = dismissed }
     suspend fun setSelectedEngine(engine: VpnEngineType) = edit { it[Keys.SELECTED_ENGINE] = engine.name }
     suspend fun setSelectedAetherMode(mode: AetherProtocolMode) = edit { it[Keys.SELECTED_AETHER_MODE] = mode.name }
+    suspend fun setAetherScanMode(mode: AetherScanMode) = edit { it[Keys.AETHER_SCAN_MODE] = mode.name }
+    suspend fun setAetherFragmentH2(enabled: Boolean) = edit { it[Keys.AETHER_FRAGMENT_H2] = enabled }
     suspend fun setSelectedEndpointAddress(address: String) = edit { it[Keys.SELECTED_ENDPOINT] = address.trim() }
     suspend fun setActiveSingBoxProfileId(id: String) = edit { it[Keys.ACTIVE_SINGBOX_PROFILE_ID] = id.trim() }
     suspend fun setScannerConfig(timeoutMs: Int, concurrency: Int, probes: Int) = edit {
@@ -121,6 +136,10 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setTorVpnMode(vpnMode: Boolean) = edit { it[Keys.TOR_VPN_MODE] = vpnMode }
     suspend fun setTorAutoRetry(enabled: Boolean) = edit { it[Keys.TOR_AUTO_RETRY] = enabled }
     suspend fun setAdminWorkerUrl(url: String) = edit { it[Keys.ADMIN_WORKER_URL] = url.trim() }
+    suspend fun setConnectedWorker(name: String, url: String) = edit {
+        it[Keys.CONNECTED_WORKER_NAME] = name.trim()
+        it[Keys.CONNECTED_WORKER_URL] = url.trim()
+    }
 
     suspend fun resetToDefaults(keepOnboarding: Boolean = true) = edit { prefs ->
         val onboarding = prefs[Keys.ONBOARDING_DISMISSED] ?: false
@@ -135,6 +154,6 @@ class PreferencesRepository(private val context: Context) {
     }
 
     companion object {
-        const val DEFAULT_ADMIN_WORKER_URL = "https://cybermux-admin.imrezafattahi.workers.dev"
+        const val DEFAULT_ADMIN_WORKER_URL = ""
     }
 }

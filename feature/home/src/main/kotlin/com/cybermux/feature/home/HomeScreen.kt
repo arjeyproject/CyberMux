@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,10 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -49,7 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cybermux.core.designsystem.AnimatedConnectOrb
 import com.cybermux.core.designsystem.CyberIcons
-import com.cybermux.core.designsystem.CyberMuxLogoMark
+import com.cybermux.core.designsystem.CyberTopAppBar
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.StatusPill
@@ -64,6 +67,7 @@ import com.cybermux.core.model.NetworkTransportType
 import com.cybermux.core.model.PingTestResult
 import com.cybermux.core.model.PingTestStatus
 import com.cybermux.core.model.ProxyProfile
+import com.cybermux.core.model.TunnelHealth
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
 import kotlinx.coroutines.delay
@@ -78,12 +82,14 @@ fun HomeScreen(
     pingResult: PingTestResult,
     activeSingBoxProfile: ProxyProfile?,
     singBoxProfileCount: Int,
+    onOpenDrawer: () -> Unit,
     onToggleConnect: () -> Unit,
     onSelectEngine: (VpnEngineType) -> Unit,
     onRefreshIp: () -> Unit,
     onTestPing: () -> Unit,
     onNavigateCleanIp: () -> Unit,
-    onNavigateSingBox: () -> Unit,
+    onNavigateProfiles: () -> Unit,
+    onNavigateSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -122,42 +128,39 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 1. Minimal Brand Header
-        item(key = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CyberMuxLogoMark(size = 36.dp)
-                    Column {
-                        Text(
-                            text = strings.appName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Text(
-                            text = engineLabel(preferences.selectedEngine, strings),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+        // 1. Compact Brand Top Bar with Hamburger Menu & Live Status Pill
+        item(key = "top_bar") {
+            CyberTopAppBar(
+                onOpenDrawer = onOpenDrawer,
+                trailing = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        StatusPill(text = statusText, color = statusColor)
+                        IconButton(
+                            onClick = onNavigateSettings,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = strings.navSettings,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
-                StatusPill(text = statusText, color = statusColor)
-            }
+            )
         }
 
         // 2. Hero Connect Control
         item(key = "connect_hero") {
             GlassCard(
-                accentBorder = if (connected != null) cyber.connected.copy(alpha = 0.45f) else cyber.cardBorder,
+                accentBorder = if (connected != null) cyber.connected.copy(alpha = 0.50f) else cyber.cardBorder,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
             ) {
                 Column(
@@ -180,19 +183,35 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.height(6.dp))
                             LinearProgressIndicator(
                                 progress = { tunnelState.progressPercent / 100f },
-                                modifier = Modifier.fillMaxWidth(0.7f),
+                                modifier = Modifier.fillMaxWidth(0.72f),
+                                color = cyber.connecting
+                            )
+                        }
+                        is TunnelState.Reconnecting -> {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "${strings.statusReconnecting} (#${tunnelState.attempt}) • ${tunnelState.reason}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cyber.connecting,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth(0.72f),
                                 color = cyber.connecting
                             )
                         }
                         is TunnelState.Connected -> {
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = AppLocaleManager.ltrIsolate(tunnelState.protocolLabel),
                                     style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = cyber.connected
                                 )
                                 if (durationStr != null) {
@@ -203,7 +222,45 @@ fun HomeScreen(
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (tunnelState.verifiedTraffic) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = cyber.connected.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, cyber.connected.copy(alpha = 0.35f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = CyberIcons.CheckCircle,
+                                                contentDescription = null,
+                                                tint = cyber.connected,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = strings.verifiedTrafficBadge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = cyber.connected
+                                            )
+                                        }
+                                    }
+                                }
+                                val (healthLabel, healthColor) = when (tunnelState.metrics.health) {
+                                    TunnelHealth.EXCELLENT -> strings.healthExcellent to cyber.connected
+                                    TunnelHealth.GOOD -> strings.healthGood to cyber.accentPrimary
+                                    TunnelHealth.DEGRADED -> strings.healthDegraded to cyber.connecting
+                                    TunnelHealth.VERIFYING -> strings.statusConnecting to cyber.connecting
+                                }
+                                StatusPill(text = healthLabel, color = healthColor)
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = AppLocaleManager.ltrIsolate(
                                     "↓ ${formatRate(tunnelState.metrics.downloadBytesPerSec)}   ↑ ${formatRate(tunnelState.metrics.uploadBytesPerSec)}"
@@ -237,92 +294,61 @@ fun HomeScreen(
                                 }
                             }
                         }
-                        else -> Unit
-                    }
-                }
-            }
-        }
-
-        // 3. Section A — VPN Engine Selection (Compact Selectable Cards)
-        item(key = "engine_section_title") {
-            Text(
-                text = strings.quickEnginesTitle,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 2.dp)
-            )
-        }
-
-        item(key = "engine_cards_grid") {
-            val engineEntries = listOf(
-                EngineCardMeta(
-                    type = VpnEngineType.AUTO_BEST,
-                    name = strings.engineAutoBest,
-                    subtitle = strings.engineAutoBestSub,
-                    icon = CyberIcons.Bolt,
-                    availabilityBadge = strings.engineReadyBadge
-                ),
-                EngineCardMeta(
-                    type = VpnEngineType.WARP_WIREGUARD,
-                    name = strings.engineWarpWireGuard,
-                    subtitle = strings.engineWarpSub,
-                    icon = CyberIcons.Shield,
-                    availabilityBadge = strings.engineReadyBadge
-                ),
-                EngineCardMeta(
-                    type = VpnEngineType.AETHER_MASQUE,
-                    name = strings.engineAetherMasque,
-                    subtitle = strings.engineAetherSub,
-                    icon = CyberIcons.Hub,
-                    availabilityBadge = strings.engineReadyBadge
-                ),
-                EngineCardMeta(
-                    type = VpnEngineType.SING_BOX,
-                    name = strings.engineSingBox,
-                    subtitle = activeSingBoxProfile?.name ?: strings.engineSingBoxSub,
-                    icon = CyberIcons.Layers,
-                    availabilityBadge = if (singBoxProfileCount > 0) strings.engineReadyBadge else strings.engineNeedsProfileBadge
-                ),
-                EngineCardMeta(
-                    type = VpnEngineType.TOR,
-                    name = strings.engineTor,
-                    subtitle = strings.engineTorSub,
-                    icon = CyberIcons.Globe,
-                    availabilityBadge = strings.engineReadyBadge
-                )
-            )
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                engineEntries.chunked(2).forEach { rowItems ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        rowItems.forEach { meta ->
-                            val isSelected = preferences.selectedEngine == meta.type
-                            val isRunning = connected?.engine == meta.type
-                            EngineSelectableCard(
-                                meta = meta,
-                                selected = isSelected,
-                                isConnected = isRunning,
-                                onClick = {
-                                    onSelectEngine(meta.type)
-                                    if (meta.type == VpnEngineType.SING_BOX && singBoxProfileCount == 0) {
-                                        onNavigateSingBox()
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
+                        TunnelState.Disconnected -> {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = engineLabel(preferences.selectedEngine, strings),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (rowItems.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
                     }
                 }
             }
         }
 
-        // 4. Section B — Connection Information (IP, Verified Country Flag, ISP/ASN, Engine, Duration)
+        // 3. Minimal Horizontal Connection Mode Strip (Smart Auto recommended + real engines)
+        item(key = "engine_strip") {
+            val engineEntries = listOf(
+                EnginePillMeta(VpnEngineType.AUTO_BEST, strings.engineAutoBest, CyberIcons.Bolt),
+                EnginePillMeta(VpnEngineType.WARP_WIREGUARD, strings.engineWarpWireGuard, CyberIcons.Shield),
+                EnginePillMeta(VpnEngineType.AETHER_MASQUE, strings.engineAetherMasque, CyberIcons.Hub),
+                EnginePillMeta(VpnEngineType.SING_BOX, strings.engineSingBox, CyberIcons.Layers),
+                EnginePillMeta(VpnEngineType.TOR, strings.engineTor, CyberIcons.Globe)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = strings.quickEnginesTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    engineEntries.forEach { meta ->
+                        val isSelected = preferences.selectedEngine == meta.type
+                        val isRunning = connected?.engine == meta.type
+                        CompactEnginePill(
+                            meta = meta,
+                            selected = isSelected,
+                            isConnected = isRunning,
+                            onClick = {
+                                onSelectEngine(meta.type)
+                                if (meta.type == VpnEngineType.SING_BOX && singBoxProfileCount == 0) {
+                                    onNavigateProfiles()
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Connection Information Card (Public IP, Verified Country Flag, ISP/ASN, Active Network)
         item(key = "connection_info") {
             val displayedIp = connected?.exitIp?.takeIf { it.isNotBlank() }
                 ?: ipIntelligence.ip.takeIf { it.isNotBlank() }
@@ -473,7 +499,7 @@ fun HomeScreen(
             }
         }
 
-        // 5. Section C — Compact Ping Testing Row
+        // 5. Compact Ping Test Row
         item(key = "ping_tester") {
             CompactPingBar(
                 pingResult = pingResult,
@@ -481,15 +507,28 @@ fun HomeScreen(
             )
         }
 
-        // 6. Section D — Compact Scanned IP Secondary Strip
-        item(key = "scanned_ip_strip") {
-            val endpointDisplay = connected?.endpointLabel
-                ?: preferences.selectedEndpointAddress.ifBlank { strings.notSelectedValue }
+        // 6. Active Profile & Scanned Clean Endpoint Compact Strip
+        item(key = "profile_and_endpoint_strip") {
+            val isProfileMode = preferences.selectedEngine == VpnEngineType.SING_BOX ||
+                !connected?.activeProfileName.isNullOrBlank()
+            val labelText = if (isProfileMode) strings.activeProfileLabel else strings.scannedIpCompactLabel
+            val valueText = if (isProfileMode) {
+                connected?.activeProfileName
+                    ?: activeSingBoxProfile?.name
+                    ?: strings.engineNeedsProfileBadge
+            } else {
+                connected?.endpointLabel
+                    ?: preferences.selectedEndpointAddress.ifBlank { strings.notSelectedValue }
+            }
+            val actionLabel = if (isProfileMode) strings.navProfiles else strings.navCleanIp
+            val actionClick = if (isProfileMode) onNavigateProfiles else onNavigateCleanIp
+            val stripIcon = if (isProfileMode) CyberIcons.Profiles else CyberIcons.Radar
+
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onNavigateCleanIp),
+                    .clickable(onClick = actionClick),
                 shape = RoundedCornerShape(14.dp),
                 color = cyber.cardSecondary,
                 border = BorderStroke(1.dp, cyber.cardBorder)
@@ -507,19 +546,19 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(
-                            imageVector = CyberIcons.Radar,
+                            imageVector = stripIcon,
                             contentDescription = null,
                             tint = cyber.accentPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = strings.scannedIpCompactLabel,
+                                text = labelText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = AppLocaleManager.ltrIsolate(endpointDisplay),
+                                text = AppLocaleManager.ltrIsolate(valueText),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -529,11 +568,11 @@ fun HomeScreen(
                         }
                     }
                     TextButton(
-                        onClick = onNavigateCleanIp,
+                        onClick = actionClick,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = strings.navCleanIp,
+                            text = actionLabel,
                             style = MaterialTheme.typography.labelMedium,
                             color = cyber.accentPrimary
                         )
@@ -544,21 +583,18 @@ fun HomeScreen(
     }
 }
 
-private data class EngineCardMeta(
+private data class EnginePillMeta(
     val type: VpnEngineType,
     val name: String,
-    val subtitle: String,
-    val icon: ImageVector,
-    val availabilityBadge: String
+    val icon: ImageVector
 )
 
 @Composable
-private fun EngineSelectableCard(
-    meta: EngineCardMeta,
+private fun CompactEnginePill(
+    meta: EnginePillMeta,
     selected: Boolean,
     isConnected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
     val cyber = LocalCyberColors.current
     val borderColor by animateColorAsState(
@@ -568,73 +604,48 @@ private fun EngineSelectableCard(
             else -> cyber.cardBorder
         },
         animationSpec = tween(180),
-        label = "engineBorder"
+        label = "pillBorder"
     )
     val bgColor = if (selected) {
-        cyber.accentPrimary.copy(alpha = if (cyber.isDark) 0.13f else 0.11f)
+        cyber.accentPrimary.copy(alpha = if (cyber.isDark) 0.16f else 0.14f)
     } else {
         cyber.cardSurface
     }
 
     Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(15.dp))
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(15.dp),
+        shape = RoundedCornerShape(14.dp),
         color = bgColor,
-        border = BorderStroke(if (selected || isConnected) 1.5.dp else 1.dp, borderColor),
-        shadowElevation = if (cyber.isDark) 0.dp else 1.dp
+        border = BorderStroke(if (selected || isConnected) 1.5.dp else 1.dp, borderColor)
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = meta.icon,
-                    contentDescription = null,
-                    tint = if (selected || isConnected) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (isConnected) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(cyber.connected)
-                        )
-                    }
-                    Text(
-                        text = meta.availabilityBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isConnected) cyber.connected else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
-            }
+            Icon(
+                imageVector = meta.icon,
+                contentDescription = null,
+                tint = if (isConnected) cyber.connected else if (selected) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
             Text(
                 text = meta.name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
             )
-            Text(
-                text = meta.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (isConnected) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(cyber.connected)
+                )
+            }
         }
     }
 }

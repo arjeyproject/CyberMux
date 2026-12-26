@@ -68,6 +68,11 @@ object WarpEndpointPool {
         7152, 7156, 7281, 7559, 8319, 8742, 8854, 8886
     )
 
+    fun isKnownCloudflareWarpIp(ip: String): Boolean {
+        val clean = ip.trim()
+        return warpPrefixes.any { prefix -> clean.startsWith("$prefix.") }
+    }
+
     fun generateStratified(
         count: Int,
         seed: Long = System.currentTimeMillis(),
@@ -297,15 +302,18 @@ class RealWarpHandshakeProber(
             0
         }
 
+        val isDocumentedWarpPrefix = WarpEndpointPool.isKnownCloudflareWarpIp(candidate.ip)
         val status = when {
             succeeded == 0 -> EndpointStatus.UNAVAILABLE
             lossPercent > 35.0 || (medianLatency ?: 999) > 450 -> EndpointStatus.DEGRADED
             else -> EndpointStatus.VERIFIED
         }
 
+        // Distinguish handshake reachability from IP reputation:
+        // Never mark an IP as CLEAN_VERIFIED based on handshake/ping alone.
         val reputation = when {
-            status == EndpointStatus.VERIFIED && lossPercent == 0.0 -> ReputationGrade.GOOD
-            status == EndpointStatus.VERIFIED -> ReputationGrade.GOOD
+            status == EndpointStatus.VERIFIED && lossPercent == 0.0 && isDocumentedWarpPrefix -> ReputationGrade.GOOD
+            status == EndpointStatus.VERIFIED && isDocumentedWarpPrefix -> ReputationGrade.CAUTION
             status == EndpointStatus.DEGRADED -> ReputationGrade.CAUTION
             else -> ReputationGrade.UNKNOWN
         }
@@ -334,14 +342,14 @@ class RealWarpHandshakeProber(
             probesSucceeded = succeeded,
             qualityScore = qualityScore,
             ispFingerprint = ispFingerprint,
-            asn = "AS13335",
-            isp = "Cloudflare",
-            ipType = IpType.CLOUDFLARE_ANYCAST,
+            asn = if (isDocumentedWarpPrefix) "AS13335" else "Unknown",
+            isp = if (isDocumentedWarpPrefix) "Cloudflare WARP" else "Custom Endpoint",
+            ipType = if (isDocumentedWarpPrefix) IpType.CLOUDFLARE_ANYCAST else IpType.UNKNOWN,
             reputationGrade = reputation,
             lastTestedEpochMs = now,
             errorReason = when {
-                succeeded > 0 && cookieReplied -> "Verified via WARP Noise cookie reply"
-                succeeded > 0 -> null
+                succeeded > 0 && cookieReplied -> "Noise_IKpsk2 verified (cookie challenge passed)"
+                succeeded > 0 -> "Noise_IKpsk2 handshake verified ($succeeded/$sent probes)"
                 else -> lastError ?: "No WireGuard handshake response"
             }
         )
@@ -352,20 +360,27 @@ class RealWarpHandshakeProber(
         ispFingerprint: String,
         now: Long,
         reason: String
-    ): ScannedEndpoint = ScannedEndpoint(
-        id = candidate.id,
-        ip = candidate.ip,
-        port = candidate.port,
-        protocol = candidate.protocol,
-        status = EndpointStatus.UNAVAILABLE,
-        packetLossPercent = 100.0,
-        probesSent = 1,
-        probesSucceeded = 0,
-        qualityScore = 0.0,
-        ispFingerprint = ispFingerprint,
-        lastTestedEpochMs = now,
-        errorReason = reason
-    )
+    ): ScannedEndpoint {
+        val isCf = WarpEndpointPool.isKnownCloudflareWarpIp(candidate.ip)
+        return ScannedEndpoint(
+            id = candidate.id,
+            ip = candidate.ip,
+            port = candidate.port,
+            protocol = candidate.protocol,
+            status = EndpointStatus.UNAVAILABLE,
+            packetLossPercent = 100.0,
+            probesSent = 1,
+            probesSucceeded = 0,
+            qualityScore = 0.0,
+            ispFingerprint = ispFingerprint,
+            asn = if (isCf) "AS13335" else "Unknown",
+            isp = if (isCf) "Cloudflare WARP" else "Custom Endpoint",
+            ipType = if (isCf) IpType.CLOUDFLARE_ANYCAST else IpType.UNKNOWN,
+            reputationGrade = ReputationGrade.UNKNOWN,
+            lastTestedEpochMs = now,
+            errorReason = reason
+        )
+    }
 }
 
 sealed interface ScanEvent {

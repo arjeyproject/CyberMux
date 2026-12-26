@@ -87,8 +87,8 @@ data class AdminAuditEntry(
 
 @Serializable
 data class AdminDashboardSnapshot(
-    val appVersion: String = "1.0.0",
-    val latestReleaseTag: String = "v1.0.0",
+    val appVersion: String = "2.0.0",
+    val latestReleaseTag: String = "v2.0.0",
     val activeSessionsCount: Int = 0,
     val workerDeploymentsCount: Int = 0,
     val serviceHealth: String = "unknown",
@@ -150,6 +150,7 @@ data class AppPreferences(
     val autoScanOnNetworkChange: Boolean = false,
     val enableIpv6: Boolean = false,
     val mtu: Int = 1280,
+    val connectionTimeoutSec: Int = 35,
     val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,
     val customDnsPrimary: String = "1.1.1.1",
     val customDnsSecondary: String = "1.0.0.1",
@@ -160,6 +161,8 @@ data class AppPreferences(
     val onboardingDismissed: Boolean = false,
     val selectedEngine: VpnEngineType = VpnEngineType.AUTO_BEST,
     val selectedAetherMode: AetherProtocolMode = AetherProtocolMode.MASQUE_H3,
+    val aetherScanMode: AetherScanMode = AetherScanMode.TURBO,
+    val aetherFragmentH2: Boolean = true,
     val selectedEndpointAddress: String = "",
     val activeSingBoxProfileId: String = "",
     val scannerTimeoutMs: Int = 1200,
@@ -167,7 +170,9 @@ data class AppPreferences(
     val scannerProbesPerEndpoint: Int = 4,
     val torVpnMode: Boolean = true,
     val torAutoRetry: Boolean = true,
-    val adminWorkerUrl: String = ""
+    val adminWorkerUrl: String = "",
+    val connectedWorkerName: String = "",
+    val connectedWorkerUrl: String = ""
 ) {
     val activeDnsPrimary: String
         get() = if (dnsPreset == DnsPreset.CUSTOM && customDnsPrimary.isNotBlank()) customDnsPrimary else dnsPreset.primary

@@ -1,10 +1,13 @@
 package com.cybermux.feature.aether
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,22 +53,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cybermux.core.designsystem.CyberIcons
+import com.cybermux.core.designsystem.CyberTopAppBar
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.StatusPill
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.LocalCyberStrings
 import com.cybermux.core.model.ProxyProfile
+import com.cybermux.core.model.ProxyProtocol
 import com.cybermux.core.model.VpnEngineType
+import com.cybermux.vpn.config.ConfigParseResult
+import com.cybermux.vpn.config.ProfileBundleManager
+import com.cybermux.vpn.config.ProxyUriParser
 import com.cybermux.vpn.config.SingBoxConfigValidator
 import com.cybermux.vpn.config.SingBoxValidationReport
 
+private enum class ProfileFilterTab {
+    ALL, SING_BOX, WIREGUARD
+}
+
 /**
- * Dedicated sing-box Configuration Importer & Profile Manager (sing-box v1.14.11).
- * Supports Clipboard, JSON/TXT File picker, Gallery QR Image decoding (no camera permission),
- * and manual text paste with strict JSON/schema validation, unsupported-option warnings,
- * secret-free readable preview, rename/edit/delete, active profile indicator, and 1-tap connect.
+ * Unified Connection Profiles Manager supporting both sing-box (v1.14.11 URIs & JSON)
+ * and WireGuard (.conf) profiles. Includes Clipboard, File, QR Image, Paste, schema validation,
+ * secret-free preview, duplicate detection, Backup/Restore JSON bundle, Export/Share,
+ * latency test before activation, rename/edit/delete, and 1-tap connect.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SingBoxScreen(
     profiles: List<ProxyProfile>,
@@ -75,7 +90,10 @@ fun SingBoxScreen(
     onDeleteProfile: (String) -> Unit,
     onConnectProfile: (ProxyProfile) -> Unit,
     onTestProfile: (ProxyProfile) -> Unit,
-    onBack: () -> Unit,
+    onExportBackupJson: () -> String,
+    onRestoreBackupJson: (String) -> Unit,
+    onBack: (() -> Unit)? = null,
+    onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -83,14 +101,21 @@ fun SingBoxScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
-    val singBoxProfiles = remember(profiles) {
-        profiles.filter { it.engineType == VpnEngineType.SING_BOX }
+    var selectedFilter by rememberSaveable { mutableStateOf(ProfileFilterTab.ALL) }
+    val filteredProfiles = remember(profiles, selectedFilter) {
+        when (selectedFilter) {
+            ProfileFilterTab.ALL -> profiles
+            ProfileFilterTab.SING_BOX -> profiles.filter { it.engineType == VpnEngineType.SING_BOX }
+            ProfileFilterTab.WIREGUARD -> profiles.filter { it.protocol == ProxyProtocol.WIREGUARD }
+        }
     }
 
     var rawDraft by remember { mutableStateOf("") }
     var nameDraft by remember { mutableStateOf("") }
     var showPasteBox by remember { mutableStateOf(false) }
     var validationReport by remember { mutableStateOf<SingBoxValidationReport?>(null) }
+    var wireGuardCandidate by remember { mutableStateOf<ProxyProfile?>(null) }
+    var duplicateMatch by remember { mutableStateOf<ProxyProfile?>(null) }
     var localImportError by remember { mutableStateOf<String?>(null) }
 
     var editingProfile by remember { mutableStateOf<ProxyProfile?>(null) }
@@ -99,14 +124,39 @@ fun SingBoxScreen(
     fun inspectDraft(text: String, preferredName: String = "") {
         rawDraft = text
         localImportError = null
-        val report = SingBoxConfigValidator.validateAndInspect(text, customName = preferredName)
+        wireGuardCandidate = null
+        duplicateMatch = null
+        validationReport = null
+
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return
+
+        // Detect WireGuard INI config automatically alongside sing-box configs
+        if (trimmed.contains("[Interface]", ignoreCase = true) && trimmed.contains("[Peer]", ignoreCase = true)) {
+            when (val wg = ProxyUriParser.parseProfile(trimmed, fallbackName = preferredName)) {
+                is ConfigParseResult.Ok -> {
+                    wireGuardCandidate = wg.value
+                    duplicateMatch = ProfileBundleManager.findDuplicate(wg.value, profiles)
+                    if (nameDraft.isBlank()) nameDraft = wg.value.name
+                }
+                is ConfigParseResult.Error -> {
+                    localImportError = wg.message
+                }
+            }
+            return
+        }
+
+        val report = SingBoxConfigValidator.validateAndInspect(trimmed, customName = preferredName)
         validationReport = report
+        report.profile?.let { parsed ->
+            duplicateMatch = ProfileBundleManager.findDuplicate(parsed, profiles)
+        }
         if (report.preview != null && nameDraft.isBlank()) {
             nameDraft = report.preview!!.suggestedName
         }
     }
 
-    // SAF JSON / Text File Picker
+    // SAF JSON / CONF / Text File Picker
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -141,12 +191,49 @@ fun SingBoxScreen(
         }
     }
 
+    // SAF Backup Export (CreateDocument)
+    val backupExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val payload = onExportBackupJson()
+                context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(payload) }
+                    ?: error("Could not open output file.")
+            }.onFailure { err ->
+                localImportError = "Backup failed: ${err.message}"
+            }
+        }
+    }
+
+    // SAF Backup Restore (OpenDocument)
+    val backupRestorer = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Could not read backup file.")
+            }.onSuccess { json ->
+                onRestoreBackupJson(json)
+            }.onFailure { err ->
+                localImportError = "Restore failed: ${err.message}"
+            }
+        }
+    }
+
     // Edit / Rename Profile Dialog
     editingProfile?.let { existing ->
         var editName by remember(existing) { mutableStateOf(existing.name) }
         var editRaw by remember(existing) { mutableStateOf(existing.rawConfig) }
-        val liveCheck = remember(editRaw, editName) {
-            SingBoxConfigValidator.validateAndInspect(editRaw, customName = editName)
+        val isWg = existing.protocol == ProxyProtocol.WIREGUARD ||
+            editRaw.contains("[Interface]", ignoreCase = true)
+        val isValidEdit = remember(editRaw, editName, isWg) {
+            if (isWg) {
+                ProxyUriParser.parseProfile(editRaw, fallbackName = editName) is ConfigParseResult.Ok
+            } else {
+                SingBoxConfigValidator.validateAndInspect(editRaw, customName = editName).isValid
+            }
         }
         AlertDialog(
             onDismissRequest = { editingProfile = null },
@@ -165,19 +252,21 @@ fun SingBoxScreen(
                         onValueChange = { editRaw = it },
                         minLines = 4,
                         maxLines = 8,
-                        label = { Text("URI or sing-box JSON") },
+                        label = { Text(if (isWg) "WireGuard .conf" else "URI or sing-box JSON") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (!liveCheck.isValid) {
-                        liveCheck.errors.take(2).forEach { e ->
-                            Text(e, style = MaterialTheme.typography.bodySmall, color = cyber.error)
-                        }
+                    if (!isValidEdit) {
+                        Text(
+                            text = "Invalid syntax — check fields before saving.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cyber.error
+                        )
                     }
                 }
             },
             confirmButton = {
                 Button(
-                    enabled = liveCheck.isValid,
+                    enabled = isValidEdit,
                     onClick = {
                         onUpdateProfile(existing, editName.ifBlank { existing.name }, editRaw)
                         editingProfile = null
@@ -195,7 +284,7 @@ fun SingBoxScreen(
         AlertDialog(
             onDismissRequest = { pendingDeleteProfile = null },
             title = { Text("${strings.deleteAction} ${target.name}?") },
-            text = { Text("This removes the saved sing-box configuration from CyberMux.") },
+            text = { Text("This removes the saved profile from CyberMux.") },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = cyber.error),
@@ -213,25 +302,64 @@ fun SingBoxScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 44.dp),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 6.dp,
+            bottom = if (onBack == null) 104.dp else 44.dp
+        ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header
+        // Header (Drawer TopBar when used as Bottom Nav Tab; Back Arrow when opened as Subpage)
         item(key = "top_bar") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.closeAction)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(strings.singboxTitle, style = MaterialTheme.typography.headlineSmall)
-                    Text(
-                        strings.singboxSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            if (onOpenDrawer != null && onBack == null) {
+                CyberTopAppBar(
+                    onOpenDrawer = onOpenDrawer,
+                    title = strings.singboxTitle,
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(
+                                onClick = { backupExporter.launch("cybermux-profiles-backup.json") },
+                                enabled = profiles.isNotEmpty()
+                            ) {
+                                Icon(
+                                    imageVector = CyberIcons.Download,
+                                    contentDescription = strings.profilesBackupBtn,
+                                    tint = cyber.accentPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { backupRestorer.launch(arrayOf("application/json", "*/*")) }
+                            ) {
+                                Icon(
+                                    imageVector = CyberIcons.Upload,
+                                    contentDescription = strings.profilesRestoreBtn,
+                                    tint = cyber.accentPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                )
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    onBack?.let { back ->
+                        IconButton(onClick = back) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.closeAction)
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(strings.singboxTitle, style = MaterialTheme.typography.headlineSmall)
+                        Text(
+                            strings.singboxSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
@@ -239,8 +367,29 @@ fun SingBoxScreen(
         // Import Actions Card
         item(key = "import_actions") {
             GlassCard(accentBorder = cyber.accentPrimary.copy(alpha = 0.35f)) {
-                Text(strings.singboxImportHeader, style = MaterialTheme.typography.titleMedium)
-                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.singboxImportHeader, style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(
+                            onClick = { backupExporter.launch("cybermux-profiles-backup.json") },
+                            enabled = profiles.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(strings.profilesBackupBtn, style = MaterialTheme.typography.labelSmall)
+                        }
+                        TextButton(
+                            onClick = { backupRestorer.launch(arrayOf("application/json", "*/*")) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(strings.profilesRestoreBtn, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -320,7 +469,7 @@ fun SingBoxScreen(
                         onValueChange = { inspectDraft(it, nameDraft) },
                         minLines = 3,
                         maxLines = 7,
-                        label = { Text("vless://, vmess://, trojan://, ss://, hy2://, tuic://, or JSON") },
+                        label = { Text("vless://, vmess://, trojan://, ss://, hy2://, tuic://, JSON, or WG .conf") },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -332,7 +481,72 @@ fun SingBoxScreen(
             }
         }
 
-        // Validated Configuration Preview Card (secret-free)
+        // Validated WireGuard .conf Preview
+        wireGuardCandidate?.let { wgProfile ->
+            item(key = "wg_preview") {
+                GlassCard(accentBorder = cyber.connected.copy(alpha = 0.65f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(strings.singboxPreviewTitle, style = MaterialTheme.typography.titleSmall)
+                        StatusPill(text = "WireGuard .conf", color = cyber.connected)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = AppLocaleManager.ltrIsolate("WIREGUARD • ${wgProfile.host}:${wgProfile.port}"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = cyber.accentPrimary
+                    )
+                    duplicateMatch?.let { dup ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "⚠ ${strings.profilesDuplicateWarning}: ${dup.name}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cyber.connecting
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                val finalProfile = wgProfile.copy(
+                                    name = nameDraft.trim().ifBlank { wgProfile.name }.take(64)
+                                )
+                                onSaveValidatedProfile(finalProfile)
+                                rawDraft = ""
+                                nameDraft = ""
+                                wireGuardCandidate = null
+                                duplicateMatch = null
+                                showPasteBox = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(strings.saveAction)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                rawDraft = ""
+                                nameDraft = ""
+                                wireGuardCandidate = null
+                                duplicateMatch = null
+                                showPasteBox = false
+                            },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(strings.cancelAction)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Validated sing-box Configuration Preview Card (secret-free)
         validationReport?.let { report ->
             item(key = "validation_preview") {
                 val border = if (report.isValid) cyber.connected else cyber.error
@@ -372,6 +586,15 @@ fun SingBoxScreen(
                         )
                     }
 
+                    duplicateMatch?.let { dup ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "⚠ ${strings.profilesDuplicateWarning}: ${dup.name}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = cyber.connecting
+                        )
+                    }
+
                     if (report.warnings.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(6.dp))
                         report.warnings.forEach { warn ->
@@ -391,6 +614,7 @@ fun SingBoxScreen(
                                     rawDraft = ""
                                     nameDraft = ""
                                     validationReport = null
+                                    duplicateMatch = null
                                     showPasteBox = false
                                 },
                                 modifier = Modifier.weight(1f),
@@ -405,6 +629,7 @@ fun SingBoxScreen(
                                     rawDraft = ""
                                     nameDraft = ""
                                     validationReport = null
+                                    duplicateMatch = null
                                     showPasteBox = false
                                 },
                                 shape = RoundedCornerShape(12.dp)
@@ -425,23 +650,42 @@ fun SingBoxScreen(
             }
         }
 
-        // Saved Profiles Header
+        // Saved Profiles Header & Engine Filter Chips
         item(key = "saved_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(strings.singboxSavedProfilesTitle, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "${singBoxProfiles.size}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cyber.accentPrimary
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.singboxSavedProfilesTitle, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "${filteredProfiles.size}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cyber.accentPrimary
+                    )
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedFilter == ProfileFilterTab.ALL,
+                        onClick = { selectedFilter = ProfileFilterTab.ALL },
+                        label = { Text("${strings.profilesFilterAll} (${profiles.size})") }
+                    )
+                    FilterChip(
+                        selected = selectedFilter == ProfileFilterTab.SING_BOX,
+                        onClick = { selectedFilter = ProfileFilterTab.SING_BOX },
+                        label = { Text("sing-box (${profiles.count { it.engineType == VpnEngineType.SING_BOX }})") }
+                    )
+                    FilterChip(
+                        selected = selectedFilter == ProfileFilterTab.WIREGUARD,
+                        onClick = { selectedFilter = ProfileFilterTab.WIREGUARD },
+                        label = { Text("WireGuard (${profiles.count { it.protocol == ProxyProtocol.WIREGUARD }})") }
+                    )
+                }
             }
         }
 
-        if (singBoxProfiles.isEmpty()) {
+        if (filteredProfiles.isEmpty()) {
             item(key = "empty_profiles") {
                 GlassCard {
                     Text(
@@ -452,8 +696,10 @@ fun SingBoxScreen(
                 }
             }
         } else {
-            items(singBoxProfiles, key = { it.id }) { profile ->
-                val isActive = profile.id == activeProfileId || (activeProfileId.isBlank() && singBoxProfiles.firstOrNull()?.id == profile.id)
+            items(filteredProfiles, key = { it.id }) { profile ->
+                val isActive = profile.id == activeProfileId ||
+                    (activeProfileId.isBlank() && profile.engineType == VpnEngineType.SING_BOX &&
+                        filteredProfiles.firstOrNull { it.engineType == VpnEngineType.SING_BOX }?.id == profile.id)
                 GlassCard(
                     accentBorder = if (isActive) cyber.accentPrimary else cyber.cardBorder,
                     contentPadding = PaddingValues(13.dp)
@@ -504,14 +750,29 @@ fun SingBoxScreen(
                             )
                         }
                         Row {
-                            IconButton(onClick = { onTestProfile(profile) }, modifier = Modifier.size(36.dp)) {
-                                Icon(CyberIcons.Speed, contentDescription = strings.aetherTestBtn, tint = cyber.connecting, modifier = Modifier.size(19.dp))
+                            IconButton(onClick = { onTestProfile(profile) }, modifier = Modifier.size(34.dp)) {
+                                Icon(CyberIcons.Speed, contentDescription = strings.aetherTestBtn, tint = cyber.connecting, modifier = Modifier.size(18.dp))
                             }
-                            IconButton(onClick = { editingProfile = profile }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Rounded.Edit, contentDescription = strings.editAction, modifier = Modifier.size(18.dp))
+                            IconButton(
+                                onClick = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "CyberMux Profile: ${profile.name}")
+                                        putExtra(Intent.EXTRA_TEXT, profile.rawConfig)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(shareIntent, strings.profilesShareBtn))
+                                    }
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(CyberIcons.Share, contentDescription = strings.profilesShareBtn, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(17.dp))
                             }
-                            IconButton(onClick = { pendingDeleteProfile = profile }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Rounded.Delete, contentDescription = strings.deleteAction, tint = cyber.error, modifier = Modifier.size(18.dp))
+                            IconButton(onClick = { editingProfile = profile }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.Edit, contentDescription = strings.editAction, modifier = Modifier.size(17.dp))
+                            }
+                            IconButton(onClick = { pendingDeleteProfile = profile }, modifier = Modifier.size(34.dp)) {
+                                Icon(Icons.Rounded.Delete, contentDescription = strings.deleteAction, tint = cyber.error, modifier = Modifier.size(17.dp))
                             }
                         }
                     }
@@ -524,7 +785,7 @@ fun SingBoxScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (!isActive) {
+                        if (!isActive && profile.engineType == VpnEngineType.SING_BOX) {
                             OutlinedButton(
                                 onClick = { onSelectActiveProfile(profile.id) },
                                 modifier = Modifier.weight(0.85f),
@@ -536,7 +797,9 @@ fun SingBoxScreen(
                         }
                         Button(
                             onClick = {
-                                onSelectActiveProfile(profile.id)
+                                if (profile.engineType == VpnEngineType.SING_BOX) {
+                                    onSelectActiveProfile(profile.id)
+                                }
                                 onConnectProfile(profile)
                             },
                             modifier = Modifier.weight(1.15f),

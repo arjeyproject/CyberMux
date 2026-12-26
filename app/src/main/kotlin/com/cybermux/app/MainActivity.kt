@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,9 +26,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +38,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +52,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.cybermux.core.designsystem.CyberDrawerItem
+import com.cybermux.core.designsystem.CyberDrawerSection
+import com.cybermux.core.designsystem.CyberIcons
 import com.cybermux.core.designsystem.CyberMuxTheme
+import com.cybermux.core.designsystem.CyberNavigationDrawerContent
 import com.cybermux.core.designsystem.CyberNavigationRail
 import com.cybermux.core.designsystem.FirstLaunchYouTubeScreen
 import com.cybermux.core.designsystem.LocalCyberColors
@@ -59,6 +67,7 @@ import com.cybermux.core.localization.ProvideCyberLocalization
 import com.cybermux.core.model.ProxyProtocol
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
+import com.cybermux.core.network.CloudflareApiClient
 import com.cybermux.feature.admin.AdminScreen
 import com.cybermux.feature.aether.AetherScreen
 import com.cybermux.feature.aether.SingBoxScreen
@@ -68,17 +77,19 @@ import com.cybermux.feature.cleanip.CleanIpScreen
 import com.cybermux.feature.cloudflare.CloudflareScreen
 import com.cybermux.feature.home.HomeScreen
 import com.cybermux.feature.settings.AboutScreen
+import com.cybermux.feature.settings.HelpGuideScreen
 import com.cybermux.feature.settings.SettingsScreen
 import com.cybermux.feature.tor.TorScreen
 import com.cybermux.vpn.engines.VpnStartRequest
+import kotlinx.coroutines.launch
 
 object CyberRoutes {
     // Primary 3 Bottom Navigation Destinations
     const val HOME = "home"
+    const val PROFILES = "profiles"
     const val SETTINGS = "settings"
-    const val ABOUT = "about"
 
-    // Organized Subpages (Settings > VPN Engines / Advanced Network / Home shortcuts)
+    // Organized Drawer & Settings Subpages
     const val CLEAN_IP = "clean_ip"
     const val SINGBOX = "singbox"
     const val AETHER = "aether"
@@ -86,6 +97,8 @@ object CyberRoutes {
     const val TOR = "tor"
     const val CLOUDFLARE = "cloudflare"
     const val AI = "ai"
+    const val HELP = "help"
+    const val ABOUT = "about"
     const val ADMIN = "admin"
 }
 
@@ -125,7 +138,6 @@ class MainActivity : AppCompatActivity() {
                     val useDarkSystemBars = showOnboarding || cyber.isDark
                     val view = LocalView.current
 
-                    // Synchronize Android status bar & navigation bar icon contrast with active theme
                     SideEffect {
                         val controller = WindowCompat.getInsetsController(window, view)
                         controller.isAppearanceLightStatusBars = !useDarkSystemBars
@@ -214,6 +226,14 @@ private fun CyberMuxAppShell(
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: CyberRoutes.HOME
 
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+
+    // Android Back button closes drawer first before navigating back
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
+
     // Protect Cloudflare API token & Owner Admin Console screens against screenshots
     val isSensitive = currentRoute == CyberRoutes.ADMIN || currentRoute == CyberRoutes.CLOUDFLARE
     DisposableEffect(isSensitive) {
@@ -227,6 +247,7 @@ private fun CyberMuxAppShell(
     val networkEnv by viewModel.networkEnvironment.collectAsStateWithLifecycle()
     val refreshingIp by viewModel.isRefreshingIp.collectAsStateWithLifecycle()
     val pingResult by viewModel.pingResult.collectAsStateWithLifecycle()
+    val diagnosticsReport by viewModel.diagnosticsReport.collectAsStateWithLifecycle()
     val activeIspFp by viewModel.activeIspFingerprint.collectAsStateWithLifecycle()
     val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
     val allEndpoints by viewModel.allEndpoints.collectAsStateWithLifecycle()
@@ -245,7 +266,6 @@ private fun CyberMuxAppShell(
     val testingAllAi by viewModel.isTestingAllAi.collectAsStateWithLifecycle()
     val adminState by viewModel.adminState.collectAsStateWithLifecycle()
 
-    // Optional startup auto-connect once per app session when user enabled it
     var autoConnectTriggered by remember { mutableStateOf(false) }
     LaunchedEffect(preferences.autoConnectOnLaunch) {
         if (preferences.autoConnectOnLaunch && !autoConnectTriggered && tunnelState is TunnelState.Disconnected) {
@@ -260,16 +280,21 @@ private fun CyberMuxAppShell(
         singBoxProfiles.firstOrNull { it.id == preferences.activeSingBoxProfileId } ?: singBoxProfiles.firstOrNull()
     }
 
-    // Simplified 3-tab bottom navigation: Home, Settings, About
+    // Simplified 3-tab bottom navigation: Home, Profiles, Settings
     val mainDestinations = listOf(
         NavDestinationItem(CyberRoutes.HOME, strings.navHome, Icons.Rounded.Home),
-        NavDestinationItem(CyberRoutes.SETTINGS, strings.navSettings, Icons.Rounded.Settings),
-        NavDestinationItem(CyberRoutes.ABOUT, strings.navAbout, Icons.Rounded.Info)
+        NavDestinationItem(CyberRoutes.PROFILES, strings.navProfiles, CyberIcons.Profiles),
+        NavDestinationItem(CyberRoutes.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
     )
     val selectedTabIndex = mainDestinations.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
     val showMainNavigation = mainDestinations.any { it.route == currentRoute }
 
+    fun openDrawer() {
+        scope.launch { drawerState.open() }
+    }
+
     fun navigateTop(route: String) {
+        scope.launch { drawerState.close() }
         if (currentRoute == route) return
         navController.navigate(route) {
             popUpTo(CyberRoutes.HOME) { saveState = true }
@@ -279,292 +304,504 @@ private fun CyberMuxAppShell(
     }
 
     fun navigateSubpage(route: String) {
+        scope.launch { drawerState.close() }
         if (currentRoute == route) return
         navController.navigate(route) {
             launchSingleTop = true
         }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(cyber.heroGlowStart, cyber.heroGlowEnd, MaterialTheme.colorScheme.background)
+    // Categorized Hamburger Navigation Drawer (zero broken links, zero confusing duplicates)
+    val drawerSections = listOf(
+        CyberDrawerSection(
+            title = strings.drawerSectionMain,
+            items = listOf(
+                CyberDrawerItem(
+                    id = "home",
+                    label = strings.navHome,
+                    icon = Icons.Rounded.Home,
+                    selected = currentRoute == CyberRoutes.HOME,
+                    onClick = { navigateTop(CyberRoutes.HOME) }
+                ),
+                CyberDrawerItem(
+                    id = "profiles",
+                    label = strings.drawerConnectionProfiles,
+                    icon = CyberIcons.Profiles,
+                    badge = if (profiles.isNotEmpty()) "${profiles.size}" else null,
+                    selected = currentRoute == CyberRoutes.PROFILES,
+                    onClick = { navigateTop(CyberRoutes.PROFILES) }
+                ),
+                CyberDrawerItem(
+                    id = "clean_ip",
+                    label = strings.scannerTitle,
+                    icon = CyberIcons.Radar,
+                    selected = currentRoute == CyberRoutes.CLEAN_IP,
+                    onClick = { navigateSubpage(CyberRoutes.CLEAN_IP) }
                 )
             )
-    ) {
-        val useRail = maxWidth >= 600.dp
-
-        Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            if (useRail && showMainNavigation) {
-                CyberNavigationRail(
-                    items = mainDestinations,
-                    selectedIndex = selectedTabIndex,
-                    onSelect = { idx -> navigateTop(mainDestinations[idx].route) }
+        ),
+        CyberDrawerSection(
+            title = strings.drawerSectionEngines,
+            items = listOf(
+                CyberDrawerItem(
+                    id = "singbox",
+                    label = strings.engineSingBox,
+                    icon = CyberIcons.Layers,
+                    badge = if (singBoxProfiles.isNotEmpty()) "${singBoxProfiles.size}" else null,
+                    selected = currentRoute == CyberRoutes.SINGBOX,
+                    onClick = { navigateSubpage(CyberRoutes.SINGBOX) }
+                ),
+                CyberDrawerItem(
+                    id = "aether",
+                    label = strings.engineAetherMasque,
+                    icon = CyberIcons.Hub,
+                    badge = "v2.5.0",
+                    selected = currentRoute == CyberRoutes.AETHER,
+                    onClick = { navigateSubpage(CyberRoutes.AETHER) }
+                ),
+                CyberDrawerItem(
+                    id = "warp_wg",
+                    label = strings.warpWgTitle,
+                    icon = CyberIcons.Shield,
+                    selected = currentRoute == CyberRoutes.WARP_WG,
+                    onClick = { navigateSubpage(CyberRoutes.WARP_WG) }
+                ),
+                CyberDrawerItem(
+                    id = "tor",
+                    label = strings.engineTor,
+                    icon = CyberIcons.Globe,
+                    badge = if (torStatus.isRunning) "ON" else null,
+                    selected = currentRoute == CyberRoutes.TOR,
+                    onClick = { navigateSubpage(CyberRoutes.TOR) }
                 )
-            }
-
-            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                NavHost(
-                    navController = navController,
-                    startDestination = CyberRoutes.HOME,
-                    enterTransition = { fadeIn(tween(180)) },
-                    exitTransition = { fadeOut(tween(140)) },
-                    popEnterTransition = { fadeIn(tween(180)) },
-                    popExitTransition = { fadeOut(tween(140)) },
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    // 1. HOME
-                    composable(CyberRoutes.HOME) {
-                        HomeScreen(
-                            tunnelState = tunnelState,
-                            preferences = preferences,
-                            ipIntelligence = ipIntel,
-                            networkEnv = networkEnv,
-                            isRefreshingIp = refreshingIp,
-                            pingResult = pingResult,
-                            activeSingBoxProfile = activeSingBoxProfile,
-                            singBoxProfileCount = singBoxProfiles.size,
-                            onToggleConnect = {
-                                if (tunnelState is TunnelState.Connected ||
-                                    tunnelState is TunnelState.Connecting ||
-                                    tunnelState is TunnelState.Reconnecting
-                                ) {
-                                    viewModel.disconnectVpn()
-                                } else {
-                                    onRequestVpnConnect(viewModel.buildStartRequest())
-                                }
-                            },
-                            onSelectEngine = { viewModel.setSelectedEngine(it) },
-                            onRefreshIp = { viewModel.refreshIpIntelligence() },
-                            onTestPing = { viewModel.testHomePing() },
-                            onNavigateCleanIp = { navigateSubpage(CyberRoutes.CLEAN_IP) },
-                            onNavigateSingBox = { navigateSubpage(CyberRoutes.SINGBOX) }
-                        )
+            )
+        ),
+        CyberDrawerSection(
+            title = strings.drawerSectionTools,
+            items = listOf(
+                CyberDrawerItem(
+                    id = "ping",
+                    label = strings.drawerPingTest,
+                    icon = CyberIcons.Speed,
+                    badge = pingResult.latencyMs?.let { "${it}ms" },
+                    onClick = {
+                        navigateTop(CyberRoutes.HOME)
+                        viewModel.testHomePing()
                     }
+                ),
+                CyberDrawerItem(
+                    id = "diagnostics",
+                    label = strings.drawerDiagnostics,
+                    icon = CyberIcons.HeartPulse,
+                    selected = currentRoute == CyberRoutes.AI,
+                    onClick = { navigateSubpage(CyberRoutes.AI) }
+                ),
+                CyberDrawerItem(
+                    id = "dns",
+                    label = strings.drawerDnsSettings,
+                    icon = CyberIcons.Dns,
+                    badge = preferences.dnsPreset.displayName.substringBefore(' '),
+                    onClick = { navigateTop(CyberRoutes.SETTINGS) }
+                )
+            )
+        ),
+        CyberDrawerSection(
+            title = strings.drawerSectionCloudflare,
+            items = listOf(
+                CyberDrawerItem(
+                    id = "cloudflare_worker",
+                    label = strings.drawerMyWorker,
+                    icon = CyberIcons.Cloud,
+                    badge = if (cfState.activeWorkerUrl.isNotBlank()) "LIVE" else null,
+                    selected = currentRoute == CyberRoutes.CLOUDFLARE,
+                    onClick = { navigateSubpage(CyberRoutes.CLOUDFLARE) }
+                )
+            )
+        ),
+        CyberDrawerSection(
+            title = strings.drawerSectionApp,
+            items = listOf(
+                CyberDrawerItem(
+                    id = "settings",
+                    label = strings.navSettings,
+                    icon = Icons.Rounded.Settings,
+                    selected = currentRoute == CyberRoutes.SETTINGS,
+                    onClick = { navigateTop(CyberRoutes.SETTINGS) }
+                ),
+                CyberDrawerItem(
+                    id = "help",
+                    label = strings.drawerHelpGuide,
+                    icon = CyberIcons.Help,
+                    selected = currentRoute == CyberRoutes.HELP,
+                    onClick = { navigateSubpage(CyberRoutes.HELP) }
+                ),
+                CyberDrawerItem(
+                    id = "about",
+                    label = strings.settingsAbout,
+                    icon = CyberIcons.Info,
+                    selected = currentRoute == CyberRoutes.ABOUT,
+                    onClick = { navigateSubpage(CyberRoutes.ABOUT) }
+                )
+            )
+        )
+    )
 
-                    // 2. SETTINGS
-                    composable(CyberRoutes.SETTINGS) {
-                        SettingsScreen(
-                            preferences = preferences,
-                            appVersionName = BuildConfig.VERSION_NAME,
-                            singBoxProfileCount = singBoxProfiles.size,
-                            wireGuardProfileCount = wireGuardProfiles.size,
-                            updateStatusMessage = updateStatus,
-                            isCheckingUpdates = checkingUpdates,
-                            settingsFeedback = settingsFeedback,
-                            onSelectLanguage = { viewModel.setLanguage(it) },
-                            onSelectTheme = { viewModel.setThemeMode(it) },
-                            onToggleDynamicColor = { viewModel.setDynamicColor(it) },
-                            onToggleNotifications = { viewModel.setNotificationsEnabled(it) },
-                            onToggleAutoConnectLaunch = { viewModel.setAutoConnectOnLaunch(it) },
-                            onToggleAutoScanNetwork = { viewModel.setAutoScanOnNetworkChange(it) },
-                            onToggleAutoReconnect = { viewModel.setAutoReconnect(it) },
-                            onToggleIpv6 = { viewModel.setEnableIpv6(it) },
-                            onSelectDnsPreset = { viewModel.setDnsPreset(it) },
-                            onSaveCustomDns = { p, s -> viewModel.setCustomDns(p, s) },
-                            onSelectSplitTunnelMode = { viewModel.setSplitTunnelMode(it) },
-                            onSaveScannerConfig = { t, c, pr -> viewModel.setScannerConfig(t, c, pr) },
-                            onToggleMinimalLogs = { viewModel.setPrivacyMinimalLogs(it) },
-                            onOpenSystemVpnSettings = onOpenSystemVpnSettings,
-                            onOpenAetherSettings = { navigateSubpage(CyberRoutes.AETHER) },
-                            onOpenSingBoxImporter = { navigateSubpage(CyberRoutes.SINGBOX) },
-                            onOpenWarpWgSettings = { navigateSubpage(CyberRoutes.WARP_WG) },
-                            onOpenTorSettings = { navigateSubpage(CyberRoutes.TOR) },
-                            onOpenCleanIpScanner = { navigateSubpage(CyberRoutes.CLEAN_IP) },
-                            onOpenDiagnostics = { navigateSubpage(CyberRoutes.AI) },
-                            onOpenCloudflareManager = { navigateSubpage(CyberRoutes.CLOUDFLARE) },
-                            onClearCache = { viewModel.clearCache() },
-                            onResetPreferences = { viewModel.resetPreferences() },
-                            onClearVaultSecrets = { viewModel.clearEncryptedVault() },
-                            onCheckForUpdates = { viewModel.checkForUpdates() }
-                        )
-                    }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = showMainNavigation || drawerState.isOpen,
+        drawerContent = {
+            CyberNavigationDrawerContent(
+                tunnelState = tunnelState,
+                versionLabel = "v${BuildConfig.VERSION_NAME}",
+                sections = drawerSections
+            )
+        }
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(cyber.heroGlowStart, cyber.heroGlowEnd, MaterialTheme.colorScheme.background)
+                    )
+                )
+        ) {
+            val useRail = maxWidth >= 600.dp
 
-                    // 3. ABOUT
-                    composable(CyberRoutes.ABOUT) {
-                        AboutScreen(
-                            appVersionName = BuildConfig.VERSION_NAME,
-                            onOpenYouTubeSubscribe = { onOpenUrl(MainActivity.YOUTUBE_SUBSCRIBE_URL) },
-                            onOpenYouTubeChannel = { onOpenUrl(MainActivity.YOUTUBE_CHANNEL_URL) },
-                            onOpenTelegramChannel = { onOpenUrl(MainActivity.TELEGRAM_CHANNEL_URL) },
-                            onOpenAdminConsole = { navigateSubpage(CyberRoutes.ADMIN) }
-                        )
-                    }
-
-                    // SUBPAGE: CLEAN IP SCANNER
-                    composable(CyberRoutes.CLEAN_IP) {
-                        CleanIpScreen(
-                            scanProgress = scanProgress,
-                            ipIntelligence = ipIntel,
-                            networkEnv = networkEnv,
-                            activeIspFingerprint = activeIspFp,
-                            allEndpoints = allEndpoints,
-                            recommendedForIsp = recommendedForIsp,
-                            favorites = favorites,
-                            scanHistory = scanHistory,
-                            selectedEndpointAddress = preferences.selectedEndpointAddress,
-                            onStartQuickScan = { viewModel.startEndpointScan(deep = false) },
-                            onStartDeepScan = { viewModel.startEndpointScan(deep = true) },
-                            onStopScan = { viewModel.stopEndpointScan() },
-                            onToggleFavorite = { viewModel.toggleEndpointFavorite(it) },
-                            onPingEndpoint = { viewModel.pingScannedEndpoint(it) },
-                            onUseAndConnect = { ep ->
-                                viewModel.selectEndpointAddress(ep.address)
-                                viewModel.setSelectedEngine(VpnEngineType.WARP_WIREGUARD)
-                                onRequestVpnConnect(
-                                    viewModel.buildStartRequest(
-                                        engineOverride = VpnEngineType.WARP_WIREGUARD,
-                                        endpointOverride = ep.address
-                                    )
-                                )
-                                navigateTop(CyberRoutes.HOME)
-                            },
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
-
-                    // SUBPAGE: SING-BOX IMPORTER
-                    composable(CyberRoutes.SINGBOX) {
-                        SingBoxScreen(
-                            profiles = profiles,
-                            activeProfileId = preferences.activeSingBoxProfileId,
-                            feedback = profileFeedback,
-                            onSaveValidatedProfile = { viewModel.saveValidatedProfile(it) },
-                            onUpdateProfile = { p, name, raw -> viewModel.updateProfile(p, name, raw) },
-                            onSelectActiveProfile = { viewModel.setActiveSingBoxProfile(it) },
-                            onDeleteProfile = { viewModel.deleteProfile(it) },
-                            onConnectProfile = { profile ->
-                                viewModel.setSelectedEngine(VpnEngineType.SING_BOX)
-                                onRequestVpnConnect(viewModel.buildStartRequest(profile = profile))
-                                navigateTop(CyberRoutes.HOME)
-                            },
-                            onTestProfile = { viewModel.testProfileLatency(it) },
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
-
-                    // SUBPAGE: AETHER CORE
-                    composable(CyberRoutes.AETHER) {
-                        AetherScreen(
-                            tunnelState = tunnelState,
-                            selectedAetherMode = preferences.selectedAetherMode,
-                            engineLogs = engineLogs,
-                            onSelectAetherMode = { viewModel.setSelectedAetherMode(it) },
-                            onConnectAether = { mode, nat64, exitFilter ->
-                                viewModel.setSelectedAetherMode(mode)
-                                viewModel.setSelectedEngine(VpnEngineType.AETHER_MASQUE)
-                                onRequestVpnConnect(
-                                    viewModel.buildStartRequest(
-                                        engineOverride = VpnEngineType.AETHER_MASQUE,
-                                        aetherModeOverride = mode,
-                                        nat64Country = nat64,
-                                        exitLocationFilter = exitFilter
-                                    )
-                                )
-                            },
-                            onDisconnect = { viewModel.disconnectVpn() },
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
-
-                    // SUBPAGE: WARP & WIREGUARD
-                    composable(CyberRoutes.WARP_WG) {
-                        WarpWireGuardScreen(
-                            mtu = preferences.mtu,
-                            selectedEndpoint = preferences.selectedEndpointAddress,
-                            wireGuardProfiles = wireGuardProfiles,
-                            feedback = profileFeedback,
-                            onSelectMtu = { viewModel.setMtu(it) },
-                            onResetWarpIdentity = { viewModel.resetWarpIdentity() },
-                            onOpenCleanIpScanner = { navigateSubpage(CyberRoutes.CLEAN_IP) },
-                            onImportWireGuardConf = { name, raw -> viewModel.importProfile(name, raw) },
-                            onConnectWireGuardProfile = { profile ->
-                                viewModel.setSelectedEngine(VpnEngineType.WARP_WIREGUARD)
-                                onRequestVpnConnect(viewModel.buildStartRequest(profile = profile))
-                                navigateTop(CyberRoutes.HOME)
-                            },
-                            onTestProfile = { viewModel.testProfileLatency(it) },
-                            onDeleteProfile = { viewModel.deleteProfile(it) },
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
-
-                    // SUBPAGE: TOR NETWORK
-                    composable(CyberRoutes.TOR) {
-                        TorScreen(
-                            torStatus = torStatus,
-                            vpnModeEnabled = preferences.torVpnMode,
-                            autoRetryEnabled = preferences.torAutoRetry,
-                            onToggleVpnMode = { viewModel.setTorVpnMode(it) },
-                            onToggleAutoRetry = { viewModel.setTorAutoRetry(it) },
-                            onStartTor = {
-                                if (preferences.torVpnMode) {
-                                    viewModel.setSelectedEngine(VpnEngineType.TOR)
-                                    onRequestVpnConnect(viewModel.buildStartRequest(engineOverride = VpnEngineType.TOR))
-                                } else {
-                                    viewModel.startTorProxyOnly()
-                                }
-                            },
-                            onStopTor = { viewModel.stopTor() },
-                            onNewIdentity = { viewModel.requestTorNewIdentity() },
-                            onVerifyExitIp = { viewModel.verifyTorExitIp() },
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
-
-                    // SUBPAGE: CLOUDFLARE WORKER MANAGER
-                    composable(CyberRoutes.CLOUDFLARE) {
-                        CloudflareScreen(
-                            state = cfState,
-                            onConnectToken = { viewModel.connectCloudflareToken(it) },
-                            onDisconnectToken = { viewModel.disconnectCloudflareToken() },
-                            onRefreshWorkers = { viewModel.refreshCloudflareWorkers() },
-                            onDeployWorker = { name, tpl -> viewModel.deployCloudflareWorker(name, tpl) },
-                            onDeleteWorker = { viewModel.deleteCloudflareWorker(it) },
-                            onTestWorkerHealth = { viewModel.testCloudflareWorkerHealth(it) },
-                            onAnalyzeErrorCode = { viewModel.analyzeCloudflareErrorCode(it) },
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
-
-                    // SUBPAGE: CONNECTION & AI DIAGNOSTICS
-                    composable(CyberRoutes.AI) {
-                        AiConnectivityScreen(
-                            results = aiResults,
-                            isTestingAll = testingAllAi,
-                            observedPublicIp = (tunnelState as? TunnelState.Connected)?.exitIp ?: ipIntel.ip,
-                            onRunAllTests = { viewModel.runAllAiConnectivityTests() },
-                            onTestSingle = { viewModel.runSingleAiConnectivityTest(it) },
-                            onOpenService = onOpenUrl,
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
-
-                    // SUBPAGE: HIDDEN OWNER ADMIN CONSOLE
-                    composable(CyberRoutes.ADMIN) {
-                        AdminScreen(
-                            state = adminState,
-                            defaultWorkerUrl = preferences.adminWorkerUrl,
-                            onAuthenticate = { url, code -> viewModel.authenticateAdmin(url, code) },
-                            onRefreshDashboard = { viewModel.refreshAdminDashboard() },
-                            onUpdateRemoteConfig = { maint, scanner, flags, protos ->
-                                viewModel.updateAdminRemoteConfig(maint, scanner, flags, protos)
-                            },
-                            onSignOut = { viewModel.signOutAdmin() },
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
-                }
-
-                if (!useRail && showMainNavigation) {
-                    WaterDropNavigationBar(
+            Row(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                if (useRail && showMainNavigation) {
+                    CyberNavigationRail(
                         items = mainDestinations,
                         selectedIndex = selectedTabIndex,
                         onSelect = { idx -> navigateTop(mainDestinations[idx].route) },
-                        modifier = Modifier.align(Alignment.BottomCenter)
+                        onOpenDrawer = { openDrawer() }
                     )
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = CyberRoutes.HOME,
+                        enterTransition = { fadeIn(tween(180)) },
+                        exitTransition = { fadeOut(tween(140)) },
+                        popEnterTransition = { fadeIn(tween(180)) },
+                        popExitTransition = { fadeOut(tween(140)) },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        // 1. HOME (Bottom Nav Tab 1)
+                        composable(CyberRoutes.HOME) {
+                            HomeScreen(
+                                tunnelState = tunnelState,
+                                preferences = preferences,
+                                ipIntelligence = ipIntel,
+                                networkEnv = networkEnv,
+                                isRefreshingIp = refreshingIp,
+                                pingResult = pingResult,
+                                activeSingBoxProfile = activeSingBoxProfile,
+                                singBoxProfileCount = singBoxProfiles.size,
+                                onOpenDrawer = { openDrawer() },
+                                onToggleConnect = {
+                                    if (tunnelState is TunnelState.Connected ||
+                                        tunnelState is TunnelState.Connecting ||
+                                        tunnelState is TunnelState.Reconnecting
+                                    ) {
+                                        viewModel.disconnectVpn()
+                                    } else {
+                                        onRequestVpnConnect(viewModel.buildStartRequest())
+                                    }
+                                },
+                                onSelectEngine = { viewModel.setSelectedEngine(it) },
+                                onRefreshIp = { viewModel.refreshIpIntelligence() },
+                                onTestPing = { viewModel.testHomePing() },
+                                onNavigateCleanIp = { navigateSubpage(CyberRoutes.CLEAN_IP) },
+                                onNavigateProfiles = { navigateTop(CyberRoutes.PROFILES) },
+                                onNavigateSettings = { navigateTop(CyberRoutes.SETTINGS) }
+                            )
+                        }
+
+                        // 2. PROFILES (Bottom Nav Tab 2 — Unified sing-box & WireGuard Manager)
+                        composable(CyberRoutes.PROFILES) {
+                            SingBoxScreen(
+                                profiles = profiles,
+                                activeProfileId = preferences.activeSingBoxProfileId,
+                                feedback = profileFeedback,
+                                onSaveValidatedProfile = { viewModel.saveValidatedProfile(it) },
+                                onUpdateProfile = { p, name, raw -> viewModel.updateProfile(p, name, raw) },
+                                onSelectActiveProfile = { viewModel.setActiveSingBoxProfile(it) },
+                                onDeleteProfile = { viewModel.deleteProfile(it) },
+                                onConnectProfile = { profile ->
+                                    val targetEngine = if (profile.protocol == ProxyProtocol.WIREGUARD) {
+                                        VpnEngineType.WARP_WIREGUARD
+                                    } else {
+                                        VpnEngineType.SING_BOX
+                                    }
+                                    viewModel.setSelectedEngine(targetEngine)
+                                    onRequestVpnConnect(viewModel.buildStartRequest(engineOverride = targetEngine, profile = profile))
+                                    navigateTop(CyberRoutes.HOME)
+                                },
+                                onTestProfile = { viewModel.testProfileLatency(it) },
+                                onExportBackupJson = { viewModel.exportProfilesBackupJson() },
+                                onRestoreBackupJson = { viewModel.restoreProfilesFromBackupJson(it) },
+                                onBack = null,
+                                onOpenDrawer = { openDrawer() }
+                            )
+                        }
+
+                        // 3. SETTINGS (Bottom Nav Tab 3)
+                        composable(CyberRoutes.SETTINGS) {
+                            SettingsScreen(
+                                preferences = preferences,
+                                appVersionName = BuildConfig.VERSION_NAME,
+                                singBoxProfileCount = singBoxProfiles.size,
+                                wireGuardProfileCount = wireGuardProfiles.size,
+                                updateStatusMessage = updateStatus,
+                                isCheckingUpdates = checkingUpdates,
+                                settingsFeedback = settingsFeedback,
+                                onOpenDrawer = { openDrawer() },
+                                onSelectLanguage = { viewModel.setLanguage(it) },
+                                onSelectTheme = { viewModel.setThemeMode(it) },
+                                onToggleDynamicColor = { viewModel.setDynamicColor(it) },
+                                onToggleNotifications = { viewModel.setNotificationsEnabled(it) },
+                                onToggleAutoConnectLaunch = { viewModel.setAutoConnectOnLaunch(it) },
+                                onToggleAutoScanNetwork = { viewModel.setAutoScanOnNetworkChange(it) },
+                                onToggleAutoReconnect = { viewModel.setAutoReconnect(it) },
+                                onSelectConnectionTimeoutSec = { viewModel.setConnectionTimeoutSec(it) },
+                                onToggleIpv6 = { viewModel.setEnableIpv6(it) },
+                                onSelectDnsPreset = { viewModel.setDnsPreset(it) },
+                                onSaveCustomDns = { p, s -> viewModel.setCustomDns(p, s) },
+                                onSelectSplitTunnelMode = { viewModel.setSplitTunnelMode(it) },
+                                onSaveScannerConfig = { t, c, pr -> viewModel.setScannerConfig(t, c, pr) },
+                                onToggleMinimalLogs = { viewModel.setPrivacyMinimalLogs(it) },
+                                onOpenSystemVpnSettings = onOpenSystemVpnSettings,
+                                onOpenAetherSettings = { navigateSubpage(CyberRoutes.AETHER) },
+                                onOpenSingBoxImporter = { navigateSubpage(CyberRoutes.SINGBOX) },
+                                onOpenWarpWgSettings = { navigateSubpage(CyberRoutes.WARP_WG) },
+                                onOpenTorSettings = { navigateSubpage(CyberRoutes.TOR) },
+                                onOpenCleanIpScanner = { navigateSubpage(CyberRoutes.CLEAN_IP) },
+                                onOpenDiagnostics = { navigateSubpage(CyberRoutes.AI) },
+                                onOpenCloudflareManager = { navigateSubpage(CyberRoutes.CLOUDFLARE) },
+                                onOpenHelp = { navigateSubpage(CyberRoutes.HELP) },
+                                onOpenAbout = { navigateSubpage(CyberRoutes.ABOUT) },
+                                onClearCache = { viewModel.clearCache() },
+                                onResetPreferences = { viewModel.resetPreferences() },
+                                onClearVaultSecrets = { viewModel.clearEncryptedVault() },
+                                onCheckForUpdates = { viewModel.checkForUpdates() }
+                            )
+                        }
+
+                        // SUBPAGE: CLEAN IP SCANNER
+                        composable(CyberRoutes.CLEAN_IP) {
+                            CleanIpScreen(
+                                scanProgress = scanProgress,
+                                ipIntelligence = ipIntel,
+                                networkEnv = networkEnv,
+                                activeIspFingerprint = activeIspFp,
+                                allEndpoints = allEndpoints,
+                                recommendedForIsp = recommendedForIsp,
+                                favorites = favorites,
+                                scanHistory = scanHistory,
+                                selectedEndpointAddress = preferences.selectedEndpointAddress,
+                                onStartQuickScan = { viewModel.startEndpointScan(deep = false) },
+                                onStartDeepScan = { viewModel.startEndpointScan(deep = true) },
+                                onStopScan = { viewModel.stopEndpointScan() },
+                                onToggleFavorite = { viewModel.toggleEndpointFavorite(it) },
+                                onPingEndpoint = { viewModel.pingScannedEndpoint(it) },
+                                onUseAndConnect = { ep ->
+                                    viewModel.selectEndpointAddress(ep.address)
+                                    viewModel.setSelectedEngine(VpnEngineType.WARP_WIREGUARD)
+                                    onRequestVpnConnect(
+                                        viewModel.buildStartRequest(
+                                            engineOverride = VpnEngineType.WARP_WIREGUARD,
+                                            endpointOverride = ep.address
+                                        )
+                                    )
+                                    navigateTop(CyberRoutes.HOME)
+                                },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: SING-BOX IMPORTER (when entered from Drawer > VPN Engines or Settings)
+                        composable(CyberRoutes.SINGBOX) {
+                            SingBoxScreen(
+                                profiles = profiles,
+                                activeProfileId = preferences.activeSingBoxProfileId,
+                                feedback = profileFeedback,
+                                onSaveValidatedProfile = { viewModel.saveValidatedProfile(it) },
+                                onUpdateProfile = { p, name, raw -> viewModel.updateProfile(p, name, raw) },
+                                onSelectActiveProfile = { viewModel.setActiveSingBoxProfile(it) },
+                                onDeleteProfile = { viewModel.deleteProfile(it) },
+                                onConnectProfile = { profile ->
+                                    val targetEngine = if (profile.protocol == ProxyProtocol.WIREGUARD) {
+                                        VpnEngineType.WARP_WIREGUARD
+                                    } else {
+                                        VpnEngineType.SING_BOX
+                                    }
+                                    viewModel.setSelectedEngine(targetEngine)
+                                    onRequestVpnConnect(viewModel.buildStartRequest(engineOverride = targetEngine, profile = profile))
+                                    navigateTop(CyberRoutes.HOME)
+                                },
+                                onTestProfile = { viewModel.testProfileLatency(it) },
+                                onExportBackupJson = { viewModel.exportProfilesBackupJson() },
+                                onRestoreBackupJson = { viewModel.restoreProfilesFromBackupJson(it) },
+                                onBack = { navController.popBackStack() },
+                                onOpenDrawer = null
+                            )
+                        }
+
+                        // SUBPAGE: AETHER CORE v2.5.0
+                        composable(CyberRoutes.AETHER) {
+                            AetherScreen(
+                                tunnelState = tunnelState,
+                                selectedAetherMode = preferences.selectedAetherMode,
+                                selectedScanMode = preferences.aetherScanMode,
+                                fragmentH2Enabled = preferences.aetherFragmentH2,
+                                engineLogs = engineLogs,
+                                onSelectAetherMode = { viewModel.setSelectedAetherMode(it) },
+                                onSelectScanMode = { viewModel.setAetherScanMode(it) },
+                                onToggleFragmentH2 = { viewModel.setAetherFragmentH2(it) },
+                                onConnectAether = { mode, nat64, exitFilter ->
+                                    viewModel.setSelectedAetherMode(mode)
+                                    viewModel.setSelectedEngine(VpnEngineType.AETHER_MASQUE)
+                                    onRequestVpnConnect(
+                                        viewModel.buildStartRequest(
+                                            engineOverride = VpnEngineType.AETHER_MASQUE,
+                                            aetherModeOverride = mode,
+                                            nat64Country = nat64,
+                                            exitLocationFilter = exitFilter
+                                        )
+                                    )
+                                },
+                                onDisconnect = { viewModel.disconnectVpn() },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: WARP & WIREGUARD
+                        composable(CyberRoutes.WARP_WG) {
+                            WarpWireGuardScreen(
+                                mtu = preferences.mtu,
+                                selectedEndpoint = preferences.selectedEndpointAddress,
+                                wireGuardProfiles = wireGuardProfiles,
+                                feedback = profileFeedback,
+                                onSelectMtu = { viewModel.setMtu(it) },
+                                onResetWarpIdentity = { viewModel.resetWarpIdentity() },
+                                onOpenCleanIpScanner = { navigateSubpage(CyberRoutes.CLEAN_IP) },
+                                onImportWireGuardConf = { name, raw -> viewModel.importProfile(name, raw) },
+                                onConnectWireGuardProfile = { profile ->
+                                    viewModel.setSelectedEngine(VpnEngineType.WARP_WIREGUARD)
+                                    onRequestVpnConnect(viewModel.buildStartRequest(profile = profile))
+                                    navigateTop(CyberRoutes.HOME)
+                                },
+                                onTestProfile = { viewModel.testProfileLatency(it) },
+                                onDeleteProfile = { viewModel.deleteProfile(it) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: TOR NETWORK
+                        composable(CyberRoutes.TOR) {
+                            TorScreen(
+                                torStatus = torStatus,
+                                vpnModeEnabled = preferences.torVpnMode,
+                                autoRetryEnabled = preferences.torAutoRetry,
+                                onToggleVpnMode = { viewModel.setTorVpnMode(it) },
+                                onToggleAutoRetry = { viewModel.setTorAutoRetry(it) },
+                                onStartTor = {
+                                    if (preferences.torVpnMode) {
+                                        viewModel.setSelectedEngine(VpnEngineType.TOR)
+                                        onRequestVpnConnect(viewModel.buildStartRequest(engineOverride = VpnEngineType.TOR))
+                                    } else {
+                                        viewModel.startTorProxyOnly()
+                                    }
+                                },
+                                onStopTor = { viewModel.stopTor() },
+                                onNewIdentity = { viewModel.requestTorNewIdentity() },
+                                onVerifyExitIp = { viewModel.verifyTorExitIp() },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: SELF-SERVICE CLOUDFLARE WORKER MANAGER
+                        composable(CyberRoutes.CLOUDFLARE) {
+                            CloudflareScreen(
+                                state = cfState,
+                                onOpenTokenPage = { onOpenUrl(CloudflareApiClient.CLOUDFLARE_API_TOKENS_URL) },
+                                onConnectToken = { viewModel.connectCloudflareToken(it) },
+                                onDisconnectToken = { viewModel.disconnectCloudflareToken() },
+                                onRefreshWorkers = { viewModel.refreshCloudflareWorkers() },
+                                onCreateMyWorker = { name, tpl -> viewModel.createMyCloudflareWorker(name, tpl) },
+                                onUpdateWorker = { worker, tpl -> viewModel.updateCloudflareWorker(worker, tpl) },
+                                onConnectExistingWorker = { name, url -> viewModel.connectExistingWorker(name, url) },
+                                onDeleteWorker = { viewModel.deleteCloudflareWorker(it) },
+                                onTestWorkerHealth = { viewModel.testCloudflareWorkerHealth(it) },
+                                onAnalyzeErrorCode = { viewModel.analyzeCloudflareErrorCode(it) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: NETWORK TOOLS & DIAGNOSTICS (IP Intel, Dual-Stack, DNS/DoH, Stability, AI)
+                        composable(CyberRoutes.AI) {
+                            AiConnectivityScreen(
+                                ipIntelligence = ipIntel,
+                                diagnosticsReport = diagnosticsReport,
+                                results = aiResults,
+                                isTestingAll = testingAllAi,
+                                observedPublicIp = (tunnelState as? TunnelState.Connected)?.exitIp ?: ipIntel.ip,
+                                onRefreshIp = { viewModel.refreshIpIntelligence() },
+                                onRunFullDiagnostics = { viewModel.runFullNetworkDiagnostics() },
+                                onRunAllTests = { viewModel.runAllAiConnectivityTests() },
+                                onTestSingle = { viewModel.runSingleAiConnectivityTest(it) },
+                                onOpenService = onOpenUrl,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: HELP & USER GUIDE
+                        composable(CyberRoutes.HELP) {
+                            HelpGuideScreen(
+                                onOpenYouTubeChannel = { onOpenUrl(MainActivity.YOUTUBE_CHANNEL_URL) },
+                                onOpenTelegramChannel = { onOpenUrl(MainActivity.TELEGRAM_CHANNEL_URL) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: ABOUT CYBERMUX
+                        composable(CyberRoutes.ABOUT) {
+                            AboutScreen(
+                                appVersionName = BuildConfig.VERSION_NAME,
+                                onOpenYouTubeSubscribe = { onOpenUrl(MainActivity.YOUTUBE_SUBSCRIBE_URL) },
+                                onOpenYouTubeChannel = { onOpenUrl(MainActivity.YOUTUBE_CHANNEL_URL) },
+                                onOpenTelegramChannel = { onOpenUrl(MainActivity.TELEGRAM_CHANNEL_URL) },
+                                onOpenAdminConsole = { navigateSubpage(CyberRoutes.ADMIN) },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: HIDDEN OWNER ADMIN CONSOLE
+                        composable(CyberRoutes.ADMIN) {
+                            AdminScreen(
+                                state = adminState,
+                                defaultWorkerUrl = preferences.adminWorkerUrl,
+                                onAuthenticate = { url, code -> viewModel.authenticateAdmin(url, code) },
+                                onRefreshDashboard = { viewModel.refreshAdminDashboard() },
+                                onUpdateRemoteConfig = { maint, scanner, flags, protos ->
+                                    viewModel.updateAdminRemoteConfig(maint, scanner, flags, protos)
+                                },
+                                onSignOut = { viewModel.signOutAdmin() },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+
+                    if (!useRail && showMainNavigation) {
+                        WaterDropNavigationBar(
+                            items = mainDestinations,
+                            selectedIndex = selectedTabIndex,
+                            onSelect = { idx -> navigateTop(mainDestinations[idx].route) },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
                 }
             }
         }

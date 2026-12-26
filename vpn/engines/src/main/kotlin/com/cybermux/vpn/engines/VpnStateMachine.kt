@@ -45,17 +45,27 @@ class VpnStateMachine {
         latencyMs: Int? = null,
         exitIp: String? = null,
         colo: String? = null,
-        localSocksPort: Int? = null
+        localSocksPort: Int? = null,
+        activeProfileName: String? = null,
+        verifiedTraffic: Boolean = true
     ) {
+        val initialHealth = when {
+            latencyMs == null -> com.cybermux.core.model.TunnelHealth.GOOD
+            latencyMs <= 160 -> com.cybermux.core.model.TunnelHealth.EXCELLENT
+            latencyMs <= 380 -> com.cybermux.core.model.TunnelHealth.GOOD
+            else -> com.cybermux.core.model.TunnelHealth.DEGRADED
+        }
         _state.value = TunnelState.Connected(
             engine = engine,
             endpointLabel = endpointLabel,
             protocolLabel = protocolLabel,
             connectedAtEpochMs = connectedAtEpochMs,
-            metrics = TunnelMetrics(latencyMs = latencyMs),
+            metrics = TunnelMetrics(latencyMs = latencyMs, health = initialHealth),
             exitIp = exitIp,
             colo = colo,
-            localSocksPort = localSocksPort
+            localSocksPort = localSocksPort,
+            activeProfileName = activeProfileName,
+            verifiedTraffic = verifiedTraffic
         )
     }
 

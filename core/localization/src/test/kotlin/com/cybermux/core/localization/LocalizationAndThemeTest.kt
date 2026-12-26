@@ -21,16 +21,24 @@ class LocalizationAndThemeTest {
 
         // Ensure every critical screen string is populated in both English and Persian
         val enSamples = listOf(
-            en.appName, en.navHome, en.navSettings, en.navAbout, en.navCleanIp, en.navCloudflare, en.navAether, en.navTor,
-            en.subscribeToUnlockBtn, en.testPingBtn, en.scanStartBtn, en.scanStopBtn,
+            en.appName, en.navHome, en.navProfiles, en.navSettings, en.navAbout, en.navHelp, en.navCleanIp, en.navCloudflare,
+            en.navAether, en.navTor, en.drawerSectionMain, en.drawerSectionEngines, en.drawerSectionTools,
+            en.drawerSectionCloudflare, en.drawerSectionApp, en.cfGetTokenBtn, en.cfCreateMyWorkerBtn,
+            en.cfConnectExistingBtn, en.cfUpdateWorkerBtn, en.diagRunFullSuiteBtn, en.diagDualStackTitle,
+            en.diagDnsLeakTitle, en.diagStabilityTitle, en.helpTitle, en.profilesBackupBtn, en.profilesRestoreBtn,
+            en.subscribeToUnlockBtn, en.testPingBtn, en.scanStartBtn, en.scanStopBtn, en.verifiedTrafficBadge,
             en.singboxTitle, en.singboxClipboardBtn, en.singboxImportFileBtn, en.singboxImportQrBtn,
             en.aboutTitle, en.aboutTelegramTitle, en.youtubeTitle, en.scannerTitle, en.cfTitle,
             en.aetherTitle, en.torTitle, en.aiTitle, en.adminTitle, en.settingsTitle,
             en.settingsSectionGeneral, en.settingsSectionEngines, en.settingsSectionAdvanced, en.settingsSectionApplication
         )
         val faSamples = listOf(
-            fa.appName, fa.navHome, fa.navSettings, fa.navAbout, fa.navCleanIp, fa.navCloudflare, fa.navAether, fa.navTor,
-            fa.subscribeToUnlockBtn, fa.testPingBtn, fa.scanStartBtn, fa.scanStopBtn,
+            fa.appName, fa.navHome, fa.navProfiles, fa.navSettings, fa.navAbout, fa.navHelp, fa.navCleanIp, fa.navCloudflare,
+            fa.navAether, fa.navTor, fa.drawerSectionMain, fa.drawerSectionEngines, fa.drawerSectionTools,
+            fa.drawerSectionCloudflare, fa.drawerSectionApp, fa.cfGetTokenBtn, fa.cfCreateMyWorkerBtn,
+            fa.cfConnectExistingBtn, fa.cfUpdateWorkerBtn, fa.diagRunFullSuiteBtn, fa.diagDualStackTitle,
+            fa.diagDnsLeakTitle, fa.diagStabilityTitle, fa.helpTitle, fa.profilesBackupBtn, fa.profilesRestoreBtn,
+            fa.subscribeToUnlockBtn, fa.testPingBtn, fa.scanStartBtn, fa.scanStopBtn, fa.verifiedTrafficBadge,
             fa.singboxTitle, fa.singboxClipboardBtn, fa.singboxImportFileBtn, fa.singboxImportQrBtn,
             fa.aboutTitle, fa.aboutTelegramTitle, fa.youtubeTitle, fa.scannerTitle, fa.cfTitle,
             fa.aetherTitle, fa.torTitle, fa.aiTitle, fa.adminTitle, fa.settingsTitle,
@@ -39,7 +47,10 @@ class LocalizationAndThemeTest {
         assertTrue(enSamples.all { it.isNotBlank() })
         assertTrue(faSamples.all { it.isNotBlank() })
         assertTrue(fa.navHome != en.navHome)
-        assertTrue(fa.navAbout != en.navAbout)
+        assertTrue(fa.navProfiles != en.navProfiles)
+        assertTrue(fa.cfGetTokenBtn != en.cfGetTokenBtn)
+        assertTrue(fa.cfCreateMyWorkerBtn != en.cfCreateMyWorkerBtn)
+        assertTrue(fa.helpTitle != en.helpTitle)
         assertTrue(fa.subscribeToUnlockBtn != en.subscribeToUnlockBtn)
         assertTrue(fa.settingsTitle != en.settingsTitle)
     }

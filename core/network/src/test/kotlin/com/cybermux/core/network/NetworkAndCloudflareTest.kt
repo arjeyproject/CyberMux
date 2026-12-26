@@ -190,4 +190,42 @@ class NetworkAndCloudflareTest {
         assertTrue(dashRes is AdminApiResult.Error)
         assertEquals(401, (dashRes as AdminApiResult.Error).code)
     }
+
+    @Test
+    fun cloudflareApiClient_generatesValidUniqueWorkerNames() {
+        val client = CloudflareApiClient(OkHttpClient())
+        val n1 = client.generateUniqueWorkerName("cybermux-edge")
+        val n2 = client.generateUniqueWorkerName("cybermux-edge")
+        assertTrue(n1.startsWith("cybermux-edge-"))
+        assertTrue(n1 != n2)
+        assertEquals("https://dash.cloudflare.com/profile/api-tokens", CloudflareApiClient.CLOUDFLARE_API_TOKENS_URL)
+    }
+
+    @Test
+    fun networkDiagnosticsRunner_runsDualStackAndDnsChecksAgainstLocalServer() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(MockResponse().setResponseCode(200).setBody("ip=203.0.113.10\ncolo=FRA\n"))
+            server.enqueue(MockResponse().setResponseCode(503).setBody("no v6"))
+            val runner = NetworkDiagnosticsRunner(
+                baseClient = OkHttpClient(),
+                pingTester = EndpointPingTester(OkHttpClient()),
+                ipv4ProbeUrl = server.url("/v4").toString(),
+                ipv6ProbeUrl = server.url("/v6").toString(),
+                defaultDohJsonUrl = server.url("/doh").toString()
+            )
+            val ds = runner.runDualStackCheck()
+            assertTrue(ds.ipv4Reachable)
+            assertEquals("203.0.113.10", ds.ipv4Address)
+            assertFalse(ds.ipv6Reachable)
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"Status":0,"Answer":[{"data":"1.1.1.1"}]}"""))
+            val dns = runner.runDnsDiagnostic(isVpnConnected = true, isTorActive = false)
+            assertTrue(dns.dohReachable)
+            assertNotNull(dns.dohLatencyMs)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

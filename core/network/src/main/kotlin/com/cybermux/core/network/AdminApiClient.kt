@@ -193,8 +193,8 @@ class AdminApiClient(
         } ?: emptyList()
 
         return AdminDashboardSnapshot(
-            appVersion = obj.str("appVersion") ?: "1.0.0",
-            latestReleaseTag = obj.str("latestReleaseTag") ?: "v1.0.0",
+            appVersion = obj.str("appVersion") ?: "2.0.0",
+            latestReleaseTag = obj.str("latestReleaseTag") ?: "v2.0.0",
             activeSessionsCount = obj["activeSessionsCount"]?.jsonPrimitive?.intOrNull ?: 0,
             workerDeploymentsCount = obj["workerDeploymentsCount"]?.jsonPrimitive?.intOrNull ?: 0,
             serviceHealth = obj.str("serviceHealth") ?: "healthy",

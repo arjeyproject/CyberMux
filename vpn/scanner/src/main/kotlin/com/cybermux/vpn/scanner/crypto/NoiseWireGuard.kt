@@ -4,7 +4,9 @@ import java.security.SecureRandom
 
 /**
  * Genuine WireGuard Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s protocol handshake and transport framing.
- * Used both for cryptographic endpoint verification (not ping!) and CyberMux's direct WARP data plane.
+ * Includes RFC-compliant big-endian TAI64N timestamps, RFC 6479 2048-bit sliding anti-replay window
+ * for out-of-order UDP tolerance, PresharedKey support, WARP 3-byte client_id reserved header bytes,
+ * and IPv4/IPv6 packet unpadding before TUN delivery.
  * Derived from MIT-licensed WarpScout core (see THIRD_PARTY_NOTICES.md).
  */
 object NoiseWireGuard {
@@ -22,11 +24,71 @@ object NoiseWireGuard {
     /** Official Cloudflare WARP static WireGuard responder public key. */
     const val CLOUDFLARE_WARP_PUBLIC_KEY = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
 
+    private const val TAI64_BASE = 0x400000000000000AL // 2^62 + 10s WireGuard TAI64 epoch
     private val CONSTRUCTION = "Noise_IKpsk2_25519_ChaChaPoly_BLAKE2s".toByteArray()
     private val IDENTIFIER = "WireGuard v1 zx2c4 Jason@zx2c4.com".toByteArray()
     private val LABEL_MAC1 = "mac1----".toByteArray()
     private val LABEL_COOKIE = "cookie--".toByteArray()
-    private val PSK = ByteArray(KEY_LEN)
+    private val ZERO_PSK = ByteArray(KEY_LEN)
+
+    private val taiLock = Any()
+    private var lastTaiSec: Long = 0L
+    private var lastTaiNsec: Int = 0
+
+    /**
+     * RFC 6479 2048-bit sliding anti-replay window allowing out-of-order mobile UDP packets
+     * while strictly rejecting duplicate/replayed or expired nonces.
+     */
+    class ReplayWindow {
+        private val bitmap = LongArray(WORDS)
+        private var initialized = false
+        var maxCounter: Long = -1L
+            private set
+
+        fun isAcceptable(counter: Long): Boolean {
+            if (counter < 0L) return false
+            if (!initialized || counter > maxCounter) return true
+            val diff = maxCounter - counter
+            if (diff >= WINDOW_BITS) return false
+            val wordIdx = ((counter ushr 6) and WORD_MASK).toInt()
+            val bitMask = 1L shl (counter.toInt() and 63)
+            return (bitmap[wordIdx] and bitMask) == 0L
+        }
+
+        fun recordAccepted(counter: Long) {
+            if (counter < 0L) return
+            if (!initialized) {
+                initialized = true
+                maxCounter = counter
+                bitmap[((counter ushr 6) and WORD_MASK).toInt()] = 1L shl (counter.toInt() and 63)
+                return
+            }
+            if (counter > maxCounter) {
+                val curWord = maxCounter ushr 6
+                val nextWord = counter ushr 6
+                val wordDiff = nextWord - curWord
+                if (wordDiff >= WORDS) {
+                    bitmap.fill(0L)
+                } else {
+                    var w = curWord + 1
+                    while (w <= nextWord) {
+                        bitmap[(w and WORD_MASK).toInt()] = 0L
+                        w++
+                    }
+                }
+                maxCounter = counter
+            }
+            val wordIdx = ((counter ushr 6) and WORD_MASK).toInt()
+            val bitMask = 1L shl (counter.toInt() and 63)
+            bitmap[wordIdx] = bitmap[wordIdx] or bitMask
+        }
+
+        companion object {
+            private const val WORDS = 32 // 32 * 64 = 2048 packets
+            private const val WORD_MASK = 31L
+            const val WINDOW_BITS = WORDS * 64L
+        }
+    }
 
     data class HandshakeState(
         val chainingKey: ByteArray,
@@ -47,7 +109,8 @@ object NoiseWireGuard {
         val receiveKey: ByteArray,
         val sendKey: ByteArray,
         val sendCounter: Long = 0L,
-        val receiveCounter: Long = -1L
+        val receiveCounter: Long = -1L,
+        val replayWindow: ReplayWindow = ReplayWindow()
     )
 
     enum class ResponseKind { HANDSHAKE_RESPONSE, COOKIE_REPLY, MALFORMED, MISMATCH }
@@ -60,20 +123,40 @@ object NoiseWireGuard {
         val cookie: ByteArray? = null
     )
 
+    /**
+     * Generates a strictly monotonic, RFC-compliant 12-byte big-endian TAI64N timestamp:
+     * bytes 0..7 = 64-bit BE (2^62 + 10 + unixSeconds), bytes 8..11 = 32-bit BE nanoseconds.
+     */
     fun tai64n(millis: Long = System.currentTimeMillis()): ByteArray {
-        val nsTotal = millis * 1_000_000L
-        val sec = nsTotal / 1_000_000_000L
-        val nsec = nsTotal % 1_000_000_000L
-        val packed = ((nsec shl 2) and 0x3f00000000000000L) or (sec and 0x3fffffffffffffffL)
-        val out = ByteArray(12)
-        var v = packed
-        for (i in 0 until 8) {
-            out[i] = (v and 0xff).toByte()
-            v = v ushr 8
+        val rawSec = (millis / 1_000L) + TAI64_BASE
+        val rawNsec = ((millis % 1_000L).coerceAtLeast(0L) * 1_000_000L).toInt()
+        val sec: Long
+        val nsec: Int
+        synchronized(taiLock) {
+            if (rawSec > lastTaiSec || (rawSec == lastTaiSec && rawNsec > lastTaiNsec)) {
+                sec = rawSec
+                nsec = rawNsec
+            } else {
+                val bumped = lastTaiNsec + 1_000
+                if (bumped >= 1_000_000_000) {
+                    sec = lastTaiSec + 1L
+                    nsec = bumped - 1_000_000_000
+                } else {
+                    sec = lastTaiSec
+                    nsec = bumped
+                }
+            }
+            lastTaiSec = sec
+            lastTaiNsec = nsec
         }
-        val hi = (nsec ushr 62).toInt()
-        out[8] = hi.toByte(); out[9] = (hi ushr 8).toByte()
-        out[10] = (hi ushr 16).toByte(); out[11] = (hi ushr 24).toByte()
+        val out = ByteArray(12)
+        for (i in 0 until 8) {
+            out[i] = ((sec ushr ((7 - i) * 8)) and 0xffL).toByte()
+        }
+        out[8] = ((nsec ushr 24) and 0xff).toByte()
+        out[9] = ((nsec ushr 16) and 0xff).toByte()
+        out[10] = ((nsec ushr 8) and 0xff).toByte()
+        out[11] = (nsec and 0xff).toByte()
         return out
     }
 
@@ -87,6 +170,9 @@ object NoiseWireGuard {
         }
     }
 
+    fun messageType(packet: ByteArray): Int =
+        if (packet.isEmpty()) -1 else (packet[0].toInt() and 0xFF)
+
     fun buildInitiation(
         localStaticPrivate: ByteArray,
         localStaticPublic: ByteArray,
@@ -95,6 +181,7 @@ object NoiseWireGuard {
         lastCookie: ByteArray? = null,
         ephPrivate: ByteArray? = null,
         timestamp: ByteArray? = null,
+        reserved: ByteArray? = null,
         random: SecureRandom = WgCrypto.random
     ): Initiation {
         require(localStaticPrivate.size == KEY_LEN && localStaticPublic.size == KEY_LEN && remoteStaticPublic.size == KEY_LEN)
@@ -107,7 +194,12 @@ object NoiseWireGuard {
         val ephPub = WgCrypto.publicOf(ephPriv)
 
         val buf = ByteArray(INITIATION_LEN)
-        WgCrypto.le32(TYPE_INITIATION).copyInto(buf, 0)
+        buf[0] = TYPE_INITIATION.toByte()
+        if (reserved != null && reserved.size == 3) {
+            buf[1] = reserved[0]
+            buf[2] = reserved[1]
+            buf[3] = reserved[2]
+        }
         WgCrypto.le32(senderIndex).copyInto(buf, 4)
         ephPub.copyInto(buf, 8)
         h = Blake2s.hash(h + ephPub)
@@ -148,9 +240,11 @@ object NoiseWireGuard {
     fun consumeResponse(
         packet: ByteArray,
         initiation: Initiation,
-        peerStaticPublic: ByteArray? = null
+        peerStaticPublic: ByteArray? = null,
+        presharedKey: ByteArray? = null
     ): ProbeReply {
-        if (packet.size == COOKIE_MSG_LEN && WgCrypto.readLe32(packet, 0) == TYPE_COOKIE) {
+        val msgType = messageType(packet)
+        if (packet.size == COOKIE_MSG_LEN && msgType == TYPE_COOKIE) {
             if (WgCrypto.readLe32(packet, 4) != initiation.state.senderIndex) return ProbeReply(ResponseKind.MISMATCH)
             val cookie = peerStaticPublic?.let { peer ->
                 WgCrypto.xChaCha20Poly1305Open(
@@ -162,12 +256,14 @@ object NoiseWireGuard {
             }
             return ProbeReply(ResponseKind.COOKIE_REPLY, cookie = cookie)
         }
-        if (packet.size != RESPONSE_LEN || WgCrypto.readLe32(packet, 0) != TYPE_RESPONSE) {
+        if (packet.size != RESPONSE_LEN || msgType != TYPE_RESPONSE) {
             return ProbeReply(ResponseKind.MALFORMED)
         }
         val peerSenderIndex = WgCrypto.readLe32(packet, 4)
         val receiverIndex = WgCrypto.readLe32(packet, 8)
         if (receiverIndex != initiation.state.senderIndex) return ProbeReply(ResponseKind.MISMATCH)
+
+        val effectivePsk = if (presharedKey != null && presharedKey.size == KEY_LEN) presharedKey else ZERO_PSK
 
         var ck = initiation.state.chainingKey
         var h = initiation.state.hash
@@ -179,7 +275,7 @@ object NoiseWireGuard {
         ck = Blake2s.hmac(temp, byteArrayOf(0x01))
         temp = Blake2s.hmac(ck, WgCrypto.dh(initiation.state.localStaticPrivate, respEph))
         ck = Blake2s.hmac(temp, byteArrayOf(0x01))
-        temp = Blake2s.hmac(ck, PSK)
+        temp = Blake2s.hmac(ck, effectivePsk)
         ck = Blake2s.hmac(temp, byteArrayOf(0x01))
         val temp2 = Blake2s.hmac(temp, ck + byteArrayOf(0x02))
         val key = Blake2s.hmac(temp, temp2 + byteArrayOf(0x03))
@@ -206,10 +302,16 @@ object NoiseWireGuard {
         receiverIndex: Int,
         session: Session,
         data: ByteArray,
-        dataLength: Int = data.size
+        dataLength: Int = data.size,
+        reserved: ByteArray? = null
     ): Pair<ByteArray, Session> {
         val out = ByteArray(32 + dataLength)
-        WgCrypto.le32(TYPE_TRANSPORT).copyInto(out, 0)
+        out[0] = TYPE_TRANSPORT.toByte()
+        if (reserved != null && reserved.size == 3) {
+            out[1] = reserved[0]
+            out[2] = reserved[1]
+            out[3] = reserved[2]
+        }
         WgCrypto.le32(receiverIndex).copyInto(out, 4)
         putLe64(out, 8, session.sendCounter)
         val nonce = ByteArray(12).also { putLe64(it, 4, session.sendCounter) }
@@ -218,13 +320,34 @@ object NoiseWireGuard {
     }
 
     fun openTransport(packet: ByteArray, receiverIndex: Int, session: Session): Pair<ByteArray, Session>? {
-        if (packet.size < 32 || WgCrypto.readLe32(packet, 0) != TYPE_TRANSPORT) return null
+        if (packet.size < 32 || messageType(packet) != TYPE_TRANSPORT) return null
         if (WgCrypto.readLe32(packet, 4) != receiverIndex) return null
         val counter = WgCrypto.readLe64(packet, 8)
-        if (counter <= session.receiveCounter) return null
+        if (!session.replayWindow.isAcceptable(counter)) return null
         val nonce = ByteArray(12).also { putLe64(it, 4, counter) }
         val data = packet.copyOfRange(16, packet.size)
         val plain = WgCrypto.chacha20Poly1305Open(session.receiveKey, nonce, data, WgCrypto.EMPTY_AAD) ?: return null
-        return plain to session.copy(receiveCounter = counter)
+        // Advance replay window strictly AFTER AEAD authentication succeeds
+        session.replayWindow.recordAccepted(counter)
+        val trimmed = trimIpPacketPadding(plain)
+        return trimmed to session.copy(receiveCounter = session.replayWindow.maxCounter)
+    }
+
+    /**
+     * WireGuard transport packets may include trailing 0x00 padding to a 16-byte boundary.
+     * Strips trailing padding using IPv4 Total Length or IPv6 Payload Length before writing to Android TUN.
+     */
+    fun trimIpPacketPadding(plain: ByteArray): ByteArray {
+        if (plain.isEmpty()) return plain
+        val version = (plain[0].toInt() ushr 4) and 0x0F
+        if (version == 4 && plain.size >= 20) {
+            val totalLen = ((plain[2].toInt() and 0xFF) shl 8) or (plain[3].toInt() and 0xFF)
+            if (totalLen in 20 until plain.size) return plain.copyOf(totalLen)
+        } else if (version == 6 && plain.size >= 40) {
+            val payloadLen = ((plain[4].toInt() and 0xFF) shl 8) or (plain[5].toInt() and 0xFF)
+            val totalLen = 40 + payloadLen
+            if (totalLen in 40 until plain.size) return plain.copyOf(totalLen)
+        }
+        return plain
     }
 }

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <!-- Android 12+ Splash Screen Icon: centered cleanly inside the inner 160dp circular safe zone -->
+    <group
+        android:pivotX="144"
+        android:pivotY="144"
+        android:scaleX="1.85"
+        android:scaleY="1.85"
+        android:translateX="90"
+        android:translateY="90">
+        <path
+            android:fillColor="#FFFF6B1A"
+            android:pathData="M28,35 L38.5,35 L47.5,54 L38.5,73 L28,73 L37,54 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M80,35 L69.5,35 L60.5,54 L69.5,73 L80,73 L71,54 Z" />
+        <path
+            android:fillColor="#FFFF8C42"
+            android:pathData="M54,44.5 L58.5,54 L54,63.5 L49.5,54 Z" />
+    </group>
+</vector>

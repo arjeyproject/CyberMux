@@ -2,6 +2,7 @@ package com.cybermux.vpn.engines
 
 import android.content.Context
 import com.cybermux.core.model.AetherProtocolMode
+import com.cybermux.core.model.AetherScanMode
 import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.TorCircuitInfo
 import com.cybermux.core.model.TorStatus
@@ -22,15 +23,29 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.TimeUnit
 
 object LoopbackPortAllocator {
-    fun findFreePort(preferred: Int): Int {
-        runCatching {
-            ServerSocket(preferred).use { return preferred }
+    fun findFreePort(preferred: Int, exclude: Set<Int> = emptySet()): Int {
+        if (preferred !in exclude) {
+            runCatching {
+                ServerSocket().use { s ->
+                    s.reuseAddress = true
+                    s.bind(InetSocketAddress("127.0.0.1", preferred))
+                    return preferred
+                }
+            }
         }
-        return runCatching {
-            ServerSocket(0).use { it.localPort }
-        }.getOrDefault(preferred)
+        repeat(8) {
+            val port = runCatching {
+                ServerSocket().use { s ->
+                    s.bind(InetSocketAddress("127.0.0.1", 0))
+                    s.localPort
+                }
+            }.getOrNull()
+            if (port != null && port !in exclude) return port
+        }
+        return preferred
     }
 
     suspend fun waitForLoopbackTcp(
@@ -66,13 +81,15 @@ class HevTunBridge(private val context: Context) {
         socksPort: Int,
         mtu: Int,
         enableIpv6: Boolean,
-        udpOverUdp: Boolean = true
+        udpOverUdp: Boolean = true,
+        useMapDns: Boolean = false
     ): Boolean {
         val yaml = HevTunnelConfigGenerator.buildYaml(
             socksPort = socksPort,
             mtu = mtu,
             enableIpv6 = enableIpv6,
-            udpOverUdp = udpOverUdp
+            udpOverUdp = udpOverUdp,
+            useMapDns = useMapDns
         )
         val file = File(context.noBackupFilesDir, "cybermux-tun.yml").apply {
             parentFile?.mkdirs()
@@ -114,6 +131,12 @@ class AetherEngineRunner(private val context: Context) {
         nat64Country: String = "auto",
         exitLocationFilter: String = "",
         enableIpv6: Boolean = false,
+        scanMode: AetherScanMode = AetherScanMode.TURBO,
+        dnsPrimary: String = "1.1.1.1",
+        dnsSecondary: String = "1.0.0.1",
+        enableH2Fragment: Boolean = true,
+        startupTimeoutSec: Int = 35,
+        onStageDetail: (String) -> Unit = {},
         onLog: (String) -> Unit
     ): Result<Int> {
         stop()
@@ -122,7 +145,7 @@ class AetherEngineRunner(private val context: Context) {
             return Result.failure(IllegalStateException("Aether Core native binary (libaether.so) missing for this ABI."))
         }
         val socksPort = LoopbackPortAllocator.findFreePort(1819)
-        val httpPort = LoopbackPortAllocator.findFreePort(1820)
+        val httpPort = LoopbackPortAllocator.findFreePort(1820, exclude = setOf(socksPort))
         val workDir = File(context.noBackupFilesDir, "aether").apply { mkdirs() }
         val args = AetherCommandBuilder.buildArgs(
             binaryPath = bin.absolutePath,
@@ -132,7 +155,12 @@ class AetherEngineRunner(private val context: Context) {
             endpointOverride = endpointOverride,
             nat64Country = nat64Country,
             exitLocationFilter = exitLocationFilter,
-            enableIpv6 = enableIpv6
+            enableIpv6 = enableIpv6,
+            scanMode = scanMode,
+            dnsPrimary = dnsPrimary,
+            dnsSecondary = dnsSecondary,
+            enableH2Fragment = enableH2Fragment,
+            startupTimeoutSec = startupTimeoutSec
         )
 
         return try {
@@ -149,19 +177,21 @@ class AetherEngineRunner(private val context: Context) {
                             val clean = SecretRedactor.redact(raw.trim())
                             if (clean.isNotEmpty()) {
                                 synchronized(recentErrors) {
-                                    if (recentErrors.size >= 10) recentErrors.removeAt(0)
+                                    if (recentErrors.size >= 12) recentErrors.removeAt(0)
                                     recentErrors += clean
                                 }
                                 onLog("[Aether] $clean")
+                                parseStageHint(clean)?.let(onStageDetail)
                             }
                         }
                     }
                 }
             }, "cybermux-aether-log").apply { isDaemon = true; start() }
 
+            val waitTimeoutMs = ((startupTimeoutSec.coerceIn(15, 60) + 12) * 1_000L)
             val ready = LoopbackPortAllocator.waitForLoopbackTcp(
                 port = socksPort,
-                timeoutMs = 25_000L,
+                timeoutMs = waitTimeoutMs,
                 isProcessAlive = { proc.isAlive }
             )
             if (!ready) {
@@ -169,8 +199,8 @@ class AetherEngineRunner(private val context: Context) {
                 stop()
                 Result.failure(
                     IllegalStateException(
-                        "Aether Core did not become ready on 127.0.0.1:$socksPort. " +
-                            tail.ifBlank { "Network may be filtering selected transport; try MASQUE HTTP/2." }
+                        "Aether Core (${mode.displayName}) did not become ready within ${waitTimeoutMs / 1000}s. " +
+                            tail.ifBlank { "Network may be filtering selected transport; try MASQUE (HTTP/2 TCP)." }
                     )
                 )
             } else {
@@ -182,6 +212,17 @@ class AetherEngineRunner(private val context: Context) {
         }
     }
 
+    private fun parseStageHint(line: String): String? {
+        val low = line.lowercase()
+        return when {
+            low.contains("enrol") || low.contains("register") -> "Aether: Enrolling WARP session…"
+            low.contains("scan") || low.contains("prob") -> "Aether: Scanning reachable Cloudflare edges…"
+            low.contains("validat") -> "Aether: Validating live data plane…"
+            low.contains("socks") && low.contains("listen") -> "Aether: Local SOCKS5 proxy ready"
+            else -> null
+        }
+    }
+
     fun isAlive(): Boolean = process?.isAlive == true
 
     fun stop() {
@@ -189,7 +230,11 @@ class AetherEngineRunner(private val context: Context) {
         process = null
         if (p != null) {
             runCatching { p.destroy() }
-            runCatching { if (p.isAlive) p.destroyForcibly() }
+            runCatching {
+                if (!p.waitFor(400, TimeUnit.MILLISECONDS) && p.isAlive) {
+                    p.destroyForcibly()
+                }
+            }
         }
         logThread?.interrupt()
         logThread = null
@@ -198,7 +243,8 @@ class AetherEngineRunner(private val context: Context) {
 
 /**
  * Official SagerNet/sing-box v1.14.11 (GPL-3.0) process controller.
- * Validates configs with `sing-box check -c <path>` before starting and deletes ephemeral files on stop.
+ * Validates configs with `sing-box check -c <path>` (bounded 10s timeout) before starting
+ * and deletes ephemeral files immediately on stop.
  */
 class SingBoxEngineRunner(private val context: Context) {
     @Volatile
@@ -212,6 +258,8 @@ class SingBoxEngineRunner(private val context: Context) {
     suspend fun start(
         profile: ProxyProfile,
         dnsPrimary: String,
+        enableIpv6: Boolean = false,
+        startupTimeoutMs: Long = 12_000L,
         onLog: (String) -> Unit
     ): Result<Int> {
         stop()
@@ -220,7 +268,12 @@ class SingBoxEngineRunner(private val context: Context) {
             return Result.failure(IllegalStateException("sing-box native binary (libsingbox.so) missing for this ABI."))
         }
         val socksPort = LoopbackPortAllocator.findFreePort(2080)
-        val built = SingBoxConfigGenerator.buildConfigJson(profile, socksPort = socksPort, dnsPrimary = dnsPrimary)
+        val built = SingBoxConfigGenerator.buildConfigJson(
+            profile = profile,
+            socksPort = socksPort,
+            dnsPrimary = dnsPrimary,
+            enableIpv6 = enableIpv6
+        )
         val jsonText = when (built) {
             is ConfigParseResult.Error -> return Result.failure(IllegalArgumentException(built.message))
             is ConfigParseResult.Ok -> built.value
@@ -234,20 +287,27 @@ class SingBoxEngineRunner(private val context: Context) {
         }
         configFile = cfg
 
-        // Validate configuration syntax using official `sing-box check`
+        // Validate configuration syntax using official `sing-box check` with 10s safety timeout
         val checkResult = runCatching {
             val checkProc = ProcessBuilder(bin.absolutePath, "check", "-c", cfg.absolutePath)
                 .directory(workDir)
                 .redirectErrorStream(true)
                 .start()
             val out = checkProc.inputStream.bufferedReader().readText().trim()
-            val code = checkProc.waitFor()
-            code to SecretRedactor.redact(out)
-        }.getOrElse { return Result.failure(it) }
+            val finished = checkProc.waitFor(10, TimeUnit.SECONDS)
+            if (!finished) {
+                checkProc.destroyForcibly()
+                return@runCatching -1 to "sing-box check timed out after 10s."
+            }
+            checkProc.exitValue() to SecretRedactor.redact(out)
+        }.getOrElse {
+            cfg.delete()
+            return Result.failure(it)
+        }
 
         if (checkResult.first != 0) {
             cfg.delete()
-            return Result.failure(IllegalArgumentException("sing-box config validation failed: ${checkResult.second}"))
+            return Result.failure(IllegalArgumentException("sing-box v1.14.11 validation failed: ${checkResult.second}"))
         }
 
         return try {
@@ -276,7 +336,7 @@ class SingBoxEngineRunner(private val context: Context) {
 
             val ready = LoopbackPortAllocator.waitForLoopbackTcp(
                 port = socksPort,
-                timeoutMs = 10_000L,
+                timeoutMs = startupTimeoutMs.coerceIn(5_000L, 25_000L),
                 isProcessAlive = { proc.isAlive }
             )
             if (!ready) {
@@ -299,7 +359,11 @@ class SingBoxEngineRunner(private val context: Context) {
         process = null
         if (p != null) {
             runCatching { p.destroy() }
-            runCatching { if (p.isAlive) p.destroyForcibly() }
+            runCatching {
+                if (!p.waitFor(400, TimeUnit.MILLISECONDS) && p.isAlive) {
+                    p.destroyForcibly()
+                }
+            }
         }
         logThread?.interrupt()
         logThread = null
@@ -338,8 +402,9 @@ object TorOutputParser {
 
 /**
  * Official Guardian Project tor-android (0.4.9.5) engine runner.
- * Streams genuine Tor bootstrap progress, queries real circuits via CookieAuthentication control port,
- * supports SIGNAL NEWNYM, and binds strictly to 127.0.0.1.
+ * Streams genuine Tor bootstrap progress, supports automatic retry with backoff when enabled,
+ * queries real circuits via CookieAuthentication control port, supports SIGNAL NEWNYM,
+ * and binds strictly to 127.0.0.1.
  */
 class TorEngineRunner(private val context: Context) {
     private val _status = MutableStateFlow(TorStatus())
@@ -353,8 +418,37 @@ class TorEngineRunner(private val context: Context) {
 
     fun binaryFile(): File = File(context.applicationInfo.nativeLibraryDir, "libtor.so")
 
+    fun isAvailable(): Boolean = binaryFile().let { it.exists() && it.canExecute() }
+
     suspend fun start(
         vpnMode: Boolean,
+        autoRetry: Boolean = true,
+        bootstrapTimeoutSec: Int = 55,
+        onLog: (String) -> Unit
+    ): Result<Int> {
+        val maxAttempts = if (autoRetry) 2 else 1
+        var lastErr: Throwable = IllegalStateException("Tor bootstrap failed.")
+
+        for (attempt in 1..maxAttempts) {
+            if (attempt > 1) {
+                onLog("[Tor] Retry attempt $attempt/$maxAttempts after backoff…")
+                _status.value = _status.value.copy(
+                    retryAttempt = attempt,
+                    bootstrapSummary = "Retrying Tor bootstrap ($attempt/$maxAttempts)…"
+                )
+                delay(2_500L)
+            }
+            val res = startSingleAttempt(vpnMode, attempt, bootstrapTimeoutSec, onLog)
+            if (res.isSuccess) return res
+            lastErr = res.exceptionOrNull() ?: lastErr
+        }
+        return Result.failure(lastErr)
+    }
+
+    private suspend fun startSingleAttempt(
+        vpnMode: Boolean,
+        attempt: Int,
+        bootstrapTimeoutSec: Int,
         onLog: (String) -> Unit
     ): Result<Int> {
         stop()
@@ -366,10 +460,13 @@ class TorEngineRunner(private val context: Context) {
         }
 
         val socksPort = LoopbackPortAllocator.findFreePort(9050)
-        val dnsPort = LoopbackPortAllocator.findFreePort(5400)
-        controlPort = LoopbackPortAllocator.findFreePort(9051)
+        val dnsPort = LoopbackPortAllocator.findFreePort(5400, exclude = setOf(socksPort))
+        controlPort = LoopbackPortAllocator.findFreePort(9051, exclude = setOf(socksPort, dnsPort))
 
         val torDir = File(context.noBackupFilesDir, "tor_data").apply { mkdirs() }
+        // Clean stale lock only after confirming no libtor process is active
+        runCatching { File(torDir, "lock").takeIf { it.exists() }?.delete() }
+
         val cookie = File(torDir, "control_auth_cookie")
         cookieFile = cookie
         val torrc = File(torDir, "torrc").apply {
@@ -382,6 +479,7 @@ class TorEngineRunner(private val context: Context) {
                 CookieAuthentication 1
                 CookieAuthFile ${cookie.absolutePath}
                 AvoidDiskWrites 1
+                ClientOnly 1
                 Log notice stdout
                 """.trimIndent()
             )
@@ -394,7 +492,8 @@ class TorEngineRunner(private val context: Context) {
             bootstrapTag = "starting",
             bootstrapSummary = "Launching Tor daemon…",
             socksPort = socksPort,
-            dnsPort = dnsPort
+            dnsPort = dnsPort,
+            retryAttempt = attempt
         )
 
         return try {
@@ -424,8 +523,7 @@ class TorEngineRunner(private val context: Context) {
                 }
             }, "cybermux-tor-log").apply { isDaemon = true; start() }
 
-            // Wait up to 45s for Tor to reach 100% bootstrap
-            val deadline = System.currentTimeMillis() + 45_000L
+            val deadline = System.currentTimeMillis() + (bootstrapTimeoutSec.coerceIn(25, 90) * 1_000L)
             while (System.currentTimeMillis() < deadline && proc.isAlive) {
                 if (_status.value.bootstrapPercent >= 100) break
                 delay(300)
@@ -503,7 +601,11 @@ class TorEngineRunner(private val context: Context) {
         process = null
         if (p != null) {
             runCatching { p.destroy() }
-            runCatching { if (p.isAlive) p.destroyForcibly() }
+            runCatching {
+                if (!p.waitFor(400, TimeUnit.MILLISECONDS) && p.isAlive) {
+                    p.destroyForcibly()
+                }
+            }
         }
         logThread?.interrupt()
         logThread = null

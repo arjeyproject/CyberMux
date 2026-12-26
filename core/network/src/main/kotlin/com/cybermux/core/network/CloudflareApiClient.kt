@@ -426,12 +426,19 @@ class CloudflareApiClient(
         CloudflareApiResult.Success(workers)
     }
 
+    fun generateUniqueWorkerName(prefix: String = "cybermux"): String {
+        val cleanPrefix = prefix.trim().lowercase().replace(Regex("[^a-z0-9-]"), "").trim('-').ifBlank { "cybermux" }.take(24)
+        val suffix = java.util.UUID.randomUUID().toString().replace("-", "").take(6)
+        return "$cleanPrefix-$suffix"
+    }
+
     suspend fun deployWorker(
         token: String,
         accountId: String,
         scriptName: String,
         templateKind: WorkerTemplateKind,
-        subdomain: String?
+        subdomain: String?,
+        verifyHealthAfterDeploy: Boolean = true
     ): CloudflareApiResult<CloudflareWorkerSummary> = withContext(ioDispatcher) {
         val cleanName = scriptName.trim().lowercase()
         if (!InputSanitizer.isSafeWorkerScriptName(cleanName)) {
@@ -439,6 +446,7 @@ class CloudflareApiClient(
                 "Invalid Worker name. Use 1–63 lowercase letters, numbers, or hyphens."
             )
         }
+        val trimmedToken = token.trim()
         val code = CloudflareWorkerTemplates.renderTemplate(templateKind, cleanName)
         val metadata = """{"main_module":"worker.mjs","compatibility_date":"2026-01-01"}"""
 
@@ -450,35 +458,74 @@ class CloudflareApiClient(
 
         val req = Request.Builder()
             .url("$apiBaseUrl/accounts/$accountId/workers/scripts/$cleanName")
-            .header("Authorization", "Bearer ${token.trim()}")
+            .header("Authorization", "Bearer $trimmedToken")
             .put(multipart)
             .build()
 
         val putResult = runCatching {
             httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
-        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error uploading Worker script.")
+        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error uploading Worker script. Check connectivity.")
 
         if (putResult.first !in 200..299) {
+            val diag = CloudflareErrorDiagnostics.diagnose(putResult.first.toString(), putResult.first, putResult.second)
             return@withContext CloudflareApiResult.Failure(
-                extractCfError(putResult.second, "Worker upload failed (HTTP ${putResult.first}). Verify Workers Scripts:Edit scope."),
-                httpStatus = putResult.first
+                extractCfError(putResult.second, "Worker upload failed (HTTP ${putResult.first}). Verify Workers Scripts:Edit permission."),
+                httpStatus = putResult.first,
+                diagnostic = diag
             )
         }
 
         // Enable workers.dev subdomain route so the Worker is immediately reachable
         val subReq = Request.Builder()
             .url("$apiBaseUrl/accounts/$accountId/workers/scripts/$cleanName/subdomain")
-            .header("Authorization", "Bearer ${token.trim()}")
+            .header("Authorization", "Bearer $trimmedToken")
             .post("""{"enabled":true}""".toRequestBody(jsonMediaType))
             .build()
         runCatching { httpClient.newCall(subReq).execute().close() }
+
+        // Resolve workers.dev subdomain if not already known
+        val resolvedSubdomain = subdomain?.takeIf { it.isNotBlank() } ?: run {
+            val subResp = executeGet("$apiBaseUrl/accounts/$accountId/workers/subdomain", trimmedToken)
+            if (subResp != null && subResp.first in 200..299) {
+                parseJsonObject(subResp.second)?.get("result")?.jsonObject?.get("subdomain")?.jsonPrimitive?.contentOrNull
+            } else {
+                null
+            }
+        }
+
+        val workerUrl = resolvedSubdomain?.takeIf { it.isNotBlank() }?.let { "https://$cleanName.$it.workers.dev" }
+        var healthOk: Boolean? = null
+        var healthLatency: Int? = null
+        var healthStatusCode: Int? = null
+        var healthDiag: CloudflareDiagnosticReport? = null
+
+        if (verifyHealthAfterDeploy && workerUrl != null) {
+            // Brief grace wait for Cloudflare edge route propagation, with 1 retry if needed
+            repeat(2) { attempt ->
+                if (attempt > 0) kotlinx.coroutines.delay(1_200L)
+                when (val h = testWorkerHealth(workerUrl)) {
+                    is CloudflareApiResult.Success -> {
+                        healthOk = h.data.first
+                        healthLatency = h.data.second
+                        healthDiag = h.data.third
+                        healthStatusCode = if (h.data.first) 200 else h.data.third?.httpStatus
+                        if (h.data.first) return@repeat
+                    }
+                    is CloudflareApiResult.Failure -> Unit
+                }
+            }
+        }
 
         CloudflareApiResult.Success(
             CloudflareWorkerSummary(
                 name = cleanName,
                 id = cleanName,
-                subdomainUrl = subdomain?.takeIf { it.isNotBlank() }?.let { "https://$cleanName.$it.workers.dev" },
-                deploymentStatus = "deployed"
+                subdomainUrl = workerUrl,
+                deploymentStatus = if (healthOk == true) "verified" else "deployed",
+                lastHealthOk = healthOk,
+                lastHealthLatencyMs = healthLatency,
+                lastHealthStatusCode = healthStatusCode,
+                lastDiagnostic = healthDiag
             )
         )
     }
@@ -512,12 +559,16 @@ class CloudflareApiClient(
 
     suspend fun testWorkerHealth(workerUrl: String): CloudflareApiResult<Triple<Boolean, Int, CloudflareDiagnosticReport?>> =
         withContext(ioDispatcher) {
-            val target = workerUrl.trimEnd('/') + "/health"
+            val cleanUrl = workerUrl.trim().trimEnd('/')
+            if (!cleanUrl.startsWith("https://")) {
+                return@withContext CloudflareApiResult.Failure("Worker URL must start with https://")
+            }
+            val target = "$cleanUrl/health"
             val started = System.nanoTime()
             try {
                 val req = Request.Builder()
                     .url(target)
-                    .header("User-Agent", "CyberMux-HealthCheck/1.0")
+                    .header("User-Agent", "CyberMux-HealthCheck/2.0")
                     .get()
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
@@ -561,5 +612,9 @@ class CloudflareApiClient(
         } else {
             fallback
         }
+    }
+
+    companion object {
+        const val CLOUDFLARE_API_TOKENS_URL = "https://dash.cloudflare.com/profile/api-tokens"
     }
 }

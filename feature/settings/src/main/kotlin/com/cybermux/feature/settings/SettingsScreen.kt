@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.cybermux.core.designsystem.CyberIcons
+import com.cybermux.core.designsystem.CyberTopAppBar
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.SettingsNavRow
@@ -64,6 +65,7 @@ fun SettingsScreen(
     updateStatusMessage: String?,
     isCheckingUpdates: Boolean,
     settingsFeedback: String?,
+    onOpenDrawer: () -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectTheme: (AppThemeMode) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
@@ -71,6 +73,7 @@ fun SettingsScreen(
     onToggleAutoConnectLaunch: (Boolean) -> Unit,
     onToggleAutoScanNetwork: (Boolean) -> Unit,
     onToggleAutoReconnect: (Boolean) -> Unit,
+    onSelectConnectionTimeoutSec: (Int) -> Unit,
     onToggleIpv6: (Boolean) -> Unit,
     onSelectDnsPreset: (DnsPreset) -> Unit,
     onSaveCustomDns: (String, String) -> Unit,
@@ -85,6 +88,8 @@ fun SettingsScreen(
     onOpenCleanIpScanner: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenCloudflareManager: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onOpenAbout: () -> Unit,
     onClearCache: () -> Unit,
     onResetPreferences: () -> Unit,
     onClearVaultSecrets: () -> Unit,
@@ -145,11 +150,14 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(key = "title") {
-            Text(strings.settingsTitle, style = MaterialTheme.typography.headlineSmall)
+        item(key = "top_bar") {
+            CyberTopAppBar(
+                onOpenDrawer = onOpenDrawer,
+                title = strings.settingsTitle
+            )
         }
 
         if (!settingsFeedback.isNullOrBlank()) {
@@ -166,7 +174,6 @@ fun SettingsScreen(
         }
         item(key = "section_general_card") {
             GlassCard {
-                // Language
                 Text(strings.settingsLanguage, style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -183,7 +190,6 @@ fun SettingsScreen(
                 HorizontalDivider(color = cyber.cardBorder)
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Theme (Black+Orange Dark / White+Bubblegum Green Light / System)
                 Text(strings.settingsTheme, style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(
@@ -227,9 +233,8 @@ fun SettingsScreen(
 
                 HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
 
-                // Expandable Connection Preferences
                 ExpandableRowHeader(
-                    title = "${strings.settingsAutoReconnect} / ${strings.settingsSplitTunnel}",
+                    title = "${strings.settingsAutoReconnect} • ${preferences.connectionTimeoutSec}s",
                     expanded = expandConnectionPrefs,
                     onToggle = { expandConnectionPrefs = !expandConnectionPrefs }
                 )
@@ -245,7 +250,25 @@ fun SettingsScreen(
                             checked = preferences.enableIpv6,
                             onCheckedChange = onToggleIpv6
                         )
-                        Text(strings.settingsSplitTunnel, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = strings.settingsConnectionTimeout,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(20, 35, 50, 60).forEach { sec ->
+                                FilterChip(
+                                    selected = preferences.connectionTimeoutSec == sec,
+                                    onClick = { onSelectConnectionTimeoutSec(sec) },
+                                    label = { Text("${sec}s") }
+                                )
+                            }
+                        }
+                        Text(
+                            text = strings.settingsSplitTunnel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SplitTunnelMode.entries.forEach { mode ->
                                 FilterChip(
@@ -286,7 +309,7 @@ fun SettingsScreen(
                 SettingsNavRow(
                     icon = CyberIcons.Hub,
                     title = strings.aetherTitle,
-                    subtitle = preferences.selectedAetherMode.displayName,
+                    subtitle = "${preferences.selectedAetherMode.displayName} • ${preferences.aetherScanMode.displayName}",
                     badge = "v2.5.0",
                     onClick = onOpenAetherSettings
                 )
@@ -309,13 +332,12 @@ fun SettingsScreen(
             }
         }
 
-        // ============================================================ 3. ADVANCED NETWORK
+        // ============================================================ 3. ADVANCED NETWORK & CLOUDFLARE
         item(key = "section_advanced_label") {
             SectionGroupHeader(strings.settingsSectionAdvanced)
         }
         item(key = "section_advanced_card") {
             GlassCard {
-                // DNS Configuration (expandable)
                 ExpandableRowHeader(
                     title = "${strings.settingsDns} (${preferences.dnsPreset.displayName})",
                     expanded = expandDns,
@@ -361,7 +383,6 @@ fun SettingsScreen(
 
                 HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
 
-                // Scanner Timeout & Concurrency Preferences (expandable)
                 ExpandableRowHeader(
                     title = "${strings.scanTimeoutLabel}: ${preferences.scannerTimeoutMs}ms • ${preferences.scannerConcurrency}x",
                     expanded = expandScannerPrefs,
@@ -411,7 +432,8 @@ fun SettingsScreen(
                 SettingsNavRow(
                     icon = CyberIcons.Cloud,
                     title = strings.cfTitle,
-                    subtitle = strings.cfSubtitle,
+                    subtitle = preferences.connectedWorkerUrl.ifBlank { strings.cfSubtitle },
+                    badge = if (preferences.connectedWorkerUrl.isNotBlank()) "LIVE" else null,
                     onClick = onOpenCloudflareManager
                 )
                 HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
@@ -429,6 +451,22 @@ fun SettingsScreen(
         }
         item(key = "section_app_card") {
             GlassCard {
+                SettingsNavRow(
+                    icon = CyberIcons.Help,
+                    title = strings.helpTitle,
+                    subtitle = strings.helpSubtitle,
+                    onClick = onOpenHelp
+                )
+                HorizontalDivider(color = cyber.cardBorder)
+                SettingsNavRow(
+                    icon = CyberIcons.Info,
+                    title = strings.settingsAbout,
+                    subtitle = "${strings.appName} v$appVersionName • @CyberMux",
+                    onClick = onOpenAbout
+                )
+
+                HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 8.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

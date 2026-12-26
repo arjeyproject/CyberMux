@@ -9,8 +9,8 @@ android {
     namespace = "com.cybermux.app"
     compileSdk = 36
 
-    val baseVersionCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 10100
-    val resolvedVersionName = System.getenv("CYBERMUX_VERSION_NAME") ?: "1.1.0"
+    val baseVersionCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20000
+    val resolvedVersionName = System.getenv("CYBERMUX_VERSION_NAME") ?: "2.0.0"
 
     defaultConfig {
         applicationId = "com.cybermux.vpn"
@@ -131,7 +131,7 @@ val abiVersionOffsets = mapOf(
 
 androidComponents {
     onVariants { variant ->
-        val baseCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 10100
+        val baseCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20000
         variant.outputs.forEach { output ->
             val abiFilter = output.filters.find {
                 it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI

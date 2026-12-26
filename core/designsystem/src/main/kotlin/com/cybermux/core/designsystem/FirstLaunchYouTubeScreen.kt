@@ -102,12 +102,7 @@ fun FirstLaunchYouTubeScreen(
                 ) {
                     CyberMuxLogoMark(size = 34.dp, forceDarkPalette = true)
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = strings.appName,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = CyberPalette.TextPrimaryDark
-                    )
+                    CyberMuxWordmark(forceDarkPalette = true)
                 }
 
                 // Center Hero Content

@@ -162,4 +162,57 @@ class ConfigParsersTest {
         assertTrue(legacyRoute.isValid)
         assertTrue(legacyRoute.warnings.any { it.contains("geoip") })
     }
+
+    @Test
+    fun v2EngineGenerators_preventDnsLeaksSupportMapDnsAndFilterMasquePorts() {
+        // 1. sing-box v1.14.11 zero-DNS-leak routing + xudp + alpn + default_domain_resolver
+        val vless = "vless://11111111-2222-3333-4444-555555555555@edge.example.com:443?security=tls&type=ws&path=%2Fws%3Fed%3D2048&alpn=h2,http/1.1&fp=chrome#EdgeWS"
+        val parsed = ProxyUriParser.parseProfile(vless) as ConfigParseResult.Ok
+        val sb = SingBoxConfigGenerator.buildConfigJson(parsed.value, socksPort = 2080) as ConfigParseResult.Ok
+        val compact = sb.value.replace(Regex("\\s+"), "")
+        assertTrue(compact.contains("\"detour\":\"proxy\""))
+        assertTrue(compact.contains("\"dns-direct\""))
+        assertTrue(compact.contains("\"default_domain_resolver\":\"dns-direct\""))
+        assertTrue(compact.contains("\"action\":\"hijack-dns\""))
+        assertTrue(compact.contains("\"packet_encoding\":\"xudp\""))
+
+        // 2. Tor MapDNS YAML generation
+        val torYaml = HevTunnelConfigGenerator.buildYaml(socksPort = 9050, mtu = 1280, enableIpv6 = false, udpOverUdp = false, useMapDns = true)
+        assertTrue(torYaml.contains("mapdns:"))
+        assertTrue(torYaml.contains("address: 198.18.0.2"))
+        assertTrue(torYaml.contains("network: 100.64.0.0"))
+
+        // 3. Aether MASQUE H3 must NOT leak WireGuard :2408 peer, and H2 enables --fragment
+        val h3Args = AetherCommandBuilder.buildArgs(
+            binaryPath = "/lib/libaether.so",
+            mode = AetherProtocolMode.MASQUE_H3,
+            endpointOverride = "162.159.192.1:2408",
+            dnsPrimary = "1.1.1.1"
+        )
+        assertTrue(h3Args.contains("--masque"))
+        assertTrue(h3Args.contains("--h3"))
+        assertTrue(h3Args.contains("--perf"))
+        assertFalse("WireGuard :2408 peer must not be forwarded to MASQUE H3", h3Args.contains("162.159.192.1:2408"))
+
+        val h2Args = AetherCommandBuilder.buildArgs(
+            binaryPath = "/lib/libaether.so",
+            mode = AetherProtocolMode.MASQUE_H2,
+            endpointOverride = "162.159.192.1:443",
+            enableH2Fragment = true
+        )
+        assertTrue(h2Args.contains("--h2"))
+        assertTrue(h2Args.contains("--fragment"))
+        assertTrue(h2Args.contains("--h2-peer"))
+
+        // 4. HTTP proxy URI & ProfileBundleManager backup/restore + duplicate detection
+        val httpParsed = ProxyUriParser.parseProfile("https://user:pass@proxy.example.com:8443#CorpProxy")
+        assertTrue(httpParsed is ConfigParseResult.Ok)
+        val p1 = parsed.value
+        val p2 = (httpParsed as ConfigParseResult.Ok).value
+        assertTrue(ProfileBundleManager.findDuplicate(p1.copy(id = "other-id"), listOf(p1)) != null)
+        val exported = ProfileBundleManager.exportToJson(listOf(p1, p2))
+        val restored = ProfileBundleManager.importFromJson(exported, existing = listOf(p1)) as ConfigParseResult.Ok
+        assertEquals(1, restored.value.imported.size) // p2 imported
+        assertEquals(1, restored.value.skippedDuplicates) // p1 skipped as duplicate
+    }
 }
