@@ -1,0 +1,111 @@
+package com.cybermux.vpn.config
+
+import com.cybermux.core.model.AetherProtocolMode
+import com.cybermux.core.model.ProxyProtocol
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+
+class ConfigParsersTest {
+
+    private val dummyKey32 = Base64.getEncoder().encodeToString(ByteArray(32) { (it + 1).toByte() })
+
+    @Test
+    fun wireGuardParser_parsesValidConfAndRejectsMalformedKeys() {
+        val validConf = """
+            [Interface]
+            PrivateKey = $dummyKey32
+            Address = 172.16.0.2/32, fd00::2/128
+            DNS = 1.1.1.1, 1.0.0.1
+            MTU = 1280
+
+            [Peer]
+            PublicKey = $dummyKey32
+            Endpoint = 162.159.192.1:2408
+            AllowedIPs = 0.0.0.0/0, ::/0
+            PersistentKeepalive = 25
+        """.trimIndent()
+
+        val ok = WireGuardConfigParser.parse(validConf)
+        assertTrue(ok is ConfigParseResult.Ok)
+        val cfg = (ok as ConfigParseResult.Ok).value
+        assertEquals("162.159.192.1", cfg.endpointHost)
+        assertEquals(2408, cfg.endpointPort)
+        assertEquals(1280, cfg.mtu)
+
+        val badKey = WireGuardConfigParser.parse(validConf.replace(dummyKey32, "short-invalid-key"))
+        assertTrue(badKey is ConfigParseResult.Error)
+    }
+
+    @Test
+    fun proxyUriParser_parsesVlessTrojanVmessSsHysteria2AndGeneratesSingBoxJson() {
+        val vless = "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=reality&type=tcp&sni=www.google.com&pbk=abc123&sid=01#Germany-Reality"
+        val pVless = ProxyUriParser.parseProfile(vless)
+        assertTrue(pVless is ConfigParseResult.Ok)
+        val profile = (pVless as ConfigParseResult.Ok).value
+        assertEquals(ProxyProtocol.VLESS, profile.protocol)
+        assertEquals("Germany-Reality", profile.name)
+        val sbJson = SingBoxConfigGenerator.buildConfigJson(profile, socksPort = 2080)
+        assertTrue(sbJson is ConfigParseResult.Ok)
+        assertTrue((sbJson as ConfigParseResult.Ok).value.contains("\"reality\""))
+
+        val vmessPayload = Base64.getEncoder().encodeToString(
+            """{"v":"2","ps":"NL-WS","add":"node.example.net","port":"443","id":"11111111-2222-3333-4444-555555555555","aid":"0","net":"ws","tls":"tls","path":"/ws"}""".toByteArray()
+        )
+        val pVmess = ProxyUriParser.parseProfile("vmess://$vmessPayload")
+        assertTrue(pVmess is ConfigParseResult.Ok)
+        assertEquals(ProxyProtocol.VMESS, (pVmess as ConfigParseResult.Ok).value.protocol)
+
+        val pTrojan = ProxyUriParser.parseProfile("trojan://secretpass@tr.example.com:443?sni=tr.example.com#TrojanNode")
+        assertTrue(pTrojan is ConfigParseResult.Ok)
+
+        val ssCred = Base64.getEncoder().encodeToString("aes-256-gcm:pass123".toByteArray())
+        val pSs = ProxyUriParser.parseProfile("ss://$ssCred@ss.example.com:8388#SSNode")
+        assertTrue(pSs is ConfigParseResult.Ok)
+
+        val pHy2 = ProxyUriParser.parseProfile("hysteria2://pass@hy.example.com:443?sni=hy.example.com#Hy2Node")
+        assertTrue(pHy2 is ConfigParseResult.Ok)
+    }
+
+    @Test
+    fun proxyUriParser_rejectsFileSchemeAndOversizedPayloads() {
+        val evilJson = """{"outbounds":[{"type":"direct","tag":"file://etc/passwd"}]}"""
+        assertTrue(ProxyUriParser.parseProfile(evilJson) is ConfigParseResult.Error)
+
+        val huge = "vless://uuid@example.com:443#" + "a".repeat(300_000)
+        assertTrue(ProxyUriParser.parseProfile(huge) is ConfigParseResult.Error)
+    }
+
+    @Test
+    fun aetherAndHevGenerators_produceSanitizedConfigs() {
+        val args = AetherCommandBuilder.buildArgs(
+            binaryPath = "/data/app/lib/arm64/libaether.so",
+            mode = AetherProtocolMode.GOOL_NAT64,
+            socksPort = 1819,
+            httpPort = 1820,
+            endpointOverride = "162.159.192.1:2408",
+            nat64Country = "NL",
+            exitLocationFilter = "!IR,RU"
+        )
+        assertTrue(args.contains("--gool"))
+        assertTrue(args.contains("--nat64"))
+        assertTrue(args.contains("NL"))
+        assertTrue(args.contains("--peer"))
+        assertTrue(args.contains("162.159.192.1:2408"))
+        assertTrue(args.contains("--exit-loc"))
+
+        // Injection payload in exit filter must be rejected
+        val injectedArgs = AetherCommandBuilder.buildArgs(
+            binaryPath = "/lib/libaether.so",
+            mode = AetherProtocolMode.MASQUE_H2,
+            exitLocationFilter = "DE; rm -rf /"
+        )
+        assertFalse(injectedArgs.contains("--exit-loc"))
+
+        val yaml = HevTunnelConfigGenerator.buildYaml(socksPort = 9050, mtu = 1280, enableIpv6 = false, udpOverUdp = false)
+        assertTrue(yaml.contains("port: 9050"))
+        assertTrue(yaml.contains("udp: 'tcp'"))
+    }
+}

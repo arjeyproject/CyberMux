@@ -1,0 +1,59 @@
+name: Security Audit
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-security-audit:
+    name: Secret Scan, Manifest Hygiene & Native Checksum Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify zero committed keystores or secret files
+        run: |
+          FOUND=$(find . -maxdepth 4 \( -name "*.jks" -o -name "*.keystore" -o -name ".env" -o -name "keystore.properties" \) -not -path "./.git/*")
+          if [ -n "$FOUND" ]; then
+            echo "::error::Forbidden secret/keystore files found in repo: $FOUND"
+            exit 1
+          fi
+
+      - name: Scan source code for hardcoded secrets and unsafe APIs
+        run: |
+          if grep -rnE '(AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{36}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|TrustAllCerts|X-Auth-Key|allowBackup="true"|usesCleartextTraffic="true")' app core vpn feature backend scripts 2>/dev/null; then
+            echo "::error::Potential hardcoded secret or insecure Android security setting detected!"
+            exit 1
+          fi
+          echo "Static secret & security hygiene checks passed."
+
+      - name: Verify AndroidManifest least-privilege permissions & backup rules
+        run: |
+          MANIFEST="app/src/main/AndroidManifest.xml"
+          grep -q 'android:allowBackup="false"' "$MANIFEST"
+          grep -q 'android:usesCleartextTraffic="false"' "$MANIFEST"
+          grep -q 'android:permission="android.permission.BIND_VPN_SERVICE"' "$MANIFEST"
+          if grep -qE 'READ_CONTACTS|ACCESS_FINE_LOCATION|CAMERA|RECORD_AUDIO|READ_SMS' "$MANIFEST"; then
+            echo "::error::Unnecessary privacy-sensitive permission detected in AndroidManifest.xml"
+            exit 1
+          fi
+          echo "Manifest least-privilege audit passed."
+
+      - name: Verify pinned SHA-256 digests in fetch-native-engines.sh
+        run: |
+          COUNT=$(grep -cE '"[a-f0-9]{64}"' scripts/fetch-native-engines.sh)
+          if [ "$COUNT" -lt 7 ]; then
+            echo "::error::Expected at least 7 pinned SHA-256 digests in scripts/fetch-native-engines.sh, found $COUNT"
+            exit 1
+          fi
+          echo "Verified $COUNT pinned SHA-256 native engine digests."

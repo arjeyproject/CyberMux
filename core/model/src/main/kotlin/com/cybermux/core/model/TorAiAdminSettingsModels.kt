@@ -1,0 +1,171 @@
+package com.cybermux.core.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class TorCircuitInfo(
+    val id: String,
+    val status: String,
+    val pathHops: List<String>,
+    val purpose: String = "GENERAL"
+)
+
+@Serializable
+data class TorStatus(
+    val isRunning: Boolean = false,
+    val isVpnMode: Boolean = true,
+    val bootstrapPercent: Int = 0,
+    val bootstrapTag: String = "idle",
+    val bootstrapSummary: String = "",
+    val socksPort: Int = 9050,
+    val dnsPort: Int = 5400,
+    val exitIp: String? = null,
+    val isTorExitConfirmed: Boolean = false,
+    val circuits: List<TorCircuitInfo> = emptyList(),
+    val retryAttempt: Int = 0,
+    val lastError: String? = null
+)
+
+@Serializable
+data class AiServiceTarget(
+    val id: String,
+    val name: String,
+    val category: String,
+    val host: String,
+    val testUrl: String,
+    val openUrl: String
+)
+
+@Serializable
+enum class AiProbeStatus {
+    UNTESTED,
+    TESTING,
+    REACHABLE,
+    CHALLENGED_OR_BLOCKED,
+    DNS_FAILED,
+    TLS_FAILED,
+    TIMEOUT,
+    ERROR
+}
+
+@Serializable
+data class AiConnectivityResult(
+    val target: AiServiceTarget,
+    val status: AiProbeStatus = AiProbeStatus.UNTESTED,
+    val dnsResolvedIps: List<String> = emptyList(),
+    val dnsLatencyMs: Int? = null,
+    val tcpTlsLatencyMs: Int? = null,
+    val totalLatencyMs: Int? = null,
+    val httpStatusCode: Int? = null,
+    val observedPublicIp: String? = null,
+    val diagnosticDetail: String = "",
+    val testedAtEpochMs: Long = 0L
+)
+
+@Serializable
+data class AdminSession(
+    val sessionToken: String,
+    val ownerLabel: String,
+    val expiresAtEpochMs: Long,
+    val workerBaseUrl: String
+) {
+    override fun toString(): String =
+        "AdminSession(ownerLabel=$ownerLabel, expiresAt=$expiresAtEpochMs, workerBaseUrl=$workerBaseUrl)"
+
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtEpochMs
+}
+
+@Serializable
+data class AdminAuditEntry(
+    val id: String,
+    val timestampIso: String,
+    val actor: String,
+    val action: String,
+    val target: String,
+    val outcome: String
+)
+
+@Serializable
+data class AdminDashboardSnapshot(
+    val appVersion: String = "1.0.0",
+    val latestReleaseTag: String = "v1.0.0",
+    val activeSessionsCount: Int = 0,
+    val workerDeploymentsCount: Int = 0,
+    val serviceHealth: String = "unknown",
+    val edgeColo: String = "",
+    val scannerEnabled: Boolean = true,
+    val maintenanceMode: Boolean = false,
+    val protocolAvailability: Map<String, Boolean> = mapOf(
+        "WARP_WIREGUARD" to true,
+        "AETHER_MASQUE" to true,
+        "SING_BOX" to true,
+        "TOR" to true
+    ),
+    val featureFlags: Map<String, Boolean> = emptyMap(),
+    val recentErrors: List<String> = emptyList(),
+    val auditLogs: List<AdminAuditEntry> = emptyList(),
+    val syncedAtEpochMs: Long = 0L
+)
+
+@Serializable
+enum class AppLanguage(val tag: String, val nativeName: String, val isRtl: Boolean) {
+    ENGLISH("en", "English", false),
+    PERSIAN("fa", "فارسی", true)
+}
+
+@Serializable
+enum class AppThemeMode {
+    SYSTEM,
+    DARK,
+    LIGHT
+}
+
+@Serializable
+enum class SplitTunnelMode {
+    ALL_APPS,
+    BYPASS_SELECTED,
+    ONLY_SELECTED
+}
+
+@Serializable
+enum class DnsPreset(
+    val displayName: String,
+    val primary: String,
+    val secondary: String,
+    val dohUrl: String
+) {
+    CLOUDFLARE("Cloudflare 1.1.1.1", "1.1.1.1", "1.0.0.1", "https://cloudflare-dns.com/dns-query"),
+    GOOGLE("Google 8.8.8.8", "8.8.8.8", "8.8.4.4", "https://dns.google/dns-query"),
+    QUAD9("Quad9 9.9.9.9", "9.9.9.9", "149.112.112.112", "https://dns.quad9.net/dns-query"),
+    CUSTOM("Custom DNS", "1.1.1.1", "8.8.8.8", "")
+}
+
+@Serializable
+data class AppPreferences(
+    val language: AppLanguage = AppLanguage.ENGLISH,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val dynamicColor: Boolean = false,
+    val autoReconnect: Boolean = true,
+    val enableIpv6: Boolean = false,
+    val mtu: Int = 1280,
+    val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,
+    val customDnsPrimary: String = "1.1.1.1",
+    val customDnsSecondary: String = "1.0.0.1",
+    val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.ALL_APPS,
+    val splitTunnelPackages: Set<String> = emptySet(),
+    val notificationsEnabled: Boolean = true,
+    val privacyMinimalLogs: Boolean = true,
+    val onboardingDismissed: Boolean = false,
+    val selectedEngine: VpnEngineType = VpnEngineType.AUTO_BEST,
+    val selectedAetherMode: AetherProtocolMode = AetherProtocolMode.MASQUE_H3,
+    val selectedEndpointAddress: String = "",
+    val torVpnMode: Boolean = true,
+    val torAutoRetry: Boolean = true,
+    val adminWorkerUrl: String = ""
+) {
+    val activeDnsPrimary: String
+        get() = if (dnsPreset == DnsPreset.CUSTOM && customDnsPrimary.isNotBlank()) customDnsPrimary else dnsPreset.primary
+
+    val activeDnsSecondary: String
+        get() = if (dnsPreset == DnsPreset.CUSTOM && customDnsSecondary.isNotBlank()) customDnsSecondary else dnsPreset.secondary
+}

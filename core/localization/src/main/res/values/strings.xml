@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CyberMux</string>
+    <string name="vpn_service_label">CyberMux VPN Tunnel</string>
+    <string name="vpn_notification_channel_name">CyberMux VPN Status</string>
+    <string name="vpn_notification_channel_desc">Persistent status indicator while a CyberMux tunnel is active.</string>
+    <string name="vpn_notification_connected">Connected via %1$s</string>
+    <string name="vpn_notification_connecting">Connecting via %1$s…</string>
+    <string name="vpn_notification_disconnect_action">Disconnect</string>
+    <string name="qs_tile_label">CyberMux</string>
+</resources>

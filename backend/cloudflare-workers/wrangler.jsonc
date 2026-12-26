@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cybermux-admin",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-25",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "CYBERMUX_KV",
+      "id": "4fca0659b34c45f0a53e0a791ce839b5"
+    }
+  ]
+}

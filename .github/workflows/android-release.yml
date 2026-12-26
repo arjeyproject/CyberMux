@@ -1,0 +1,118 @@
+name: Android Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "SemVer tag to release (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish CyberMux Android Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate SemVer release tag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[a-zA-Z0-9.-]+)?$ ]]; then
+            echo "::error::Invalid SemVer release tag '$TAG'. Expected vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          VCODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "vcode=$VCODE" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Fetch and SHA-256 verify native VPN engines
+        run: |
+          chmod +x scripts/fetch-native-engines.sh
+          ./scripts/fetch-native-engines.sh
+
+      - name: Run unit tests before release
+        run: ./gradlew test testDebugUnitTest --stacktrace
+
+      - name: Prepare signing keystore when secrets exist
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.CYBERMUX_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.CYBERMUX_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CYBERMUX_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.CYBERMUX_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/cybermux-release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Signing secrets not configured; publishing unsigned release APK + debug APK."
+          fi
+
+      - name: Assemble Release and Debug APKs
+        env:
+          CYBERMUX_VERSION_NAME: ${{ steps.meta.outputs.version }}
+          CYBERMUX_VERSION_CODE: ${{ steps.meta.outputs.vcode }}
+          CYBERMUX_KEYSTORE_PATH: ${{ steps.signing.outputs.signed == 'true' && format('{0}/cybermux-release.jks', runner.temp) || '' }}
+          CYBERMUX_KEYSTORE_PASSWORD: ${{ secrets.CYBERMUX_KEYSTORE_PASSWORD }}
+          CYBERMUX_KEY_ALIAS: ${{ secrets.CYBERMUX_KEY_ALIAS }}
+          CYBERMUX_KEY_PASSWORD: ${{ secrets.CYBERMUX_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease assembleDebug --stacktrace
+
+      - name: Collect artifacts & generate SHA-256 checksums
+        run: |
+          mkdir -p release-dist
+          cp app/build/outputs/apk/release/*.apk release-dist/
+          cp app/build/outputs/apk/debug/app-universal-debug.apk "release-dist/CyberMux-${{ steps.meta.outputs.version }}-universal-debug.apk" || true
+          (cd release-dist && sha256sum *.apk > SHA256SUMS.txt)
+          cat release-dist/SHA256SUMS.txt
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/cybermux-release.jks"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "CyberMux ${{ steps.meta.outputs.tag }}"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## CyberMux ${{ steps.meta.outputs.tag }}
+
+            - **Signing status:** ${{ steps.signing.outputs.signed == 'true' && 'Signed with repository release keystore' || 'Unsigned release APKs (configure CYBERMUX_KEYSTORE_BASE64 / PASSWORD / ALIAS secrets for signed production release; debug universal APK also included for sideload testing)' }}
+            - **Included verified engines:** Pure-Kotlin WARP WireGuard (Noise IKpsk2), CluvexStudio Aether Core v2.5.0 (MASQUE H3/H2/Gool/MiM), SagerNet sing-box v1.14.11, Guardian Project tor-android 0.4.9.18, and MIT hev-socks5-tunnel v2.21.0.
+            - **Verification:** Verify downloads against `SHA256SUMS.txt`.
+          files: |
+            release-dist/*.apk
+            release-dist/SHA256SUMS.txt

@@ -1,0 +1,33 @@
+name: Bug Report
+description: Report a connection, scanner, localization, or UI bug in CyberMux
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: CyberMux Version & Android Version
+      placeholder: "v1.0.0 on Android 15 (arm64-v8a)"
+    validations:
+      required: true
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Connection Engine / Feature
+      options:
+        - WARP / WireGuard
+        - Aether Core (MASQUE / Gool / MiM)
+        - sing-box Profile
+        - Tor Network
+        - Clean IP Scanner
+        - Cloudflare Worker Manager
+        - AI Connectivity
+        - UI / Localization (EN/FA)
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Steps to Reproduce & Redacted Logs
+      description: Please remove any personal API tokens or private keys before submitting.
+    validations:
+      required: true

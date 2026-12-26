@@ -1,0 +1,137 @@
+package com.cybermux.core.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class EndpointStatus {
+    VERIFIED,
+    DEGRADED,
+    UNAVAILABLE,
+    UNTESTED
+}
+
+@Serializable
+enum class IpType {
+    CLOUDFLARE_ANYCAST,
+    RESIDENTIAL_ISP,
+    MOBILE_CELLULAR,
+    DATACENTER,
+    TOR_EXIT,
+    UNKNOWN
+}
+
+@Serializable
+enum class ReputationGrade {
+    CLEAN_VERIFIED,
+    GOOD,
+    CAUTION,
+    POOR,
+    UNKNOWN
+}
+
+@Serializable
+data class IpIntelligence(
+    val ip: String = "",
+    val asn: String = "",
+    val isp: String = "",
+    val organization: String = "",
+    val countryCode: String = "",
+    val countryName: String = "",
+    val region: String = "",
+    val city: String = "",
+    val colo: String = "",
+    val ipType: IpType = IpType.UNKNOWN,
+    val reputationGrade: ReputationGrade = ReputationGrade.UNKNOWN,
+    val signals: List<String> = emptyList(),
+    val source: String = "",
+    val fetchedAtEpochMs: Long = 0L,
+    val isAvailable: Boolean = false
+) {
+    fun ispFingerprint(transportLabel: String = "unknown"): String {
+        val normalizedAsn = asn.trim().uppercase().ifBlank { "AS_UNKNOWN" }
+        val normalizedIsp = isp.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").ifBlank { "isp_unknown" }
+        return "$normalizedAsn|$normalizedIsp|${transportLabel.lowercase()}"
+    }
+}
+
+@Serializable
+data class ScannedEndpoint(
+    val id: String,
+    val ip: String,
+    val port: Int,
+    val protocol: String = "WARP-WG",
+    val status: EndpointStatus = EndpointStatus.UNTESTED,
+    val latencyMs: Int? = null,
+    val medianLatencyMs: Int? = null,
+    val jitterMs: Int? = null,
+    val packetLossPercent: Double = 100.0,
+    val probesSent: Int = 0,
+    val probesSucceeded: Int = 0,
+    val qualityScore: Double = 0.0,
+    val ispFingerprint: String = "",
+    val asn: String = "AS13335",
+    val isp: String = "Cloudflare",
+    val countryCode: String = "",
+    val region: String = "",
+    val colo: String = "",
+    val ipType: IpType = IpType.CLOUDFLARE_ANYCAST,
+    val reputationGrade: ReputationGrade = ReputationGrade.UNKNOWN,
+    val isFavorite: Boolean = false,
+    val lastTestedEpochMs: Long = 0L,
+    val errorReason: String? = null
+) {
+    val address: String
+        get() = if (ip.contains(':')) "[$ip]:$port" else "$ip:$port"
+}
+
+@Serializable
+data class ScoreWeights(
+    val availability: Double = 0.30,
+    val latency: Double = 0.25,
+    val packetLoss: Double = 0.20,
+    val reliability: Double = 0.10,
+    val ispCompatibility: Double = 0.10,
+    val reputation: Double = 0.05
+) {
+    fun normalized(): ScoreWeights {
+        val sum = (availability + latency + packetLoss + reliability + ispCompatibility + reputation)
+            .coerceAtLeast(0.0001)
+        return ScoreWeights(
+            availability = availability / sum,
+            latency = latency / sum,
+            packetLoss = packetLoss / sum,
+            reliability = reliability / sum,
+            ispCompatibility = ispCompatibility / sum,
+            reputation = reputation / sum
+        )
+    }
+}
+
+@Serializable
+data class ScanProgress(
+    val isScanning: Boolean = false,
+    val scannedCount: Int = 0,
+    val totalCount: Int = 0,
+    val verifiedCount: Int = 0,
+    val currentCandidate: String = "",
+    val activeIspFingerprint: String = "",
+    val startedAtEpochMs: Long = 0L,
+    val statusMessage: String = ""
+) {
+    val fraction: Float
+        get() = if (totalCount <= 0) 0f else (scannedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+}
+
+@Serializable
+data class ScanSessionSummary(
+    val id: String,
+    val startedAtEpochMs: Long,
+    val completedAtEpochMs: Long,
+    val ispFingerprint: String,
+    val ispDisplayName: String,
+    val totalTested: Int,
+    val verifiedCount: Int,
+    val bestEndpointAddress: String?,
+    val bestLatencyMs: Int?,
+    val bestScore: Double?
+)

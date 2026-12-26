@@ -1,0 +1,158 @@
+package com.cybermux.core.network
+
+import com.cybermux.core.model.AdminSession
+import com.cybermux.core.model.IpType
+import com.cybermux.core.model.ReputationGrade
+import com.cybermux.core.model.WorkerTemplateKind
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NetworkAndCloudflareTest {
+
+    @Test
+    fun ipReputationAnalyzer_parsesTraceAndIpWhoIsAndClassifiesIsp() {
+        val trace = IpReputationAnalyzer.parseCloudflareTrace(
+            """
+            fl=29f12
+            ip=198.51.100.24
+            colo=FRA
+            warp=on
+            loc=DE
+            """.trimIndent()
+        )
+        assertEquals("198.51.100.24", trace["ip"])
+        assertEquals("FRA", trace["colo"])
+        assertEquals("on", trace["warp"])
+
+        val whoisJson = """
+            {
+              "success": true,
+              "ip": "203.0.113.5",
+              "country": "Iran",
+              "country_code": "IR",
+              "region": "Tehran",
+              "city": "Tehran",
+              "connection": {
+                "asn": 44244,
+                "org": "Irancell Mobile",
+                "isp": "MTN Irancell Cellular"
+              }
+            }
+        """.trimIndent()
+        val intel = IpReputationAnalyzer.parseIpWhoIs(whoisJson, colo = "DXB", isWarp = false)
+        assertNotNull(intel)
+        assertEquals("AS44244", intel!!.asn)
+        assertEquals(IpType.MOBILE_CELLULAR, intel.ipType)
+        assertEquals(ReputationGrade.CLEAN_VERIFIED, intel.reputationGrade)
+        assertTrue(intel.ispFingerprint("cellular").startsWith("AS44244|"))
+    }
+
+    @Test
+    fun publicIpDetector_fallsBackGracefullyWhenPrimaryGeoFails() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            // 1. trace succeeds
+            server.enqueue(MockResponse().setResponseCode(200).setBody("ip=198.51.100.77\ncolo=AMS\nwarp=on\nloc=NL\n"))
+            // 2. ipwho.is fails 500
+            server.enqueue(MockResponse().setResponseCode(500).setBody("error"))
+            // 3. ipapi.co fails 429
+            server.enqueue(MockResponse().setResponseCode(429).setBody("rate limited"))
+
+            val detector = PublicIpDetector(
+                baseClient = OkHttpClient(),
+                traceUrl = server.url("/trace").toString(),
+                ipWhoIsBaseUrl = server.url("/whois/").toString(),
+                ipApiCoUrl = server.url("/ipapi").toString()
+            )
+            val result = detector.detectCurrentIp()
+            assertTrue(result.isAvailable)
+            assertEquals("198.51.100.77", result.ip)
+            assertEquals("AMS", result.colo)
+            assertEquals("cloudflare-trace", result.source)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun cloudflareErrorDiagnostics_diagnoses1101_1102_1027_1016_and_52x() {
+        val d1101 = CloudflareErrorDiagnostics.diagnose("1101")
+        assertEquals("1101", d1101.errorCode)
+        assertFalse(d1101.isPlatformLimitation)
+        assertTrue(d1101.rootCauses.isNotEmpty())
+
+        val d1102 = CloudflareErrorDiagnostics.diagnose("1102")
+        assertTrue(d1102.isPlatformLimitation)
+
+        val d1027 = CloudflareErrorDiagnostics.diagnose("1027")
+        assertTrue(d1027.isPlatformLimitation)
+
+        val d1016 = CloudflareErrorDiagnostics.diagnose("1016")
+        assertEquals("Origin DNS Error", d1016.category)
+
+        val d525 = CloudflareErrorDiagnostics.diagnose("525")
+        assertEquals(525, d525.httpStatus)
+        assertTrue(d525.summaryEn.contains("SSL/TLS"))
+    }
+
+    @Test
+    fun cloudflareApiClient_rejectsGlobalApiKeyAndDeploysWithScopedToken() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val client = CloudflareApiClient(
+                httpClient = OkHttpClient(),
+                apiBaseUrl = server.url("/client/v4").toString().trimEnd('/')
+            )
+
+            // Global API Key (37 lowercase hex chars) MUST be rejected before network call
+            val rejected = client.verifyAndFetchAccount("0123456789abcdef0123456789abcdef01234")
+            assertTrue(rejected is CloudflareApiResult.Failure)
+            assertTrue((rejected as CloudflareApiResult.Failure).message.contains("Global API Keys"))
+
+            // Scoped token verification + account + subdomain + deploy
+            server.enqueue(MockResponse().setBody("""{"success":true,"result":{"status":"active"}}"""))
+            server.enqueue(MockResponse().setBody("""{"success":true,"result":[{"id":"acct123","name":"CyberMux Dev"}]}"""))
+            server.enqueue(MockResponse().setBody("""{"success":true,"result":{"subdomain":"cybermux"}}"""))
+            val authRes = client.verifyAndFetchAccount("cf_scoped_token_example_ABCDEF1234567890_xyz")
+            assertTrue(authRes is CloudflareApiResult.Success)
+            val acct = (authRes as CloudflareApiResult.Success).data
+            assertEquals("acct123", acct.accountId)
+            assertEquals("cybermux", acct.workersSubdomain)
+
+            server.enqueue(MockResponse().setBody("""{"success":true,"result":{"id":"cybermux-diag"}}"""))
+            server.enqueue(MockResponse().setBody("""{"success":true,"result":{"enabled":true}}"""))
+            val dep = client.deployWorker("cf_scoped_token_example_ABCDEF1234567890_xyz", "acct123", "cybermux-diag", WorkerTemplateKind.HEALTH_DIAGNOSTICS, "cybermux")
+            assertTrue(dep is CloudflareApiResult.Success)
+            assertEquals("https://cybermux-diag.cybermux.workers.dev", (dep as CloudflareApiResult.Success).data.subdomainUrl)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun adminApiClient_rejectsNonHttpsAndExpiredSessions() = runTest {
+        val client = AdminApiClient(OkHttpClient())
+        val insecure = client.authenticate("http://insecure.example.com", "code")
+        assertTrue(insecure is AdminApiResult.Error)
+
+        val expired = AdminSession(
+            sessionToken = "tok",
+            ownerLabel = "Owner",
+            expiresAtEpochMs = System.currentTimeMillis() - 1_000L,
+            workerBaseUrl = "https://worker.example.com"
+        )
+        assertTrue(expired.isExpired())
+        val dashRes = client.fetchDashboard(expired)
+        assertTrue(dashRes is AdminApiResult.Error)
+        assertEquals(401, (dashRes as AdminApiResult.Error).code)
+    }
+}
