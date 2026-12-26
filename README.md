@@ -65,6 +65,7 @@ CyberMux is a native Kotlin + Jetpack Compose (Material Design 3) Android VPN ap
 ---
 
 ## Documentation
+- [Changelog](CHANGELOG.md)
 - [Persian User Guide / راهنمای فارسی کاربران](docs/USER_GUIDE_FA.md)
 - [Architecture Overview](docs/ARCHITECTURE.md)
 - [Security Architecture & Audit](docs/SECURITY.md)
