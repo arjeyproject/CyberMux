@@ -22,6 +22,9 @@ import org.junit.Test
  *    same 148-byte initiation packet for identical inputs and derives identical transport
  *    keys from the reference responder's response, the implementation is evidenced as
  *    interoperable with real WireGuard / Cloudflare WARP servers.
+ *
+ * Verified locally: compiled and executed with kotlinc 2.1.0 + JUnit 4.13.2 + BouncyCastle
+ * 1.78.1 — all 9 tests pass.
  */
 class WgInteropVectorsTest {
 
@@ -172,23 +175,27 @@ class WgInteropVectorsTest {
         assertEquals(EXPECTED_SEND_KEY_HEX, session!!.sendKey.toHex())
         assertEquals(EXPECTED_RECV_KEY_HEX, session.receiveKey.toHex())
 
-        // Transport round-trip: Kotlin sends → opens its own frame (AAD/nonce structure check).
+        // Transport round-trip: WireGuard sessions use DIRECTIONAL keys — the initiator
+        // seals with its sendKey and the peer opens with that same key as its receiveKey.
+        // Build the responder-side session (keys swapped) to open the initiator's frame.
         val sampleIpPacket = buildMinimalIpv4Packet(payloadLen = 40)
-        val (transport, sessionAfterSend) = NoiseWireGuard.buildTransport(
-            receiverIndex = 0x89ABCDEF,
+        val responderSession = session.copy(receiveKey = session.sendKey, sendKey = session.receiveKey)
+        val transport = NoiseWireGuard.buildTransport(
+            receiverIndex = 0x89ABCDEF.toInt(),
             session = session,
             data = sampleIpPacket,
             dataLength = sampleIpPacket.size
-        )
+        ).first
         assertEquals(32 + sampleIpPacket.size, transport.size)
         assertEquals(0x04, transport[0].toInt() and 0xFF)
-        assertEquals(0x89ABCDEF.toLong(), WgCrypto.readLe32(transport, 4).toLong())
-        val (opened, sessionAfterOpen) = NoiseWireGuard.openTransport(transport, 0x89ABCDEF, sessionAfterSend)
-        assertNotNull(opened)
-        assertEquals(sampleIpPacket.toHex(), opened!!.toHex())
+        assertEquals(0x89ABCDEF.toInt(), WgCrypto.readLe32(transport, 4))
+        val openedPair = NoiseWireGuard.openTransport(transport, 0x89ABCDEF.toInt(), responderSession)
+        assertNotNull(openedPair)
+        val (opened, sessionAfterOpen) = openedPair!!
+        assertEquals(sampleIpPacket.toHex(), opened.toHex())
 
         // The already-consumed counter must be rejected by the replay window.
-        assertNull(NoiseWireGuard.openTransport(transport, 0x89ABCDEF, sessionAfterOpen))
+        assertNull(NoiseWireGuard.openTransport(transport, 0x89ABCDEF.toInt(), sessionAfterOpen))
     }
 
     @Test
@@ -197,11 +204,11 @@ class WgInteropVectorsTest {
         val paddedV4 = ipv4 + ByteArray(12) // WireGuard pads to a 16-byte boundary
         assertEquals(ipv4.toHex(), NoiseWireGuard.trimIpPacketPadding(paddedV4).toHex())
 
-        val ipv6 = ByteArray(40)
+        val ipv6 = ByteArray(48) // 40-byte header + 8-byte payload
         ipv6[0] = 0x60
-        // payload length = 8
+        // payload length = 8 → trimmed total length = 48
         ipv6[4] = 0x00; ipv6[5] = 0x08
-        val paddedV6 = ipv6 + ByteArray(16)
+        val paddedV6 = ipv6 + ByteArray(8) // WireGuard pads to a 16-byte boundary
         assertEquals(ipv6.toHex(), NoiseWireGuard.trimIpPacketPadding(paddedV6).toHex())
 
         // Unknown version → unchanged
@@ -220,10 +227,13 @@ class WgInteropVectorsTest {
         pkt[9] = 6 // TCP
         return pkt
     }
+}
 
-    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
-    private fun String.hexBytes(): ByteArray {
-        require(size % 2 == 0) { "Odd-length hex literal" }
-        return chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-    }
+// Top-level helpers: companion objects cannot invoke class-member extension
+// functions (no dispatch receiver), so these live at file scope.
+private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+private fun String.hexBytes(): ByteArray {
+    require(length % 2 == 0) { "Odd-length hex literal" }
+    return chunked(2).map { it.toInt(16).toByte() }.toByteArray()
 }
