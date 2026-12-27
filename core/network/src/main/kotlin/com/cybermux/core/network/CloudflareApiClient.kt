@@ -27,8 +27,19 @@ data class PersonalWorkerDeployOptions(
     val uuid: String,
     val wsPath: String = "/ws",
     val proxyIpFallback: String = "",
-    val dohUpstream: String = "https://cloudflare-dns.com/dns-query"
-)
+    val dohUpstream: String = "https://cloudflare-dns.com/dns-query",
+    // BPB-inspired (PERSONAL_BPB_FULL) extras — comma-separated lists for proxy/clean IPs:
+    val cleanEdgeIps: String = "",
+    val nat64Prefix: String = "",
+    val blockAdsRouting: Boolean = false,
+    val enableTrojan: Boolean = true
+) {
+    val proxyIpList: List<String>
+        get() = proxyIpFallback.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+
+    val cleanEdgeIpList: List<String>
+        get() = cleanEdgeIps.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+}
 
 data class WorkerHealthCheckResult(
     val ok: Boolean,
@@ -59,9 +70,11 @@ object WorkerScriptValidator {
         if (!InputSanitizer.isSafeWorkerScriptName(cleanName)) {
             errors += "Worker name must be 1–63 lowercase letters, digits, or hyphens."
         }
-        if (templateKind == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL) {
+        if (templateKind == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL ||
+            templateKind == WorkerTemplateKind.PERSONAL_BPB_FULL
+        ) {
             if (options == null) {
-                errors += "Personal VLESS-over-WS template requires a generated UUID credential."
+                errors += "Personal tunnel templates require a generated UUID credential."
             } else {
                 if (!uuidRegex.matches(options.uuid.trim())) {
                     errors += "Worker UUID must be a valid RFC 4122 UUID."
@@ -74,9 +87,27 @@ object WorkerScriptValidator {
                 if (!cleanDoh.startsWith("https://") || cleanDoh.length > 160 || cleanDoh.contains('"')) {
                     errors += "DoH upstream URL must be a valid https:// endpoint."
                 }
-                val cleanProxy = options.proxyIpFallback.trim()
-                if (cleanProxy.isNotEmpty() && !safeProxyIpRegex.matches(cleanProxy)) {
-                    errors += "ProxyIP fallback contains unsupported characters."
+                options.proxyIpList.forEachIndexed { idx, proxy ->
+                    if (!safeProxyIpRegex.matches(proxy)) {
+                        errors += "ProxyIP #$idx contains unsupported characters."
+                    }
+                }
+                if (templateKind == WorkerTemplateKind.PERSONAL_BPB_FULL) {
+                    if (options.proxyIpList.size > 8) {
+                        errors += "At most 8 ProxyIP fallbacks are supported."
+                    }
+                    options.cleanEdgeIpList.forEachIndexed { idx, edge ->
+                        if (!safeProxyIpRegex.matches(edge)) {
+                            errors += "Clean edge IP #$idx contains unsupported characters."
+                        }
+                    }
+                    if (options.cleanEdgeIpList.size > 6) {
+                        errors += "At most 6 clean edge IPs are supported."
+                    }
+                    val nat64 = options.nat64Prefix.trim()
+                    if (nat64.isNotEmpty() && !Regex("^[0-9A-Fa-f:]{2,48}$").matches(nat64)) {
+                        errors += "NAT64 prefix must be a valid IPv6 prefix (hex digits and colons)."
+                    }
                 }
             }
         }
@@ -97,9 +128,22 @@ object WorkerScriptValidator {
         if (!script.contains("try {") || !script.contains("catch")) {
             errors += "Worker script must include top-level try/catch to prevent Error 1101 crashes."
         }
-        if (templateKind == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL) {
+        if (templateKind == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL ||
+            templateKind == WorkerTemplateKind.PERSONAL_BPB_FULL
+        ) {
             if (!script.contains("cloudflare:sockets") || !script.contains("WebSocketPair")) {
                 errors += "Personal Tunnel Worker must use official cloudflare:sockets and WebSocketPair."
+            }
+        }
+        if (templateKind == WorkerTemplateKind.PERSONAL_BPB_FULL) {
+            if (!script.contains("PERSONAL_BPB_FULL")) {
+                errors += "BPB-inspired template marker missing from generated script."
+            }
+            if (!script.contains("parseTrojanHeader") || !script.contains("TROJAN_HASH_HEX")) {
+                errors += "BPB-inspired template must embed the Trojan header parser and password hash."
+            }
+            if (!script.contains("/sub")) {
+                errors += "BPB-inspired template must expose the authenticated /sub endpoint."
             }
         }
         var braceBalance = 0
@@ -260,6 +304,22 @@ object CloudflareWorkerTemplates {
         WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL -> {
             val opts = personalOptions ?: PersonalWorkerDeployOptions(uuid = java.util.UUID.randomUUID().toString())
             renderPersonalVlessWsWorker(scriptName, opts)
+        }
+        WorkerTemplateKind.PERSONAL_BPB_FULL -> {
+            val opts = personalOptions ?: PersonalWorkerDeployOptions(uuid = java.util.UUID.randomUUID().toString())
+            BpbWorkerTemplates.render(
+                scriptName = scriptName,
+                options = BpbWorkerDeployOptions(
+                    uuid = opts.uuid,
+                    wsPath = opts.wsPath,
+                    proxyIps = opts.proxyIpList,
+                    cleanEdgeIps = opts.cleanEdgeIpList,
+                    dohUpstream = opts.dohUpstream,
+                    nat64Prefix = opts.nat64Prefix,
+                    blockAdsRouting = opts.blockAdsRouting,
+                    enableTrojan = opts.enableTrojan
+                )
+            )
         }
         WorkerTemplateKind.HEALTH_DIAGNOSTICS -> """
             // CyberMux Hardened Health & Edge Diagnostics Worker (ES Module)

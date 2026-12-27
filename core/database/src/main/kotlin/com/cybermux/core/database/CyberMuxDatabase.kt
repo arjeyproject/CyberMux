@@ -23,6 +23,8 @@ import com.cybermux.core.model.PublicProxyEndpoint
 import com.cybermux.core.model.ReputationGrade
 import com.cybermux.core.model.ScanSessionSummary
 import com.cybermux.core.model.ScannedEndpoint
+import com.cybermux.core.model.TelegramProxyEndpoint
+import com.cybermux.core.model.TelegramProxyKind
 import com.cybermux.core.model.VpnEngineType
 import com.cybermux.core.model.WorkerTemplateKind
 import kotlinx.coroutines.flow.Flow
@@ -140,6 +142,10 @@ data class PersonalWorkerEntity(
     val proxyIpFallback: String,
     val dohUpstream: String,
     val enableTlsFragment: Boolean,
+    // BPB-inspired template extras (schema v3):
+    val enableTrojan: Boolean,
+    val blockAdsRouting: Boolean,
+    val nat64Prefix: String,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
     val lastConnectedEpochMs: Long,
@@ -345,6 +351,29 @@ fun ConnectionMemoryRecord.toEntity(): ConnectionMemoryEntity = ConnectionMemory
     qualityScore = qualityScore
 )
 
+/**
+ * Telegram Proxy Center entries (MTProto proxy links / Telegram Web proxies).
+ * Secrets stay on-device in Room; reachability is measured by real probes only.
+ */
+@Entity(tableName = "telegram_proxies")
+data class TelegramProxyEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val server: String,
+    val port: Int,
+    val secret: String,
+    val rawLink: String,
+    val sourceLabel: String,
+    val displayName: String,
+    val verifiedReachable: Boolean,
+    val latencyMs: Int?,
+    val consecutiveFailures: Int,
+    val lastCheckedEpochMs: Long,
+    val lastError: String?,
+    val isFavorite: Boolean,
+    val addedAtEpochMs: Long
+)
+
 fun PersonalWorkerEntity.toDomain(): PersonalWorkerConfig = PersonalWorkerConfig(
     id = id,
     displayName = displayName,
@@ -358,6 +387,9 @@ fun PersonalWorkerEntity.toDomain(): PersonalWorkerConfig = PersonalWorkerConfig
     proxyIpFallback = proxyIpFallback,
     dohUpstream = dohUpstream,
     enableTlsFragment = enableTlsFragment,
+    enableTrojan = enableTrojan,
+    blockAdsRouting = blockAdsRouting,
+    nat64Prefix = nat64Prefix,
     createdAtEpochMs = createdAtEpochMs,
     updatedAtEpochMs = updatedAtEpochMs,
     lastConnectedEpochMs = lastConnectedEpochMs,
@@ -380,6 +412,9 @@ fun PersonalWorkerConfig.toEntity(): PersonalWorkerEntity = PersonalWorkerEntity
     proxyIpFallback = proxyIpFallback,
     dohUpstream = dohUpstream,
     enableTlsFragment = enableTlsFragment,
+    enableTrojan = enableTrojan,
+    blockAdsRouting = blockAdsRouting,
+    nat64Prefix = nat64Prefix,
     createdAtEpochMs = createdAtEpochMs,
     updatedAtEpochMs = updatedAtEpochMs,
     lastConnectedEpochMs = lastConnectedEpochMs,
@@ -423,6 +458,42 @@ fun PublicProxyEndpoint.toEntity(): PublicProxyEntity = PublicProxyEntity(
     consecutiveFailures = consecutiveFailures,
     lastCheckedEpochMs = lastCheckedEpochMs,
     lastError = lastError
+)
+
+fun TelegramProxyEntity.toDomain(): TelegramProxyEndpoint = TelegramProxyEndpoint(
+    id = id,
+    kind = runCatching { TelegramProxyKind.valueOf(kind) }.getOrDefault(TelegramProxyKind.MTPROTO),
+    server = server,
+    port = port,
+    secret = secret,
+    rawLink = rawLink,
+    sourceLabel = sourceLabel,
+    displayName = displayName,
+    verifiedReachable = verifiedReachable,
+    latencyMs = latencyMs,
+    consecutiveFailures = consecutiveFailures,
+    lastCheckedEpochMs = lastCheckedEpochMs,
+    lastError = lastError,
+    isFavorite = isFavorite,
+    addedAtEpochMs = addedAtEpochMs
+)
+
+fun TelegramProxyEndpoint.toEntity(): TelegramProxyEntity = TelegramProxyEntity(
+    id = id,
+    kind = kind.name,
+    server = server,
+    port = port,
+    secret = secret,
+    rawLink = rawLink,
+    sourceLabel = sourceLabel,
+    displayName = displayName,
+    verifiedReachable = verifiedReachable,
+    latencyMs = latencyMs,
+    consecutiveFailures = consecutiveFailures,
+    lastCheckedEpochMs = lastCheckedEpochMs,
+    lastError = lastError,
+    isFavorite = isFavorite,
+    addedAtEpochMs = addedAtEpochMs
 )
 
 @Dao
@@ -563,6 +634,36 @@ interface PublicProxyDao {
     suspend fun clearAll()
 }
 
+@Dao
+interface TelegramProxyDao {
+    @Query("SELECT * FROM telegram_proxies ORDER BY isFavorite DESC, verifiedReachable DESC, consecutiveFailures ASC, latencyMs ASC, addedAtEpochMs DESC")
+    fun observeAll(): Flow<List<TelegramProxyEntity>>
+
+    @Query("SELECT * FROM telegram_proxies ORDER BY addedAtEpochMs DESC")
+    suspend fun getAll(): List<TelegramProxyEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<TelegramProxyEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: TelegramProxyEntity)
+
+    @Query("UPDATE telegram_proxies SET verifiedReachable = :ok, latencyMs = :latencyMs, consecutiveFailures = :failures, lastCheckedEpochMs = :checkedAt, lastError = :lastError WHERE id = :id")
+    suspend fun recordProbeResult(id: String, ok: Boolean, latencyMs: Int?, failures: Int, checkedAt: Long, lastError: String?)
+
+    @Query("UPDATE telegram_proxies SET isFavorite = :favorite WHERE id = :id")
+    suspend fun setFavorite(id: String, favorite: Boolean)
+
+    @Query("DELETE FROM telegram_proxies WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM telegram_proxies WHERE isFavorite = 0 AND consecutiveFailures >= :maxFailures")
+    suspend fun pruneDead(maxFailures: Int = 3)
+
+    @Query("DELETE FROM telegram_proxies")
+    suspend fun clearAll()
+}
+
 @Database(
     entities = [
         ScannedEndpointEntity::class,
@@ -570,9 +671,10 @@ interface PublicProxyDao {
         ProxyProfileEntity::class,
         ConnectionMemoryEntity::class,
         PersonalWorkerEntity::class,
-        PublicProxyEntity::class
+        PublicProxyEntity::class,
+        TelegramProxyEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class CyberMuxDatabase : RoomDatabase() {
@@ -582,6 +684,7 @@ abstract class CyberMuxDatabase : RoomDatabase() {
     abstract fun connectionMemoryDao(): ConnectionMemoryDao
     abstract fun personalWorkerDao(): PersonalWorkerDao
     abstract fun publicProxyDao(): PublicProxyDao
+    abstract fun telegramProxyDao(): TelegramProxyDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -670,6 +773,38 @@ abstract class CyberMuxDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // BPB-inspired Personal Edge Worker extras:
+                db.execSQL("ALTER TABLE personal_workers ADD COLUMN enableTrojan INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE personal_workers ADD COLUMN blockAdsRouting INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE personal_workers ADD COLUMN nat64Prefix TEXT NOT NULL DEFAULT ''")
+
+                // Telegram Proxy Center (MTProto + Telegram Web):
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS telegram_proxies (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        kind TEXT NOT NULL,
+                        server TEXT NOT NULL,
+                        port INTEGER NOT NULL,
+                        secret TEXT NOT NULL,
+                        rawLink TEXT NOT NULL,
+                        sourceLabel TEXT NOT NULL,
+                        displayName TEXT NOT NULL,
+                        verifiedReachable INTEGER NOT NULL,
+                        latencyMs INTEGER,
+                        consecutiveFailures INTEGER NOT NULL,
+                        lastCheckedEpochMs INTEGER NOT NULL,
+                        lastError TEXT,
+                        isFavorite INTEGER NOT NULL,
+                        addedAtEpochMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var instance: CyberMuxDatabase? = null
 
@@ -680,7 +815,7 @@ abstract class CyberMuxDatabase : RoomDatabase() {
                     CyberMuxDatabase::class.java,
                     "cybermux_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }
