@@ -1020,7 +1020,11 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         cleanEdgeIp: String = "",
         proxyFallback: String = "",
         dohUpstream: String = "https://cloudflare-dns.com/dns-query",
-        enableTlsFragment: Boolean = true
+        enableTlsFragment: Boolean = true,
+        cleanEdgeIps: String = "",
+        nat64Prefix: String = "",
+        blockAdsRouting: Boolean = false,
+        enableTrojan: Boolean = true
     ) {
         val token = c.vault.getSecret(KeystoreSecureVault.KEY_CLOUDFLARE_API_TOKEN) ?: return
         val acct = _cloudflareState.value.account ?: return
@@ -1038,6 +1042,10 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             proxyFallback = proxyFallback,
             dohUpstream = dohUpstream,
             enableTlsFragment = enableTlsFragment,
+            cleanEdgeIps = cleanEdgeIps,
+            nat64Prefix = nat64Prefix,
+            blockAdsRouting = blockAdsRouting,
+            enableTrojan = enableTrojan,
             isUpdate = false
         )
     }
@@ -1057,6 +1065,10 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             proxyFallback = existingPw?.proxyIpFallback.orEmpty(),
             dohUpstream = existingPw?.dohUpstream ?: "https://cloudflare-dns.com/dns-query",
             enableTlsFragment = existingPw?.enableTlsFragment ?: true,
+            cleanEdgeIps = existingPw?.cleanEdgeIp.orEmpty(),
+            nat64Prefix = existingPw?.nat64Prefix.orEmpty(),
+            blockAdsRouting = existingPw?.blockAdsRouting ?: false,
+            enableTrojan = existingPw?.enableTrojan ?: true,
             isUpdate = true
         )
     }
@@ -1075,6 +1087,10 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             proxyFallback = worker.proxyIpFallback,
             dohUpstream = worker.dohUpstream,
             enableTlsFragment = worker.enableTlsFragment,
+            cleanEdgeIps = worker.cleanEdgeIp,
+            nat64Prefix = worker.nat64Prefix,
+            blockAdsRouting = worker.blockAdsRouting,
+            enableTrojan = worker.enableTrojan,
             isUpdate = true
         )
     }
@@ -1090,6 +1106,10 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         proxyFallback: String,
         dohUpstream: String,
         enableTlsFragment: Boolean,
+        cleanEdgeIps: String = "",
+        nat64Prefix: String = "",
+        blockAdsRouting: Boolean = false,
+        enableTrojan: Boolean = true,
         isUpdate: Boolean
     ) {
         viewModelScope.launch {
@@ -1097,7 +1117,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
 
             val existingLocal = c.database.personalWorkerDao().getByScriptName(scriptName)?.toDomain()
             val workerId = existingLocal?.id ?: UUID.randomUUID().toString()
-            val personalOptions = if (template == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL) {
+            val personalOptions = if (template.supportsVpnTunnel) {
                 val existingUuid = c.vault.getSecret(KeystoreSecureVault.workerUuidKey(workerId))
                 val uuid = existingUuid?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
                 c.vault.putSecret(KeystoreSecureVault.workerUuidKey(workerId), uuid)
@@ -1105,7 +1125,11 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                     uuid = uuid,
                     wsPath = wsPath.trim().ifBlank { "/ws" },
                     proxyIpFallback = proxyFallback.trim(),
-                    dohUpstream = dohUpstream.trim().ifBlank { "https://cloudflare-dns.com/dns-query" }
+                    dohUpstream = dohUpstream.trim().ifBlank { "https://cloudflare-dns.com/dns-query" },
+                    cleanEdgeIps = cleanEdgeIps.trim(),
+                    nat64Prefix = nat64Prefix.trim(),
+                    blockAdsRouting = blockAdsRouting,
+                    enableTrojan = enableTrojan
                 )
             } else {
                 null
@@ -1143,7 +1167,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                     if (deployedUrl.isNotBlank()) {
                         c.preferences.setConnectedWorker(deployed.name, deployedUrl)
                     }
-                    if (template == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL && deployedUrl.isNotBlank()) {
+                    if (template.supportsVpnTunnel && deployedUrl.isNotBlank()) {
                         val host = runCatching { URI(deployedUrl).host.orEmpty() }.getOrDefault("")
                         val now = System.currentTimeMillis()
                         val config = PersonalWorkerConfig(
@@ -1155,10 +1179,13 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                             workerUrl = deployedUrl,
                             wsPath = personalOptions?.wsPath ?: "/ws",
                             templateKind = template,
-                            cleanEdgeIp = cleanEdgeIp.trim(),
+                            cleanEdgeIp = cleanEdgeIp.trim().ifBlank { cleanEdgeIps.trim() },
                             proxyIpFallback = proxyFallback.trim(),
                             dohUpstream = dohUpstream.trim().ifBlank { "https://cloudflare-dns.com/dns-query" },
                             enableTlsFragment = enableTlsFragment,
+                            enableTrojan = enableTrojan,
+                            blockAdsRouting = blockAdsRouting,
+                            nat64Prefix = nat64Prefix.trim(),
                             createdAtEpochMs = existingLocal?.createdAtEpochMs ?: now,
                             updatedAtEpochMs = now,
                             lastConnectedEpochMs = existingLocal?.lastConnectedEpochMs ?: 0L,
