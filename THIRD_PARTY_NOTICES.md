@@ -3,7 +3,7 @@
 CyberMux is distributed under the GNU Affero General Public License v3.0 (see `LICENSE`)
 and incorporates or bundles the following open-source projects. CyberMux is an independent
 project and is not affiliated with Cloudflare, WireGuard, The Tor Project, SagerNet,
-Guardian Project, or CluvexStudio.
+Guardian Project, CluvexStudio, or BPB-Worker-Panel.
 
 ---
 
@@ -43,7 +43,7 @@ Guardian Project, or CluvexStudio.
 ## 7. BouncyCastle Crypto APIs (`org.bouncycastle:bcprov-jdk18on`)
 - **Source:** https://www.bouncycastle.org/
 - **License:** MIT-style BouncyCastle License
-- **Usage:** X25519 Diffie-Hellman key agreement and ChaCha20-Poly1305 AEAD cryptographic primitives.
+- **Usage:** X25519 Diffie-Hellman key agreement, ChaCha20-Poly1305 AEAD cryptographic primitives, and SHA-224 (FIPS 180-4) used at render time for the Trojan password hash of the BPB-inspired Personal Edge Worker template.
 
 ## 8. OkHttp (`com.squareup.okhttp3:okhttp`)
 - **Source:** https://square.github.io/okhttp/
@@ -52,3 +52,16 @@ Guardian Project, or CluvexStudio.
 ## 9. AndroidX, Jetpack Compose, Room, DataStore, Kotlin & Kotlinx Libraries
 - **Source:** https://developer.android.com/jetpack & https://kotlinlang.org/
 - **License:** Apache License 2.0
+
+## 10. BPB-Worker-Panel (Architecture Study Reference — Clean-Room)
+- **Source:** https://github.com/bia-pain-bache/BPB-Worker-Panel
+- **License:** GNU General Public License v3.0 (GPL-3.0)
+- **Relationship:** **Architecture study reference only — no source code copied.** The
+  v2.2.0 `PERSONAL_BPB_FULL` Personal Edge Worker template was implemented clean-room for
+  CyberMux after studying BPB's publicly documented feature set (VLESS + Trojan over
+  WebSocket, multi proxyIP fallback, NAT64 prefix dialing, authenticated subscription
+  endpoint, health/diagnostics endpoints, ad-block routing). The VLESS and Trojan wire
+  formats implemented are open protocols independently specified and implemented by
+  XTLS/Xray-core, trojan-gfw/trojan-go, and SagerNet/sing-box. CyberMux is licensed under
+  AGPL-3.0, which satisfies GPL-3.0 copyleft (GPL-3.0 → AGPL-3.0 is the permitted
+  compatibility direction). Full analysis: `docs/WORKER_LICENSE_COMPLIANCE.md`.
