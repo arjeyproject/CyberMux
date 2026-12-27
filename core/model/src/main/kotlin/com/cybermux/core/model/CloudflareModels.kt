@@ -25,6 +25,12 @@ enum class WorkerTemplateKind(
         titleFa = "تونل شخصی VLESS روی وب‌سوکت (TCP + DoH)",
         supportsVpnTunnel = true
     ),
+    PERSONAL_BPB_FULL(
+        defaultNamePrefix = "cybermux-bpb",
+        titleEn = "Personal Edge Worker — BPB-Inspired (VLESS + Trojan + Subscription)",
+        titleFa = "ورکر شخصی لبه — الهام‌گرفته از BPB (VLESS + تروجان + اشتراک)",
+        supportsVpnTunnel = true
+    ),
     HEALTH_DIAGNOSTICS(
         defaultNamePrefix = "cybermux-diag",
         titleEn = "Health & Edge Diagnostics Worker",
@@ -64,6 +70,10 @@ data class PersonalWorkerConfig(
     val proxyIpFallback: String = "",
     val dohUpstream: String = "https://cloudflare-dns.com/dns-query",
     val enableTlsFragment: Boolean = true,
+    // BPB-inspired template (PERSONAL_BPB_FULL) extras:
+    val enableTrojan: Boolean = true,
+    val blockAdsRouting: Boolean = false,
+    val nat64Prefix: String = "",
     val createdAtEpochMs: Long = 0L,
     val updatedAtEpochMs: Long = 0L,
     val lastConnectedEpochMs: Long = 0L,
@@ -74,6 +84,13 @@ data class PersonalWorkerConfig(
 ) {
     val isTunnelCapable: Boolean
         get() = templateKind.supportsVpnTunnel && workerHost.isNotBlank()
+
+    /** Authenticated subscription URL for the BPB-inspired template (UUID acts as the secret). */
+    val subscriptionUrl: String
+        get() = if (templateKind == WorkerTemplateKind.PERSONAL_BPB_FULL && workerUrl.isNotBlank()) {
+            val uuidPart = "" // UUID is intentionally NOT embedded here; it lives in Keystore.
+            workerUrl.trimEnd('/') + "/sub/" + uuidPart
+        } else ""
 }
 
 @Serializable
