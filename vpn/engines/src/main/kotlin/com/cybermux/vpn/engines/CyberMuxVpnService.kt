@@ -77,6 +77,8 @@ data class VpnStartRequest(
     val profileJson: String = "",
     val personalWorkerId: String = "",
     val torExitCountryCode: String = "",
+    val psiphonSponsorId: String = "",
+    val psiphonEgressRegion: String = "",
     val networkKey: String = "DEFAULT::UNKNOWN",
     val networkTransport: String = "UNKNOWN",
     val ispDisplay: String = "Active Network",
@@ -96,7 +98,7 @@ data class VpnStartRequest(
 )
 
 /**
- * Shared singleton runtime coordinator linking CyberMuxVpnService, TorEngineRunner, and UI ViewModels.
+ * Shared singleton runtime coordinator linking CyberMuxVpnService, TorEngineRunner, PsiphonEngineRunner, and UI ViewModels.
  */
 object CyberMuxVpnRuntime {
     val stateMachine = VpnStateMachine()
@@ -104,9 +106,18 @@ object CyberMuxVpnRuntime {
     @Volatile
     var torRunner: TorEngineRunner? = null
 
+    @Volatile
+    var psiphonRunner: PsiphonEngineRunner? = null
+
     fun ensureTorRunner(context: Context): TorEngineRunner {
         return torRunner ?: synchronized(this) {
             torRunner ?: TorEngineRunner(context.applicationContext).also { torRunner = it }
+        }
+    }
+
+    fun ensurePsiphonRunner(context: Context): PsiphonEngineRunner {
+        return psiphonRunner ?: synchronized(this) {
+            psiphonRunner ?: PsiphonEngineRunner(context.applicationContext).also { psiphonRunner = it }
         }
     }
 }
@@ -119,6 +130,7 @@ object CyberMuxVpnRuntime {
  * - PERSONAL_WORKER: User-owned Cloudflare Worker VLESS-over-WS (TCP + DoH) via sing-box v1.14.11 + hev-socks5-tunnel
  * - SING_BOX: Official SagerNet/sing-box v1.14.11 with zero-DNS-leak DoH bridged via hev-socks5-tunnel
  * - TOR: Official Guardian Project tor-android 0.4.9.18.1 with GeoIP ExitNodes + hev-socks5-tunnel MapDNS
+ * - PSIPHON: Official Psiphon-Labs psiphon-tunnel-core v2.0.44 (pinned AAR) local SOCKS5 engine + hev-socks5-tunnel
  */
 class CyberMuxVpnService : VpnService() {
 
@@ -133,6 +145,7 @@ class CyberMuxVpnService : VpnService() {
     private lateinit var aetherRunner: AetherEngineRunner
     private lateinit var singBoxRunner: SingBoxEngineRunner
     private lateinit var torRunner: TorEngineRunner
+    private lateinit var psiphonRunner: PsiphonEngineRunner
     private lateinit var ipDetector: PublicIpDetector
     private lateinit var pingTester: EndpointPingTester
     private lateinit var qualityVerifier: TunnelQualityVerifier
@@ -161,6 +174,7 @@ class CyberMuxVpnService : VpnService() {
         aetherRunner = AetherEngineRunner(this)
         singBoxRunner = SingBoxEngineRunner(this)
         torRunner = CyberMuxVpnRuntime.ensureTorRunner(this)
+        psiphonRunner = CyberMuxVpnRuntime.ensurePsiphonRunner(this)
         val http = CyberHttpFactory.createBaseClient()
         ipDetector = PublicIpDetector(http)
         pingTester = EndpointPingTester(http)
@@ -257,6 +271,7 @@ class CyberMuxVpnService : VpnService() {
                     VpnEngineType.PERSONAL_WORKER -> startPersonalWorker(request, failToStateMachine = true)
                     VpnEngineType.SING_BOX -> startSingBox(request, failToStateMachine = true)
                     VpnEngineType.TOR -> startTorVpn(request)
+                    VpnEngineType.PSIPHON -> startPsiphonVpn(request)
                 }
                 if (ok) {
                     reconnectAttempts.set(0)
@@ -1127,6 +1142,50 @@ class CyberMuxVpnService : VpnService() {
         return true
     }
 
+    private suspend fun startPsiphonVpn(request: VpnStartRequest): Boolean {
+        val sm = CyberMuxVpnRuntime.stateMachine
+        if (request.psiphonSponsorId.isBlank()) {
+            sm.markError(
+                engine = VpnEngineType.PSIPHON,
+                code = "PSIPHON_NO_SPONSOR",
+                title = "Psiphon Not Configured",
+                message = "psiphon-tunnel-core requires a Sponsor ID. CyberMux never ships a fake sponsor identity.",
+                remediation = "Open the Psiphon screen, enter your Sponsor ID, then connect."
+            )
+            return false
+        }
+
+        sm.updateStage(request.engine, ConnectionStage.HANDSHAKING, 35, "Starting psiphon-tunnel-core…")
+        val socksPort = psiphonRunner.start(
+            sponsorId = request.psiphonSponsorId,
+            egressRegion = request.psiphonEgressRegion,
+            timeoutSec = request.connectionTimeoutSec.coerceAtLeast(60),
+            onLog = { logSafe(it) }
+        ).getOrElse { err ->
+            sm.markError(
+                engine = VpnEngineType.PSIPHON,
+                code = "PSIPHON_START_FAILED",
+                title = "Psiphon Start Failed",
+                message = err.message ?: "psiphon-tunnel-core could not start.",
+                remediation = "Check your Sponsor ID and internet connectivity, or try another engine."
+            )
+            return false
+        }
+
+        activeUnderlyingEngine = VpnEngineType.PSIPHON
+        return attachHevTunAndVerify(
+            request = request,
+            actualEngine = VpnEngineType.PSIPHON,
+            socksPort = socksPort,
+            endpointLabel = "Psiphon Network",
+            protocolLabel = "Psiphon VPN (TCP + SOCKS5)",
+            activeProfileName = "Psiphon",
+            udpOverUdp = true,
+            useMapDns = false,
+            failToStateMachine = true
+        )
+    }
+
     /**
      * Verifies real SOCKS5 + HTTPS + DNS + throughput through 127.0.0.1:[socksPort] BEFORE opening Android TUN
      * and reporting TunnelState.Connected.
@@ -1297,6 +1356,7 @@ class CyberMuxVpnService : VpnService() {
                     VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
                     VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER -> singBoxRunner.isAlive()
                     VpnEngineType.TOR -> torRunner.isAlive()
+                    VpnEngineType.PSIPHON -> psiphonRunner.isAlive()
                     else -> true
                 }
                 if (!alive) {
@@ -1513,6 +1573,7 @@ class CyberMuxVpnService : VpnService() {
         aetherRunner.stop()
         singBoxRunner.stop()
         torRunner.stop()
+        psiphonRunner.stop()
         runCatching { tunInterface?.close() }
         tunInterface = null
     }

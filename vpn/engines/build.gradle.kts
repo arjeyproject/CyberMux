@@ -34,6 +34,11 @@ dependencies {
     compileOnly(files("libs/hev-socks5-tunnel.aar"))
     testImplementation(files("libs/hev-socks5-tunnel.aar"))
 
+    // Official Psiphon-Labs psiphon-tunnel-core v2.0.44 (GPL-3.0, SHA-256-pinned by
+    // scripts/fetch-native-engines.sh; packaged directly by :app)
+    compileOnly(files("libs/psiphontunnel.aar"))
+    testImplementation(files("libs/psiphontunnel.aar"))
+
     // Official Guardian Project Tor Android library (BSD-3-Clause, bundles libtor.so)
     implementation(libs.tor.android)
 

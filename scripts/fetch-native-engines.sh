@@ -6,6 +6,8 @@ set -euo pipefail
 #   1. heiher/hev-socks5-tunnel v2.21.0 (MIT)        -> vpn/engines/libs/hev-socks5-tunnel.aar
 #   2. CluvexStudio/Aether v2.5.0 (AGPL-3.0)         -> vpn/engines/src/main/jniLibs/<abi>/libaether.so
 #   3. SagerNet/sing-box v1.14.11 (GPL-3.0)          -> vpn/engines/src/main/jniLibs/<abi>/libsingbox.so
+#   4. Tor Project tor-0.4.9.5 GeoIP (CC BY-SA 4.0)  -> vpn/engines/src/main/assets/tor/geoip
+#   5. Psiphon-Labs psiphon-tunnel-core v2.0.44 (GPL-3.0) -> vpn/engines/libs/psiphontunnel.aar
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE_DIR="${CYBERMUX_NATIVE_CACHE:-$ROOT_DIR/.gradle/native-engines-cache}"
@@ -122,5 +124,13 @@ download_and_verify \
   "9436215a73fd055ebc4d10aa211ae1a901bb58b04be2e73143d03ef1fac090dc"
 cp "$CACHE_DIR/tor-0.4.9.5-geoip" "$ASSETS_TOR_DIR/geoip"
 
-echo "=== Native engines & Tor GeoIP ready ==="
-ls -lh "$LIBS_DIR/hev-socks5-tunnel.aar" "$JNI_DIR"/*/*.so "$ASSETS_TOR_DIR/geoip"
+# 5. Psiphon-Labs psiphon-tunnel-core Android library v2.0.44 (GPL-3.0)
+# Maven-layout artifact published at the official Psiphon-Labs repository.
+download_and_verify \
+  "https://raw.githubusercontent.com/Psiphon-Labs/psiphon-tunnel-core-Android-library/master/ca/psiphon/psiphontunnel/2.0.44/psiphontunnel-2.0.44.aar" \
+  "psiphontunnel-2.0.44.aar" \
+  "aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93"
+cp "$CACHE_DIR/psiphontunnel-2.0.44.aar" "$LIBS_DIR/psiphontunnel.aar"
+
+echo "=== Native engines, Tor GeoIP & Psiphon library ready ==="
+ls -lh "$LIBS_DIR/hev-socks5-tunnel.aar" "$LIBS_DIR/psiphontunnel.aar" "$JNI_DIR"/*/*.so "$ASSETS_TOR_DIR/geoip"

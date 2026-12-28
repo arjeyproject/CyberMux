@@ -3,6 +3,10 @@
 # Keep JNI native bridge for hev-socks5-tunnel (invoked from native C code)
 -keep class hev.htproxy.TProxyService { *; }
 
+# Psiphon tunnel-core (gomobile bind invokes these classes from native code via JNI)
+-keep class ca.psiphon.** { *; }
+-dontwarn ca.psiphon.**
+
 # Kotlinx Serialization
 -keepattributes *Annotation*, InnerClasses
 -dontnote kotlinx.serialization.AnnotationsKt
