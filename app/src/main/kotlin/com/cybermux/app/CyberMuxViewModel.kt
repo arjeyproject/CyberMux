@@ -30,11 +30,13 @@ import com.cybermux.core.model.PingTestResult
 import com.cybermux.core.model.PingTestStatus
 import com.cybermux.core.model.ProtocolDiscoveryState
 import com.cybermux.core.model.ProxyProfile
+import com.cybermux.core.model.PsiphonStatus
 import com.cybermux.core.model.PublicProxyEndpoint
 import com.cybermux.core.model.ScanProgress
 import com.cybermux.core.model.ScanSessionSummary
 import com.cybermux.core.model.ScannedEndpoint
 import com.cybermux.core.model.SplitTunnelMode
+import com.cybermux.core.model.TelegramProxyEndpoint
 import com.cybermux.core.model.TorStatus
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
@@ -46,6 +48,7 @@ import com.cybermux.core.network.CloudflareErrorDiagnostics
 import com.cybermux.core.network.CyberHttpFactory
 import com.cybermux.core.network.PersonalWorkerDeployOptions
 import com.cybermux.core.network.PublicProxyValidator
+import com.cybermux.core.network.TelegramProxyLinkParser
 import com.cybermux.core.security.KeystoreSecureVault
 import com.cybermux.feature.admin.AdminUiState
 import com.cybermux.feature.cloudflare.CloudflareUiState
@@ -95,6 +98,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     val discoveryState: StateFlow<ProtocolDiscoveryState> = CyberMuxVpnRuntime.stateMachine.discoveryState
     val engineLogs: StateFlow<List<String>> = CyberMuxVpnRuntime.stateMachine.logs
     val torStatus: StateFlow<TorStatus> = c.torRunner.status
+    val psiphonStatus: StateFlow<PsiphonStatus> = c.psiphonRunner.status
 
     private val _preferencesLoaded = MutableStateFlow(false)
     val preferencesLoaded: StateFlow<Boolean> = _preferencesLoaded.asStateFlow()
@@ -176,6 +180,13 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         .map { list -> list.map { it.toDomain() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val telegramProxies: StateFlow<List<TelegramProxyEndpoint>> = c.database.telegramProxyDao().observeAll()
+        .map { list -> list.map { it.toDomain() } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _isProbingTelegram = MutableStateFlow(false)
+    val isProbingTelegram: StateFlow<Boolean> = _isProbingTelegram.asStateFlow()
+
     val rememberedWinnerLabel: StateFlow<String?> = combine(
         connectionMemory,
         _networkEnv,
@@ -232,6 +243,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     private var diagJob: Job? = null
     private var discoveryJob: Job? = null
     private var proxyVerifyJob: Job? = null
+    private var telegramProbeJob: Job? = null
 
     /** Pending VPN request held briefly while awaiting Android VpnService.prepare() consent. */
     var pendingVpnRequest: VpnStartRequest? = null
@@ -534,6 +546,8 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             connectionTimeoutSec = prefs.connectionTimeoutSec,
             torAutoRetry = prefs.torAutoRetry,
             torExitCountryCode = prefs.torExitCountryCode,
+            psiphonSponsorId = prefs.psiphonSponsorId,
+            psiphonEgressRegion = prefs.psiphonEgressRegion,
             privacyMinimalLogs = prefs.privacyMinimalLogs,
             splitTunnelMode = prefs.splitTunnelMode,
             splitTunnelPackages = prefs.splitTunnelPackages.toList(),
@@ -870,6 +884,86 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             createdAtEpochMs = System.currentTimeMillis(),
             lastLatencyMs = ep.latencyMs
         )
+
+    // ------------------------------------------------------------------ Telegram Proxy Center
+
+    fun importTelegramProxies(rawText: String, sourceLabel: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val parsed = TelegramProxyLinkParser.parse(rawText, sourceLabel = sourceLabel)
+            if (parsed.entries.isEmpty()) {
+                _profileFeedback.value = parsed.firstError
+                    ?: "No valid Telegram proxy links found (use tg://proxy or https://t.me/proxy?server=…&port=…&secret=… links)."
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val entities = parsed.entries.map { ep ->
+                ep.copy(id = "tg_" + UUID.randomUUID().toString(), addedAtEpochMs = now).toEntity()
+            }
+            c.database.telegramProxyDao().upsertAll(entities)
+            _profileFeedback.value = "Imported ${parsed.entries.size} Telegram proxy link(s)" +
+                if (parsed.errorCount > 0) " (${parsed.errorCount} invalid line(s) skipped)." else "."
+        }
+    }
+
+    fun probeTelegramProxy(endpoint: TelegramProxyEndpoint) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = c.telegramProxyProber.probe(endpoint)
+            c.database.telegramProxyDao().recordProbeResult(
+                id = endpoint.id,
+                ok = result.reachable,
+                latencyMs = result.latencyMs,
+                failures = if (result.reachable) 0 else endpoint.consecutiveFailures + 1,
+                checkedAt = System.currentTimeMillis(),
+                lastError = result.error
+            )
+        }
+    }
+
+    fun probeAllTelegramProxies() {
+        telegramProbeJob?.cancel()
+        telegramProbeJob = viewModelScope.launch(Dispatchers.IO) {
+            val list = telegramProxies.value
+            if (list.isEmpty()) return@launch
+            _isProbingTelegram.value = true
+            var okCount = 0
+            try {
+                for (ep in list) {
+                    val result = c.telegramProxyProber.probe(ep)
+                    if (result.reachable) okCount++
+                    c.database.telegramProxyDao().recordProbeResult(
+                        id = ep.id,
+                        ok = result.reachable,
+                        latencyMs = result.latencyMs,
+                        failures = if (result.reachable) 0 else ep.consecutiveFailures + 1,
+                        checkedAt = System.currentTimeMillis(),
+                        lastError = result.error
+                    )
+                }
+                _profileFeedback.value = "Probed ${list.size} Telegram proxies: $okCount reachable."
+            } finally {
+                _isProbingTelegram.value = false
+            }
+        }
+    }
+
+    fun pruneDeadTelegramProxies() {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.telegramProxyDao().pruneDead(maxFailures = 3)
+            _profileFeedback.value = "Removed dead Telegram proxies (favorites are always kept)."
+        }
+    }
+
+    fun toggleTelegramProxyFavorite(endpoint: TelegramProxyEndpoint) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.telegramProxyDao().setFavorite(endpoint.id, !endpoint.isFavorite)
+        }
+    }
+
+    fun deleteTelegramProxy(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            c.database.telegramProxyDao().deleteById(id)
+        }
+    }
 
     // ------------------------------------------------------------------ Tor Controls & AI Diagnostics
 
@@ -1540,6 +1634,8 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     fun setTorVpnMode(vpnMode: Boolean) = viewModelScope.launch { c.preferences.setTorVpnMode(vpnMode) }
     fun setTorAutoRetry(enabled: Boolean) = viewModelScope.launch { c.preferences.setTorAutoRetry(enabled) }
     fun setTorExitCountry(code: String) = viewModelScope.launch { c.preferences.setTorExitCountryCode(code) }
+    fun setPsiphonSponsorId(sponsorId: String) = viewModelScope.launch { c.preferences.setPsiphonSponsorId(sponsorId) }
+    fun setPsiphonEgressRegion(region: String) = viewModelScope.launch { c.preferences.setPsiphonEgressRegion(region) }
 
     fun resetWarpIdentity() {
         c.vault.removeSecret(KeystoreSecureVault.KEY_WARP_ACCOUNT_JSON)

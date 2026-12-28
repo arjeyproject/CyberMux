@@ -153,6 +153,7 @@ dependencies {
     implementation(project(":vpn:scanner"))
     implementation(project(":vpn:engines"))
     implementation(files("../vpn/engines/libs/hev-socks5-tunnel.aar"))
+    implementation(files("../vpn/engines/libs/psiphontunnel.aar"))
     implementation(project(":feature:home"))
     implementation(project(":feature:cleanip"))
     implementation(project(":feature:cloudflare"))
@@ -161,6 +162,8 @@ dependencies {
     implementation(project(":feature:ai"))
     implementation(project(":feature:admin"))
     implementation(project(":feature:settings"))
+    implementation(project(":feature:telegram"))
+    implementation(project(":feature:psiphon"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)

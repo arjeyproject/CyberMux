@@ -351,6 +351,33 @@ interface CyberStrings {
     val copyAction: String
     val connectAction: String
     val loadingLabel: String
+    // v2.3.0 — Telegram Proxy Center & Psiphon engine
+    val telegramCenterTitle: String
+    val telegramCenterSubtitle: String
+    val telegramSecurityWarning: String
+    val telegramImportHeader: String
+    val telegramImportHint: String
+    val telegramImportBtn: String
+    val telegramProbeAllBtn: String
+    val telegramPruneBtn: String
+    val telegramEmptyState: String
+    val telegramKindMtproto: String
+    val telegramKindWeb: String
+    val telegramOpenInTelegramBtn: String
+    val telegramProbeBtn: String
+    val psiphonTitle: String
+    val psiphonSubtitle: String
+    val psiphonConnectBtn: String
+    val psiphonStopBtn: String
+    val psiphonSponsorLabel: String
+    val psiphonSponsorHint: String
+    val psiphonSponsorMissingBadge: String
+    val psiphonRegionTitle: String
+    val psiphonRegionNote: String
+    val psiphonLimitationsWarning: String
+    val psiphonStatusPhaseLabel: String
+    val enginePsiphon: String
+    val enginePsiphonSub: String
 }
 
 object CyberStringsRegistry {
@@ -667,6 +694,32 @@ object CyberStringsRegistry {
         override val copyAction = "Copy"
         override val connectAction = "Connect"
         override val loadingLabel = "Loading…"
+        override val telegramCenterTitle = "Telegram Proxy Center"
+        override val telegramCenterSubtitle = "Import, probe, favorite, and open MTProto & Web proxies in Telegram — all stored only on this device."
+        override val telegramSecurityWarning = "Honest security note: MTProto proxy operators can see connection metadata (and Web proxies may see traffic). Never send passwords, API keys, or private chats through proxies you do not trust. Reachability here is a real TCP probe only — it does not certify the operator's trustworthiness."
+        override val telegramImportHeader = "Add proxy links"
+        override val telegramImportHint = "Paste one or more tg://proxy or https://t.me/proxy?server=…&port=…&secret=… links (one per line). Web proxy URLs are stored as Web entries."
+        override val telegramImportBtn = "Import Links"
+        override val telegramProbeAllBtn = "Probe All"
+        override val telegramPruneBtn = "Remove Dead"
+        override val telegramEmptyState = "No Telegram proxies saved yet. Paste a tg://proxy or https://t.me/proxy link above to add your first entry — nothing is uploaded anywhere."
+        override val telegramKindMtproto = "MTProto"
+        override val telegramKindWeb = "Web"
+        override val telegramOpenInTelegramBtn = "Open in Telegram"
+        override val telegramProbeBtn = "Probe"
+        override val psiphonTitle = "Psiphon Network"
+        override val psiphonSubtitle = "Official Psiphon-Labs psiphon-tunnel-core v2.0.44 (GPL-3.0) local SOCKS5 engine."
+        override val psiphonConnectBtn = "Connect Psiphon"
+        override val psiphonStopBtn = "Stop Psiphon"
+        override val psiphonSponsorLabel = "Psiphon Sponsor ID"
+        override val psiphonSponsorHint = "psiphon-tunnel-core requires a Sponsor ID that identifies the embedded client (per Psiphon's client-embedder terms). CyberMux never ships a fake sponsor identity, so the engine stays disabled with a clear reason until you set yours here."
+        override val psiphonSponsorMissingBadge = "Needs Sponsor ID"
+        override val psiphonRegionTitle = "Egress Region (Soft Preference)"
+        override val psiphonRegionNote = "Soft preference — the actual egress region depends on Psiphon network availability and is never faked."
+        override val psiphonLimitationsWarning = "Honest Psiphon disclosure: Psiphon routes traffic through its own network, so speeds and latency vary and raw UDP is unsupported via the local SOCKS5 path. The library is GPL-3.0 and bundled unmodified (SHA-256 verified); CyberMux is not affiliated with Psiphon Inc."
+        override val psiphonStatusPhaseLabel = "Tunnel Status"
+        override val enginePsiphon = "Psiphon"
+        override val enginePsiphonSub = "Psiphon tunnel-core SOCKS5"
     }
 
     val persian: CyberStrings = object : CyberStrings {
@@ -982,6 +1035,32 @@ object CyberStringsRegistry {
         override val copyAction = "کپی"
         override val connectAction = "اتصال"
         override val loadingLabel = "در حال بارگذاری…"
+        override val telegramCenterTitle = "مرکز پراکسی تلگرام"
+        override val telegramCenterSubtitle = "وارد کردن، تست واقعی، علاقه‌مندی و باز کردن پراکسی‌های MTProto و وب در تلگرام — همه فقط روی همین دستگاه ذخیره می‌شوند."
+        override val telegramSecurityWarning = "یادآوری صادقانه امنیتی: اپراتورهای پراکسی MTProto می‌توانند اطلاعات اتصال را ببینند (و پراکسی‌های وب ممکن است ترافیک را ببینند). هرگز رمز عبور، کلید API یا گفتگوهای خصوصی را از پراکسی‌های نامطمئن عبور ندهید. دسترس‌پذیری اینجا فقط یک تست واقعی TCP است و نمی‌تواند اعتبار اپراتور را تضمین کند."
+        override val telegramImportHeader = "افزودن لینک پراکسی"
+        override val telegramImportHint = "یک یا چند لینک tg://proxy یا https://t.me/proxy?server=…&port=…&secret=… را بچسبانید (هر خط یک لینک). آدرس‌های وب پراکسی به‌صورت ورودی وب ذخیره می‌شوند."
+        override val telegramImportBtn = "وارد کردن لینک‌ها"
+        override val telegramProbeAllBtn = "تست همه"
+        override val telegramPruneBtn = "حذف غیرفعال‌ها"
+        override val telegramEmptyState = "هنوز پراکسی تلگرامی ذخیره نشده است. یک لینک tg://proxy یا https://t.me/proxy در کادر بالا بچسبانید — هیچ چیزی به بیرون ارسال نمی‌شود."
+        override val telegramKindMtproto = "MTProto"
+        override val telegramKindWeb = "وب"
+        override val telegramOpenInTelegramBtn = "باز کردن در تلگرام"
+        override val telegramProbeBtn = "تست"
+        override val psiphonTitle = "شبکه پسیفون"
+        override val psiphonSubtitle = "موتور محلی SOCKS5 با کتابخانه رسمی Psiphon-Labs psiphon-tunnel-core v2.0.44 (GPL-3.0)."
+        override val psiphonConnectBtn = "اتصال پسیفون"
+        override val psiphonStopBtn = "توقف پسیفون"
+        override val psiphonSponsorLabel = "شناسه حامی (Sponsor ID) پسیفون"
+        override val psiphonSponsorHint = "کتابخانه psiphon-tunnel-core برای شناسایی سرویس‌گیرنده جاسازی‌شده به یک Sponsor ID نیاز دارد (طبق شرایط سرویس‌گیرندگان Psiphon). سایبرماکس هرگز هویت حامی جعلی ارسال نمی‌کند، بنابراین موتور تا زمانی که شناسه خود را اینجا وارد نکنید با دلیل مشخص غیرفعال می‌ماند."
+        override val psiphonSponsorMissingBadge = "نیازمند Sponsor ID"
+        override val psiphonRegionTitle = "منطقه خروجی (اولویت نرم)"
+        override val psiphonRegionNote = "اولویت نرم است — منطقه خروجی واقعی به دسترس‌پذیری شبکه پسیفون بستگی دارد و هرگز جعلی گزارش نمی‌شود."
+        override val psiphonLimitationsWarning = "یادآوری صادقانه پسیفون: ترافیک از شبکه اختصاصی پسیفون عبور می‌کند، بنابراین سرعت و تأخیر متغیر است و UDP خام از مسیر SOCKS5 محلی پشتیبانی نمی‌شود. کتابخانه GPL-3.0 است و بدون تغییر و با تأیید SHA-256 جاسازی شده؛ سایبرماکس وابسته به Psiphon Inc. نیست."
+        override val psiphonStatusPhaseLabel = "وضعیت تونل"
+        override val enginePsiphon = "پسیفون"
+        override val enginePsiphonSub = "تونل پسیفون SOCKS5"
     }
 
     fun forLanguage(language: AppLanguage): CyberStrings =

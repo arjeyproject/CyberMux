@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
@@ -76,9 +77,11 @@ import com.cybermux.feature.ai.AiConnectivityScreen
 import com.cybermux.feature.cleanip.CleanIpScreen
 import com.cybermux.feature.cloudflare.CloudflareScreen
 import com.cybermux.feature.home.HomeScreen
+import com.cybermux.feature.psiphon.PsiphonScreen
 import com.cybermux.feature.settings.AboutScreen
 import com.cybermux.feature.settings.HelpGuideScreen
 import com.cybermux.feature.settings.SettingsScreen
+import com.cybermux.feature.telegram.TelegramProxyCenterScreen
 import com.cybermux.feature.tor.TorScreen
 import com.cybermux.vpn.engines.VpnStartRequest
 import kotlinx.coroutines.launch
@@ -95,6 +98,8 @@ object CyberRoutes {
     const val AETHER = "aether"
     const val WARP_WG = "warp_wg"
     const val TOR = "tor"
+    const val PSIPHON = "psiphon"
+    const val TELEGRAM = "telegram"
     const val CLOUDFLARE = "cloudflare"
     const val AI = "ai"
     const val HELP = "help"
@@ -160,6 +165,7 @@ class MainActivity : AppCompatActivity() {
                             viewModel = viewModel,
                             onRequestVpnConnect = { req -> launchVpnWithConsent(req) },
                             onOpenUrl = { url -> openExternalUrl(url) },
+                            onShareText = { text -> shareText(text) },
                             onOpenSystemVpnSettings = { openSystemVpnSettings() },
                             onSensitiveScreenActive = { secure -> setSecureWindowFlag(secure) }
                         )
@@ -191,6 +197,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun shareText(text: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(intent, null))
+        }
+    }
+
     private fun openSystemVpnSettings() {
         runCatching {
             startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
@@ -217,6 +233,7 @@ private fun CyberMuxAppShell(
     viewModel: CyberMuxViewModel,
     onRequestVpnConnect: (VpnStartRequest) -> Unit,
     onOpenUrl: (String) -> Unit,
+    onShareText: (String) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
     onSensitiveScreenActive: (Boolean) -> Unit
 ) {
@@ -234,8 +251,10 @@ private fun CyberMuxAppShell(
         scope.launch { drawerState.close() }
     }
 
-    // Protect Cloudflare API token & Owner Admin Console screens against screenshots
-    val isSensitive = currentRoute == CyberRoutes.ADMIN || currentRoute == CyberRoutes.CLOUDFLARE
+    // Protect Cloudflare API token, Telegram proxy secrets & Owner Admin Console screens against screenshots
+    val isSensitive = currentRoute == CyberRoutes.ADMIN ||
+        currentRoute == CyberRoutes.CLOUDFLARE ||
+        currentRoute == CyberRoutes.TELEGRAM
     DisposableEffect(isSensitive) {
         onSensitiveScreenActive(isSensitive)
         onDispose { onSensitiveScreenActive(false) }
@@ -267,6 +286,9 @@ private fun CyberMuxAppShell(
     val updateStatus by viewModel.updateStatus.collectAsStateWithLifecycle()
     val checkingUpdates by viewModel.isCheckingUpdates.collectAsStateWithLifecycle()
     val torStatus by viewModel.torStatus.collectAsStateWithLifecycle()
+    val psiphonStatus by viewModel.psiphonStatus.collectAsStateWithLifecycle()
+    val telegramProxies by viewModel.telegramProxies.collectAsStateWithLifecycle()
+    val isProbingTelegram by viewModel.isProbingTelegram.collectAsStateWithLifecycle()
     val torAiResults by viewModel.torAiResults.collectAsStateWithLifecycle()
     val testingTorAi by viewModel.isTestingTorAi.collectAsStateWithLifecycle()
     val cfState by viewModel.cloudflareState.collectAsStateWithLifecycle()
@@ -381,6 +403,14 @@ private fun CyberMuxAppShell(
                     badge = if (torStatus.isRunning) "ON" else null,
                     selected = currentRoute == CyberRoutes.TOR,
                     onClick = { navigateSubpage(CyberRoutes.TOR) }
+                ),
+                CyberDrawerItem(
+                    id = "psiphon",
+                    label = strings.enginePsiphon,
+                    icon = CyberIcons.Shield,
+                    badge = if ((tunnelState as? TunnelState.Connected)?.engine == VpnEngineType.PSIPHON) "ON" else null,
+                    selected = currentRoute == CyberRoutes.PSIPHON,
+                    onClick = { navigateSubpage(CyberRoutes.PSIPHON) }
                 )
             )
         ),
@@ -403,6 +433,14 @@ private fun CyberMuxAppShell(
                     icon = CyberIcons.HeartPulse,
                     selected = currentRoute == CyberRoutes.AI,
                     onClick = { navigateSubpage(CyberRoutes.AI) }
+                ),
+                CyberDrawerItem(
+                    id = "telegram_proxies",
+                    label = strings.telegramCenterTitle,
+                    icon = Icons.Rounded.Send,
+                    badge = if (telegramProxies.isNotEmpty()) "${telegramProxies.size}" else null,
+                    selected = currentRoute == CyberRoutes.TELEGRAM,
+                    onClick = { navigateSubpage(CyberRoutes.TELEGRAM) }
                 ),
                 CyberDrawerItem(
                     id = "dns",
@@ -818,6 +856,42 @@ private fun CyberMuxAppShell(
                                 onNewIdentity = { viewModel.requestTorNewIdentity() },
                                 onVerifyExitIp = { viewModel.verifyTorExitIp() },
                                 onTestAiViaTor = { viewModel.testAiServicesViaTor() },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: PSIPHON NETWORK (psiphon-tunnel-core v2.0.44, local SOCKS5 engine)
+                        composable(CyberRoutes.PSIPHON) {
+                            PsiphonScreen(
+                                psiphonStatus = psiphonStatus,
+                                sponsorId = preferences.psiphonSponsorId,
+                                egressRegion = preferences.psiphonEgressRegion,
+                                tunnelState = tunnelState,
+                                onSponsorIdChange = { viewModel.setPsiphonSponsorId(it) },
+                                onSelectEgressRegion = { viewModel.setPsiphonEgressRegion(it) },
+                                onConnectPsiphon = {
+                                    viewModel.setSelectedEngine(VpnEngineType.PSIPHON)
+                                    onRequestVpnConnect(viewModel.buildStartRequest(engineOverride = VpnEngineType.PSIPHON))
+                                },
+                                onDisconnect = { viewModel.disconnectVpn() },
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        // SUBPAGE: TELEGRAM PROXY CENTER (MTProto & Web proxy manager)
+                        composable(CyberRoutes.TELEGRAM) {
+                            TelegramProxyCenterScreen(
+                                proxies = telegramProxies,
+                                isProbing = isProbingTelegram,
+                                feedback = profileFeedback,
+                                onImportLinks = { raw -> viewModel.importTelegramProxies(raw, "manual") },
+                                onProbeAll = { viewModel.probeAllTelegramProxies() },
+                                onProbeSingle = { viewModel.probeTelegramProxy(it) },
+                                onToggleFavorite = { viewModel.toggleTelegramProxyFavorite(it) },
+                                onDelete = { viewModel.deleteTelegramProxy(it.id) },
+                                onPruneDead = { viewModel.pruneDeadTelegramProxies() },
+                                onOpenInTelegram = { link -> onOpenUrl(link) },
+                                onShareLink = { link -> onShareText(link) },
                                 onBack = { navController.popBackStack() }
                             )
                         }

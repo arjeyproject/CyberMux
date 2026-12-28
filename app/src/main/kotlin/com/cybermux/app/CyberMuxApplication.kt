@@ -12,9 +12,11 @@ import com.cybermux.core.network.NetworkDiagnosticsRunner
 import com.cybermux.core.network.NetworkTransportInspector
 import com.cybermux.core.network.PublicIpDetector
 import com.cybermux.core.network.PublicProxyValidator
+import com.cybermux.core.network.TelegramProxyProber
 import com.cybermux.core.security.KeystoreSecureVault
 import com.cybermux.core.security.SecureVault
 import com.cybermux.vpn.engines.CyberMuxVpnRuntime
+import com.cybermux.vpn.engines.PsiphonEngineRunner
 import com.cybermux.vpn.engines.TorEngineRunner
 import com.cybermux.vpn.engines.WarpEnrollmentClient
 import com.cybermux.vpn.scanner.CleanEndpointScanner
@@ -27,6 +29,7 @@ class CyberMuxContainer(app: Application) {
     val httpClient: OkHttpClient = CyberHttpFactory.createBaseClient()
     val ipDetector: PublicIpDetector = PublicIpDetector(httpClient)
     val publicProxyValidator: PublicProxyValidator = PublicProxyValidator(httpClient)
+    val telegramProxyProber: TelegramProxyProber = TelegramProxyProber()
     val pingTester: EndpointPingTester = EndpointPingTester(httpClient)
     val diagnosticsRunner: NetworkDiagnosticsRunner = NetworkDiagnosticsRunner(httpClient, pingTester)
     val transportInspector: NetworkTransportInspector = NetworkTransportInspector(app)
@@ -36,6 +39,7 @@ class CyberMuxContainer(app: Application) {
     val scanner: CleanEndpointScanner = CleanEndpointScanner()
     val warpEnrollment: WarpEnrollmentClient = WarpEnrollmentClient(httpClient, vault)
     val torRunner: TorEngineRunner = CyberMuxVpnRuntime.ensureTorRunner(app)
+    val psiphonRunner: PsiphonEngineRunner = CyberMuxVpnRuntime.ensurePsiphonRunner(app)
 }
 
 class CyberMuxApplication : Application() {
