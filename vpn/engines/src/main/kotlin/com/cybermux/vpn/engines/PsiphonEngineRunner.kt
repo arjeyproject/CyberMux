@@ -142,7 +142,7 @@ class PsiphonEngineRunner(private val context: Context) {
             val t = PsiphonTunnel.newPsiphonTunnel(host)
             tunnel = t
             started = true
-            t.startTunneling(emptyList())
+            t.startTunneling(emptyList<String>())
 
             val boundedTimeoutSec = timeoutSec.coerceIn(45, 150)
             val port = withTimeoutOrNull(boundedTimeoutSec * 1_000L) { socksPortDeferred.await() }
