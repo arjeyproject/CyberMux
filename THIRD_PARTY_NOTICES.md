@@ -65,3 +65,14 @@ Guardian Project, CluvexStudio, or BPB-Worker-Panel.
   XTLS/Xray-core, trojan-gfw/trojan-go, and SagerNet/sing-box. CyberMux is licensed under
   AGPL-3.0, which satisfies GPL-3.0 copyleft (GPL-3.0 → AGPL-3.0 is the permitted
   compatibility direction). Full analysis: `docs/WORKER_LICENSE_COMPLIANCE.md`.
+
+## 11. Psiphon tunnel-core (Android Library)
+- **Source:** https://github.com/Psiphon-Labs/psiphon-tunnel-core-Android-library (v2.0.44)
+  and https://github.com/Psiphon-Labs/psiphon-tunnel-core
+- **License:** GNU General Public License v3.0 (GPL-3.0)
+- **Usage:** Official pinned prebuilt Android library (`psiphontunnel.aar`, 44,959,457 bytes,
+  SHA-256 `aad970e0…471e93`, fetched unmodified by `scripts/fetch-native-engines.sh`) providing
+  the local Psiphon SOCKS5 engine behind the `PSIPHON` VPN engine. CyberMux is licensed under
+  AGPL-3.0, which satisfies GPL-3.0 copyleft. CyberMux is an independent project and is not
+  affiliated with or endorsed by Psiphon Inc.; Psiphon's Sponsor-ID client terms apply to the
+  embedded client identity, which CyberMux leaves to the user (no bundled sponsor identity).

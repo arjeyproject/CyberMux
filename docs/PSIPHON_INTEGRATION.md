@@ -1,7 +1,11 @@
 # Psiphon Integration — Research Findings & Implementation Plan (v2.2.0)
 
-**Status: researched and planned; engine integration deferred to the next release
-cycle (documented honestly — no placeholder/fake engine code shipped).**
+**Status: IMPLEMENTED in v2.3.0.** The pinned official `psiphontunnel.aar` v2.0.44
+(SHA-256-verified by `scripts/fetch-native-engines.sh`) ships as the `PSIPHON` engine:
+`PsiphonEngineRunner` (local SOCKS5 → hev-socks5-tunnel → TUN), `PsiphonConfigBuilder`
+(JVM-tested), a dedicated screen with a soft egress-region selector, and an honest
+disabled-with-reason state until the user configures a Sponsor ID — no fake sponsor
+identity is bundled. The research notes below are preserved verbatim for traceability.
 
 ---
 

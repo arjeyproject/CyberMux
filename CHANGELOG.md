@@ -5,6 +5,39 @@ CyberMux follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.3.0] — 2026-12-28
+
+### خلاصه فارسی (نسخه ۲.۳.۰)
+نسخه **۲.۳.۰ سایبرماکس** دو قابلیتی را که در نسخه قبل با صداقت موکول شده بودند، به‌صورت واقعی و کامل ارائه می‌کند:
+- **مرکز کامل پراکسی تلگرام (UI + منطق):** صفحه اختصاصی با وارد کردن چند لینک `tg://proxy` و `https://t.me/proxy?server=…&port=…&secret=…`، پارسر دوزبانه و بی‌خطا با اعتبارسنجی طول استاندارد secret (۱۶/۱۷/۳۲/۳۳ بایت)، ذخیره‌سازی روی دستگاه در جدول `telegram_proxies` (Room v3 که در v2.2.0 ساخته شد)، **پروب واقعی TCP** با اندازه‌گیری تأخیر (پروب WEB با درخواست HTTP HEAD)، نشان علاقه‌مندی، حذف خودکار پراکسی‌های مرده (علاقه‌مندی‌ها همیشه حفظ می‌شوند)، باز کردن مستقیم در تلگرام، کپی و اشتراک لینک کانونی، و هشدار امنیتی صادقانه. صفحه در برابر اسکرین‌شات محافظت می‌شود.
+- **ادغام کامل موتور Psiphon (نسخه رسمی v2.0.44):** کتابخانه `psiphontunnel.aar` رسمی و بدون تغییر با **تأیید SHA-256** در `scripts/fetch-native-engines.sh` پین شده است؛ رانر `PsiphonEngineRunner` تونل را به‌صورت SOCKS5 محلی راه می‌اندازد و از طریق همان خط لوله `hev-socks5-tunnel` به TUN متصل می‌شود (همان معماری تور)، موتور `PSIPHON` به رجیستری، کشو ناوبری و صفحه اختصاصی با انتخاب منطقه خروجی نرم اضافه شده است. **سیاست صادقانه Sponsor ID:** بدون شناسه حامیِ تنظیم‌شده توسط کاربر، موتور با دلیل مشخص غیرفعال می‌ماند — هرگز هویت جعلی ارسال نمی‌شود.
+- **تست‌های JVM:** پارسر لینک تلگرام (۸ تست)، پروبر TCP/WEB با `ServerSocket` و `MockWebServer` (۸ تست)، سازنده JSON پیکربندی پسیفون (۵ تست).
+
+### Added
+- **Telegram Proxy Center (`feature:telegram`):** `TelegramProxyLinkParser` (pure-Kotlin, `tg://proxy` / `t.me/proxy` / WEB URLs, per-line errors, honest `tg://socks` rejection), `TelegramProxyProber` (real TCP connect latency for MTProto; HTTP HEAD ≤499 for Web; loopback/private targets always refused), full Compose screen (`GlassCard` design language, FA/EN strings) wired into the drawer under NETWORK TOOLS with a live count badge, screenshot protection (`FLAG_SECURE`), and the existing `TelegramProxyDao` powering probes, favorites and dead-entry pruning (favorites kept).
+- **Psiphon Engine (`VpnEngineType.PSIPHON`, `feature:psiphon`):** SHA-256-pinned official `ca.psiphon:psiphontunnel` v2.0.44 AAR (44,959,457 bytes) fetched like every other native engine; `PsiphonConfigBuilder` (pure JVM, `SponsorId`/`EgressRegion`/`DataStoreDirectory`/`EmitBytesTransferred`), `PsiphonEngineRunner` (`PsiphonTunnel.HostService`, RFC 1928 SOCKS5 greeting verification, deferred port await with bounded timeout), `startPsiphonVpn` in `CyberMuxVpnService` reusing `attachHevTunAndVerify` (real traffic + DNS verification before Connected), Smart-Connect-safe registry addition, dedicated screen with soft egress-region chips and honest disabled-with-reason state, `PSIPHON` added to the drawer engine section and Home engine labels.
+- **JVM Tests:** `TelegramProxyLinkParserTest` (8), `TelegramProxyProberTest` (8, incl. `MockWebServer` 200/503 paths), `PsiphonConfigBuilderTest` (5).
+
+### Notes
+- Upgrade path: versionCode 20300–20303 (universal/armeabi/arm64/x86_64) — clean direct upgrade from v2.2.0 (20200–20203) and v2.1.0 (20100–20103). No uninstall required.
+- Telegram proxy secrets stay in the local Room database only; nothing is uploaded.
+
+---
+
+## [2.2.0] — 2026-12-28
+
+### خلاصه فارسی (نسخه ۲.۲.۰)
+نسخه **۲.۲.۰ سایبرماکس** جعبه‌ابزار تشخیص WARP، ورکر شخصی با معماری BPB و لایه ذخیره‌سازی مرکز پراکسی تلگرام را ارائه کرد. (این نسخه در ۲۰۲۶-۱۲-۲۸ پس از کشف انتشار اشتباه قبلی، به‌صورت رسمی و با اندازه‌های تأییدشده دوباره منتشر شد — هنگام ارتقا از بسته‌های قدیمی با برچسب v2.2.0/v2.4.0، نصب مجدد لازم است.)
+
+### Added
+- **WARP/WireGuard diagnostics suite:** `WarpDiagnosticsRunner` with real `Noise_IKpsk2` handshake probing, `/cdn-cgi/trace` warp-state + exit IP/colo, DoH health and an honest aggregate verdict (`HEALTHY`/`DEGRADED`/`BLOCKED`/`OFFLINE`).
+- **Interop-grade test vectors (`WgInteropVectorsTest`):** RFC 7693 (BLAKE2s), RFC 8439 (ChaCha20-Poly1305), RFC 7748 (X25519) and byte-identical Noise_IKpsk2 initiation against an independent `wireguard-go`-derived reference — 9/9 green.
+- **BPB-architecture-inspired Personal Edge Worker (clean-room):** VLESS + Trojan over WebSocket, authenticated `/sub/<uuid>` subscription, multi-proxyIP fallback, optional NAT64 dialing, ad-block routing, `/health` & `/diagnostics` — no BPB source copied (`docs/WORKER_LICENSE_COMPLIANCE.md`); full deploy-flow wiring with Room schema v3.
+- **Telegram Proxy Center storage layer:** `telegram_proxies` table + `TelegramProxyDao` + MTProto/Web endpoint models (UI shipped in v2.3.0).
+- **Psiphon integration research:** embeddability of `ca.psiphon:psiphontunnel` v2.0.44 verified and architecture documented (`docs/PSIPHON_INTEGRATION.md`) — implementation honestly deferred (shipped in v2.3.0).
+
+---
+
 ## [2.1.0] — 2026-12-26
 
 ### خلاصه فارسی (نسخه ۲.۱.۰)
