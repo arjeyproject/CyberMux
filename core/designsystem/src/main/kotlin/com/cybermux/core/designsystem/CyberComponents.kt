@@ -204,8 +204,7 @@ fun CyberTopAppBar(
             modifier = Modifier.weight(1f)
         ) {
             IconButton(
-                onClick = onOpenDrawer,
-                modifier = Modifier.size(44.dp)
+                onClick = onOpenDrawer
             ) {
                 Icon(
                     imageVector = CyberIcons.Menu,

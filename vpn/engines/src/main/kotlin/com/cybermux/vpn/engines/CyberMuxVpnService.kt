@@ -94,7 +94,8 @@ data class VpnStartRequest(
     val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.ALL_APPS,
     val splitTunnelPackages: List<String> = emptyList(),
     val notificationsEnabled: Boolean = true,
-    val privacyMinimalLogs: Boolean = true
+    val privacyMinimalLogs: Boolean = true,
+    val proxyOnly: Boolean = false
 )
 
 /**
@@ -248,10 +249,12 @@ class CyberMuxVpnService : VpnService() {
 
         activeJob = serviceScope.launch {
             val sm = CyberMuxVpnRuntime.stateMachine
+            val modeTag = if (request.proxyOnly) "Proxy Only" else "VPN"
             sm.beginConnecting(request.engine, ConnectionStage.PREPARING, "Checking active network…")
-            logSafe("[VPN] Starting engine=${request.engine.name} net=${request.networkKey}", always = true)
+            logSafe("Engine initialized (${request.engine.name} • $modeTag)", always = true)
 
             if (!hasPhysicalInternet()) {
+                logSafe("Connection failed: Device offline", always = true)
                 sm.markError(
                     engine = request.engine,
                     code = "NETWORK_OFFLINE",
@@ -271,7 +274,7 @@ class CyberMuxVpnService : VpnService() {
                     VpnEngineType.PERSONAL_WORKER -> startPersonalWorker(request, failToStateMachine = true)
                     VpnEngineType.SING_BOX -> startSingBox(request, failToStateMachine = true)
                     VpnEngineType.TOR -> startTorVpn(request)
-                    VpnEngineType.PSIPHON -> startPsiphonVpn(request)
+                    VpnEngineType.PSIPHON -> startPsiphonVpn(request, failToStateMachine = true)
                 }
                 if (ok) {
                     reconnectAttempts.set(0)
@@ -414,8 +417,8 @@ class CyberMuxVpnService : VpnService() {
 
         val candidates = mutableListOf<DiscoveryCandidate>()
 
-        // 1. Clean WARP WireGuard when a Clean IP endpoint was scanned/selected
-        if (request.endpointAddress.isNotBlank()) {
+        // 1. Clean WARP WireGuard when a Clean IP endpoint was scanned/selected (VPN mode only)
+        if (!request.proxyOnly && request.endpointAddress.isNotBlank()) {
             candidates += DiscoveryCandidate(
                 id = "warp_clean_ip",
                 engine = VpnEngineType.WARP_WIREGUARD,
@@ -490,6 +493,17 @@ class CyberMuxVpnService : VpnService() {
                 profileId = savedSingBox.id,
                 endpointAddress = "${savedSingBox.host}:${savedSingBox.port}",
                 run = { startSingBox(request, failToStateMachine = false) }
+            )
+        }
+
+        // 5. Psiphon tunnel-core (only when the user has configured a real Sponsor ID)
+        if (request.psiphonSponsorId.isNotBlank()) {
+            candidates += DiscoveryCandidate(
+                id = "psiphon_core",
+                engine = VpnEngineType.PSIPHON,
+                label = "Psiphon Network",
+                transport = "SOCKS5 / psiphon-tunnel-core",
+                run = { startPsiphonVpn(request, failToStateMachine = false) }
             )
         }
 
@@ -631,10 +645,14 @@ class CyberMuxVpnService : VpnService() {
     ): Boolean {
         lastVerification = null
         return when (winner.engine) {
-            VpnEngineType.WARP_WIREGUARD -> startWarpWireGuard(
-                request.copy(endpointAddress = winner.endpointAddress.ifBlank { request.endpointAddress }),
-                failToStateMachine = false
-            )
+            VpnEngineType.WARP_WIREGUARD -> if (request.proxyOnly) {
+                false
+            } else {
+                startWarpWireGuard(
+                    request.copy(endpointAddress = winner.endpointAddress.ifBlank { request.endpointAddress }),
+                    failToStateMachine = false
+                )
+            }
             VpnEngineType.AETHER_MASQUE -> {
                 val cap = AetherCapabilityRegistry.byId(winner.protocolId)
                 startAether(
@@ -652,6 +670,11 @@ class CyberMuxVpnService : VpnService() {
                 failToStateMachine = false
             )
             VpnEngineType.SING_BOX -> startSingBox(request, failToStateMachine = false)
+            VpnEngineType.PSIPHON -> if (request.psiphonSponsorId.isNotBlank()) {
+                startPsiphonVpn(request, failToStateMachine = false)
+            } else {
+                false
+            }
             else -> false
         }
     }
@@ -755,6 +778,19 @@ class CyberMuxVpnService : VpnService() {
         failToStateMachine: Boolean
     ): Boolean {
         val sm = CyberMuxVpnRuntime.stateMachine
+        if (request.proxyOnly) {
+            if (failToStateMachine) {
+                logSafe("Connection failed: WireGuard/WARP requires VPN mode (TUN interface).", always = true)
+                sm.markError(
+                    engine = VpnEngineType.WARP_WIREGUARD,
+                    code = "PROXY_ONLY_UNSUPPORTED",
+                    title = "VPN Mode Required",
+                    message = "WireGuard / Cloudflare WARP is a Layer-3 TUN tunnel and does not expose a local SOCKS5 proxy.",
+                    remediation = "Switch Connection Mode to VPN, or use Aether, Psiphon, Tor, or Personal Worker for Proxy Only mode."
+                )
+            }
+            return false
+        }
 
         val importedProfile = request.profileJson.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching { CyberHttpFactory.json.decodeFromString(ProxyProfile.serializer(), raw) }.getOrNull()
@@ -945,6 +981,9 @@ class CyberMuxVpnService : VpnService() {
 
         val protocolLabel = if (importedWg != null) "WireGuard (${importedProfile?.name ?: "Custom"})" else "WARP WireGuard"
         val verifiedLatency = verify.latencyMs ?: handshakeLatency
+        logSafe("VPN interface established ($protocolLabel)", always = true)
+        logSafe("Traffic verified (${verifiedLatency}ms)", always = true)
+        logSafe("Connected successfully", always = true)
         sm.markConnected(
             engine = VpnEngineType.WARP_WIREGUARD,
             endpointLabel = "$host:$port",
@@ -1142,16 +1181,22 @@ class CyberMuxVpnService : VpnService() {
         return true
     }
 
-    private suspend fun startPsiphonVpn(request: VpnStartRequest): Boolean {
+    private suspend fun startPsiphonVpn(
+        request: VpnStartRequest,
+        failToStateMachine: Boolean = true
+    ): Boolean {
         val sm = CyberMuxVpnRuntime.stateMachine
         if (request.psiphonSponsorId.isBlank()) {
-            sm.markError(
-                engine = VpnEngineType.PSIPHON,
-                code = "PSIPHON_NO_SPONSOR",
-                title = "Psiphon Not Configured",
-                message = "psiphon-tunnel-core requires a Sponsor ID. CyberMux never ships a fake sponsor identity.",
-                remediation = "Open the Psiphon screen, enter your Sponsor ID, then connect."
-            )
+            if (failToStateMachine) {
+                logSafe("Connection failed: Psiphon Sponsor ID missing", always = true)
+                sm.markError(
+                    engine = VpnEngineType.PSIPHON,
+                    code = "PSIPHON_NO_SPONSOR",
+                    title = "Psiphon Not Configured",
+                    message = "psiphon-tunnel-core requires a Sponsor ID. CyberMux never ships a fake sponsor identity.",
+                    remediation = "Open the Psiphon screen, enter your Sponsor ID, then connect."
+                )
+            }
             return false
         }
 
@@ -1162,33 +1207,54 @@ class CyberMuxVpnService : VpnService() {
             timeoutSec = request.connectionTimeoutSec.coerceAtLeast(60),
             onLog = { logSafe(it) }
         ).getOrElse { err ->
-            sm.markError(
-                engine = VpnEngineType.PSIPHON,
-                code = "PSIPHON_START_FAILED",
-                title = "Psiphon Start Failed",
-                message = err.message ?: "psiphon-tunnel-core could not start.",
-                remediation = "Check your Sponsor ID and internet connectivity, or try another engine."
-            )
+            if (failToStateMachine) {
+                logSafe("Connection failed: ${err.message ?: "Psiphon failed"}", always = true)
+                sm.markError(
+                    engine = VpnEngineType.PSIPHON,
+                    code = "PSIPHON_START_FAILED",
+                    title = "Psiphon Start Failed",
+                    message = err.message ?: "psiphon-tunnel-core could not start.",
+                    remediation = "Check your Sponsor ID and internet connectivity, or try another engine."
+                )
+            }
             return false
         }
 
         activeUnderlyingEngine = VpnEngineType.PSIPHON
-        return attachHevTunAndVerify(
+        val ok = attachHevTunAndVerify(
             request = request,
             actualEngine = VpnEngineType.PSIPHON,
             socksPort = socksPort,
             endpointLabel = "Psiphon Network",
-            protocolLabel = "Psiphon VPN (TCP + SOCKS5)",
+            protocolLabel = "Psiphon (SOCKS5)",
             activeProfileName = "Psiphon",
             udpOverUdp = true,
             useMapDns = false,
-            failToStateMachine = true
+            failToStateMachine = failToStateMachine
         )
+        if (!ok) return false
+
+        // Resolve genuine Psiphon exit IP and detected country/ISP from actual tunnel traffic
+        serviceScope.launch {
+            val geo = ipDetector.detectCurrentIp(socksPort)
+            val resolvedIp = geo.ip.takeIf { it.isNotBlank() }
+            psiphonRunner.updateExitDetails(
+                exitIp = resolvedIp,
+                countryCode = geo.countryCode,
+                countryName = geo.countryName,
+                isp = geo.isp
+            )
+            if (!resolvedIp.isNullOrBlank()) {
+                val cur = sm.state.value as? TunnelState.Connected
+                if (cur != null) sm.updateMetrics(cur.metrics, exitIp = resolvedIp, colo = geo.colo.takeIf { it.isNotBlank() })
+            }
+        }
+        return true
     }
 
     /**
      * Verifies real SOCKS5 + HTTPS + DNS + throughput through 127.0.0.1:[socksPort] BEFORE opening Android TUN
-     * and reporting TunnelState.Connected.
+     * (or finalizing Proxy Only mode) and reporting TunnelState.Connected.
      */
     private suspend fun attachHevTunAndVerify(
         request: VpnStartRequest,
@@ -1203,6 +1269,7 @@ class CyberMuxVpnService : VpnService() {
     ): Boolean {
         val sm = CyberMuxVpnRuntime.stateMachine
 
+        logSafe("Connecting to endpoint $endpointLabel", always = true)
         sm.updateStage(request.engine, ConnectionStage.VERIFYING, 82, "Verifying real internet traffic & DNS through $protocolLabel…")
         val verify = qualityVerifier.verifyTunnel(
             localSocksPort = socksPort,
@@ -1211,7 +1278,7 @@ class CyberMuxVpnService : VpnService() {
         )
         lastVerification = verify
         if (!verify.ok) {
-            logSafe("[VPN] Traffic verification failed on $protocolLabel: ${verify.error}", always = true)
+            logSafe("Connection failed: traffic verification failed (${verify.error ?: "timeout"})", always = true)
             teardownEnginesOnly()
             if (failToStateMachine) {
                 sm.markError(
@@ -1223,6 +1290,33 @@ class CyberMuxVpnService : VpnService() {
                 )
             }
             return false
+        }
+
+        val verifiedLatency = verify.latencyMs
+        logSafe("Traffic verified${verifiedLatency?.let { " (${it}ms)" }.orEmpty()}", always = true)
+
+        // Proxy Only mode: keep verified local SOCKS5 proxy running without opening Android TUN
+        if (request.proxyOnly) {
+            logSafe("Local SOCKS5 proxy active on 127.0.0.1:$socksPort (Proxy Only)", always = true)
+            logSafe("Connected successfully", always = true)
+            sm.markConnected(
+                engine = actualEngine,
+                endpointLabel = endpointLabel,
+                protocolLabel = "$protocolLabel • SOCKS5",
+                latencyMs = verifiedLatency,
+                measuredDownloadKbps = verify.downloadKbps,
+                measuredUploadKbps = verify.uploadKbps,
+                exitIp = verify.exitIp,
+                colo = verify.colo,
+                localSocksPort = socksPort,
+                activeProfileName = activeProfileName,
+                verifiedTraffic = true,
+                isDeviceWideVpn = false
+            )
+            updateNotification("Proxy Only • 127.0.0.1:$socksPort ($protocolLabel)")
+            startProxyOnlyMetricsLoop(request = request, underlyingEngine = actualEngine, socksPort = socksPort)
+            refreshExitIpAsync(localSocksPort = socksPort)
+            return true
         }
 
         sm.updateStage(request.engine, ConnectionStage.ESTABLISHING_TUN, 92, "Routing device traffic via TUN…")
@@ -1240,6 +1334,7 @@ class CyberMuxVpnService : VpnService() {
             splitPackages = request.splitTunnelPackages
         ) ?: run {
             teardownEnginesOnly()
+            logSafe("Connection failed: VPN interface unavailable", always = true)
             if (failToStateMachine) {
                 sm.markError(
                     actualEngine,
@@ -1262,13 +1357,15 @@ class CyberMuxVpnService : VpnService() {
         )
         if (!started) {
             teardownEnginesOnly()
+            logSafe("Connection failed: TUN bridge failed to attach", always = true)
             if (failToStateMachine) {
                 sm.markError(actualEngine, "TUN_BRIDGE_FAILED", "TUN Bridge Failed", "hev-socks5-tunnel failed to attach to TUN fd.")
             }
             return false
         }
 
-        val verifiedLatency = verify.latencyMs
+        logSafe("VPN interface established", always = true)
+        logSafe("Connected successfully", always = true)
         sm.markConnected(
             engine = actualEngine,
             endpointLabel = endpointLabel,
@@ -1287,6 +1384,65 @@ class CyberMuxVpnService : VpnService() {
         startHevMetricsLoop(request = request, underlyingEngine = actualEngine, socksPort = socksPort)
         refreshExitIpAsync(localSocksPort = socksPort)
         return true
+    }
+
+    private fun startProxyOnlyMetricsLoop(
+        request: VpnStartRequest,
+        underlyingEngine: VpnEngineType,
+        socksPort: Int
+    ) {
+        statsJob?.cancel()
+        statsJob = serviceScope.launch {
+            var ticks = 0
+            while (isActive) {
+                delay(1_000L)
+                ticks++
+                val alive = when (underlyingEngine) {
+                    VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
+                    VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER -> singBoxRunner.isAlive()
+                    VpnEngineType.TOR -> torRunner.isAlive()
+                    VpnEngineType.PSIPHON -> psiphonRunner.isAlive()
+                    else -> true
+                }
+                if (!alive) {
+                    logSafe("Engine $underlyingEngine proxy exited unexpectedly.", always = true)
+                    if (request.autoReconnect) {
+                        scheduleReconnect(request, "$underlyingEngine proxy stopped")
+                    } else {
+                        CyberMuxVpnRuntime.stateMachine.markError(
+                            underlyingEngine,
+                            "PROCESS_EXITED",
+                            "Proxy Disconnected",
+                            "The local SOCKS5 proxy process stopped unexpectedly.",
+                            "Tap Connect to restart."
+                        )
+                        teardownEnginesOnly()
+                    }
+                    break
+                }
+                val current = CyberMuxVpnRuntime.stateMachine.state.value as? TunnelState.Connected ?: continue
+                if (ticks % 45 == 0) {
+                    val check = pingTester.measureHttpsRtt(
+                        localSocksPort = socksPort,
+                        targetLabel = current.endpointLabel
+                    )
+                    val updatedLatency = if (check.status == com.cybermux.core.model.PingTestStatus.SUCCESS && check.latencyMs != null) {
+                        check.latencyMs
+                    } else {
+                        current.metrics.latencyMs
+                    }
+                    val updatedHealth = when {
+                        check.status != com.cybermux.core.model.PingTestStatus.SUCCESS -> TunnelHealth.DEGRADED
+                        (updatedLatency ?: 0) <= 160 -> TunnelHealth.EXCELLENT
+                        (updatedLatency ?: 0) <= 380 -> TunnelHealth.GOOD
+                        else -> TunnelHealth.DEGRADED
+                    }
+                    CyberMuxVpnRuntime.stateMachine.updateMetrics(
+                        current.metrics.copy(latencyMs = updatedLatency, health = updatedHealth)
+                    )
+                }
+            }
+        }
     }
 
     private fun establishTunInterface(

@@ -378,6 +378,44 @@ interface CyberStrings {
     val psiphonStatusPhaseLabel: String
     val enginePsiphon: String
     val enginePsiphonSub: String
+    // v2.4.0 — Redesigned Home, Proxy Only mode, Activity Logs, Update Dialog & Telegram polish
+    val homeModeVpn: String
+    val homeModeProxyOnly: String
+    val homeProxyOnlyNote: String
+    val homeLinkSpeedLabel: String
+    val homeActionTest: String
+    val homeActionStop: String
+    val homeActionNewScan: String
+    val homeSelectedConfigTitle: String
+    val homeDisconnectToChange: String
+    val homeActivityLogsTitle: String
+    val homeActivityEmpty: String
+    val updateAvailableTitle: String
+    val updateNowBtn: String
+    val updateRemindLaterBtn: String
+    val updateVerifyNote: String
+    val telegramCoexistenceNote: String
+    val telegramBestAvailableBadge: String
+    // v2.4.0 — Dual Distribution & Independent Updates (Google Play vs Direct GitHub APK)
+    val aboutUpdatesTitle: String
+    val updateChannelLabel: String
+    val updateChannelPlay: String
+    val updateChannelDirect: String
+    val updateInstalledLabel: String
+    val updateLastCheckedLabel: String
+    val updateStatusLabel: String
+    val updateAvailableVersionLabel: String
+    val updateNeverChecked: String
+    val updateViaPlayBtn: String
+    val updateRestartToInstallBtn: String
+    val updateOpenPlayStoreBtn: String
+    val updateDownloadVerifyBtn: String
+    val updateOpenGithubReleaseBtn: String
+    val updateUnknownSourcesBtn: String
+    val updateUnknownSourcesHint: String
+    val updatePlayIsolationNote: String
+    val updateDirectSecurityNote: String
+    val updateMigrationNote: String
 }
 
 object CyberStringsRegistry {
@@ -720,6 +758,42 @@ object CyberStringsRegistry {
         override val psiphonStatusPhaseLabel = "Tunnel Status"
         override val enginePsiphon = "Psiphon"
         override val enginePsiphonSub = "Psiphon tunnel-core SOCKS5"
+        override val homeModeVpn = "VPN"
+        override val homeModeProxyOnly = "Proxy Only"
+        override val homeProxyOnlyNote = "Proxy Only starts a verified local SOCKS5 proxy without routing all device traffic."
+        override val homeLinkSpeedLabel = "Link Speed"
+        override val homeActionTest = "Test"
+        override val homeActionStop = "Stop"
+        override val homeActionNewScan = "New Scan"
+        override val homeSelectedConfigTitle = "Selected Configuration"
+        override val homeDisconnectToChange = "Disconnect to change these options."
+        override val homeActivityLogsTitle = "Connection Activity"
+        override val homeActivityEmpty = "Ready. Tap Connect to establish a verified tunnel."
+        override val updateAvailableTitle = "Update Available"
+        override val updateNowBtn = "Update Now"
+        override val updateRemindLaterBtn = "Remind Me Later"
+        override val updateVerifyNote = "Opens the official CyberMux GitHub Release in your browser. Verify the SHA-256 checksum before installing."
+        override val telegramCoexistenceNote = "VPN vs Telegram Proxy: Use MTProto or Web proxies inside Telegram for app-only routing, or connect a CyberMux VPN engine for device-wide traffic."
+        override val telegramBestAvailableBadge = "Best"
+        override val aboutUpdatesTitle = "App Updates"
+        override val updateChannelLabel = "Distribution Channel"
+        override val updateChannelPlay = "Google Play"
+        override val updateChannelDirect = "Direct APK (GitHub)"
+        override val updateInstalledLabel = "Installed Version"
+        override val updateLastCheckedLabel = "Last Checked"
+        override val updateStatusLabel = "Status"
+        override val updateAvailableVersionLabel = "Available Version"
+        override val updateNeverChecked = "Not checked yet"
+        override val updateViaPlayBtn = "Update via Google Play"
+        override val updateRestartToInstallBtn = "Restart to Complete Update"
+        override val updateOpenPlayStoreBtn = "Open in Google Play"
+        override val updateDownloadVerifyBtn = "Download & Verify APK"
+        override val updateOpenGithubReleaseBtn = "Open Official Release"
+        override val updateUnknownSourcesBtn = "Unknown App Sources"
+        override val updateUnknownSourcesHint = "Android requires allowing unknown app installs before installing a downloaded APK manually."
+        override val updatePlayIsolationNote = "This Google Play edition receives verified updates exclusively through Google Play."
+        override val updateDirectSecurityNote = "This Direct edition verifies SHA-256 checksums, package ID, ABI compatibility, and signing certificate before installation."
+        override val updateMigrationNote = "Google Play and Direct APK editions use separate package IDs and do not share private data. Back up profiles before switching channels."
     }
 
     val persian: CyberStrings = object : CyberStrings {
@@ -1061,6 +1135,42 @@ object CyberStringsRegistry {
         override val psiphonStatusPhaseLabel = "وضعیت تونل"
         override val enginePsiphon = "پسیفون"
         override val enginePsiphonSub = "تونل پسیفون SOCKS5"
+        override val homeModeVpn = "VPN"
+        override val homeModeProxyOnly = "فقط پراکسی"
+        override val homeProxyOnlyNote = "حالت فقط پراکسی یک پراکسی محلی SOCKS5 تأییدشده اجرا می‌کند و ترافیک کل دستگاه را مسیریابی نمی‌کند."
+        override val homeLinkSpeedLabel = "سرعت لینک"
+        override val homeActionTest = "تست"
+        override val homeActionStop = "توقف"
+        override val homeActionNewScan = "اسکن جدید"
+        override val homeSelectedConfigTitle = "پیکربندی انتخاب‌شده"
+        override val homeDisconnectToChange = "برای تغییر این گزینه‌ها ابتدا اتصال را قطع کنید."
+        override val homeActivityLogsTitle = "گزارش فعالیت اتصال"
+        override val homeActivityEmpty = "آماده است. برای برقراری تونل تأییدشده دکمه اتصال را بزنید."
+        override val updateAvailableTitle = "نسخه جدید موجود است"
+        override val updateNowBtn = "بروزرسانی"
+        override val updateRemindLaterBtn = "یادآوری بعدی"
+        override val updateVerifyNote = "صفحه رسمی انتشار CyberMux در گیت‌هاب را در مرورگر باز می‌کند. پیش از نصب مقدار SHA-256 را بررسی کنید."
+        override val telegramCoexistenceNote = "تفاوت VPN و پراکسی تلگرام: از پراکسی MTProto یا وب برای اتصال فقط داخل تلگرام استفاده کنید، یا برای پوشش کل دستگاه یکی از موتورهای VPN سایبرماکس را فعال کنید."
+        override val telegramBestAvailableBadge = "بهترین"
+        override val aboutUpdatesTitle = "بروزرسانی برنامه"
+        override val updateChannelLabel = "کانال توزیع"
+        override val updateChannelPlay = "گوگل پلی"
+        override val updateChannelDirect = "نسخه مستقیم (گیت‌هاب)"
+        override val updateInstalledLabel = "نسخه نصب‌شده"
+        override val updateLastCheckedLabel = "آخرین بررسی"
+        override val updateStatusLabel = "وضعیت"
+        override val updateAvailableVersionLabel = "نسخه جدید"
+        override val updateNeverChecked = "هنوز بررسی نشده"
+        override val updateViaPlayBtn = "بروزرسانی از گوگل پلی"
+        override val updateRestartToInstallBtn = "راه‌اندازی مجدد برای تکمیل نصب"
+        override val updateOpenPlayStoreBtn = "باز کردن در گوگل پلی"
+        override val updateDownloadVerifyBtn = "دانلود و راستی‌آزمایی APK"
+        override val updateOpenGithubReleaseBtn = "باز کردن صفحه رسمی انتشار"
+        override val updateUnknownSourcesBtn = "مجوز نصب از منابع ناشناس"
+        override val updateUnknownSourcesHint = "اندروید پیش از نصب دستی فایل APK دانلودشده به فعال بودن مجوز منابع ناشناس نیاز دارد."
+        override val updatePlayIsolationNote = "این نسخه گوگل پلی بروزرسانی‌های تأییدشده را منحصراً از طریق گوگل پلی دریافت می‌کند."
+        override val updateDirectSecurityNote = "این نسخه مستقیم پیش از نصب، مقدار SHA-256، شناسه بسته، سازگاری ABI و گواهی امضای دیجیتال را بررسی می‌کند."
+        override val updateMigrationNote = "نسخه گوگل پلی و نسخه مستقیم شناسه بسته جداگانه‌ای دارند و داده‌های خصوصی را به اشتراک نمی‌گذارند. پیش از تغییر کانال از پروفایل‌ها نسخه پشتیبان تهیه کنید."
     }
 
     fun forLanguage(language: AppLanguage): CyberStrings =

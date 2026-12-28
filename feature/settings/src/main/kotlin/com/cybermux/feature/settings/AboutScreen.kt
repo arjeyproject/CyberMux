@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,11 +20,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -38,6 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,12 +52,26 @@ import com.cybermux.core.designsystem.CyberMuxLogoMark
 import com.cybermux.core.designsystem.CyberMuxWordmark
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
+import com.cybermux.core.designsystem.StatusPill
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.LocalCyberStrings
+import com.cybermux.core.model.ChannelUpdatePolicy
+import com.cybermux.core.model.ChannelUpdateSnapshot
+import com.cybermux.core.model.DistributionChannel
+import com.cybermux.core.model.UpdateInstallPhase
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun AboutScreen(
     appVersionName: String,
+    updateSnapshot: ChannelUpdateSnapshot = ChannelUpdateSnapshot(installedVersionName = appVersionName),
+    onCheckForUpdates: () -> Unit = {},
+    onStartPrimaryUpdateAction: () -> Unit = {},
+    onCompleteFlexibleUpdate: () -> Unit = {},
+    onOpenOfficialChannelPage: () -> Unit = {},
+    onOpenUnknownSourcesSettings: () -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
     onOpenYouTubeSubscribe: () -> Unit,
     onOpenYouTubeChannel: () -> Unit,
     onOpenTelegramChannel: () -> Unit,
@@ -65,6 +85,21 @@ fun AboutScreen(
     var showLicensesDialog by remember { mutableStateOf(false) }
     var versionTapCount by remember { mutableIntStateOf(0) }
 
+    val channelLabel = if (updateSnapshot.channel == DistributionChannel.PLAY) {
+        strings.updateChannelPlay
+    } else {
+        strings.updateChannelDirect
+    }
+
+    val lastCheckedLabel = remember(updateSnapshot.lastCheckedEpochMs, strings.updateNeverChecked) {
+        if (updateSnapshot.lastCheckedEpochMs <= 0L) {
+            strings.updateNeverChecked
+        } else {
+            DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                .format(Date(updateSnapshot.lastCheckedEpochMs))
+        }
+    }
+
     if (showLicensesDialog) {
         AlertDialog(
             onDismissRequest = { showLicensesDialog = false },
@@ -77,6 +112,7 @@ fun AboutScreen(
                     Text("• SagerNet sing-box v1.14.11 (GPLv3) — Universal proxy engine (independent, non-affiliated)", style = MaterialTheme.typography.bodySmall)
                     Text("• heiher hev-socks5-tunnel v2.21.0 (MIT) — Native Android TUN-to-SOCKS5 bridge", style = MaterialTheme.typography.bodySmall)
                     Text("• Guardian Project tor-android 0.4.9.5 (BSD-3-Clause) — Official Tor Android binary", style = MaterialTheme.typography.bodySmall)
+                    Text("• Psiphon-Labs psiphon-tunnel-core v2.0.44 (GPL-3.0) — Embedded SOCKS5 tunnel core", style = MaterialTheme.typography.bodySmall)
                     Text("• ZXing Core (Apache 2.0) — On-device QR image decoding without camera permission", style = MaterialTheme.typography.bodySmall)
                     Text("• BouncyCastle (MIT), OkHttp (Apache 2.0), Jetpack Compose & AndroidX (Apache 2.0)", style = MaterialTheme.typography.bodySmall)
                 }
@@ -130,19 +166,335 @@ fun AboutScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = cyber.accentPrimary.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, cyber.accentPrimary.copy(alpha = 0.35f))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${strings.settingsVersionTapHint} ${AppLocaleManager.ltrIsolate("v$appVersionName")} • GNU AGPLv3",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = cyber.accentPrimary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = cyber.accentPrimary.copy(alpha = 0.14f),
+                                border = BorderStroke(1.dp, cyber.accentPrimary.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = "${strings.settingsVersionTapHint} ${AppLocaleManager.ltrIsolate("v$appVersionName")}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cyber.accentPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            StatusPill(
+                                text = channelLabel,
+                                color = if (updateSnapshot.channel.isPlay) cyber.connected else cyber.accentPrimary
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // ============================================================ SETTINGS > ABOUT > UPDATES
+        item(key = "updates_header") {
+            Text(
+                text = strings.aboutUpdatesTitle.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = cyber.accentPrimary,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        item(key = "updates_card") {
+            GlassCard(
+                accentBorder = if (updateSnapshot.isUpdateAvailable || updateSnapshot.phase == UpdateInstallPhase.READY_TO_INSTALL) {
+                    cyber.accentPrimary.copy(alpha = 0.55f)
+                } else {
+                    null
+                }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.updateChannelLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        StatusPill(
+                            text = channelLabel,
+                            color = if (updateSnapshot.channel.isPlay) cyber.connected else cyber.accentPrimary
+                        )
+                    }
+
+                    UpdateMetaRow(
+                        label = strings.updateInstalledLabel,
+                        value = AppLocaleManager.ltrIsolate(
+                            "v${updateSnapshot.installedVersionName.ifBlank { appVersionName }} (${updateSnapshot.installedVersionCode})"
+                        )
+                    )
+                    if (updateSnapshot.installedPackageId.isNotBlank()) {
+                        UpdateMetaRow(
+                            label = "Package ID",
+                            value = AppLocaleManager.ltrIsolate(updateSnapshot.installedPackageId)
+                        )
+                    }
+                    UpdateMetaRow(
+                        label = strings.updateLastCheckedLabel,
+                        value = lastCheckedLabel
+                    )
+                    if (updateSnapshot.isUpdateAvailable && updateSnapshot.availableVersionName.isNotBlank()) {
+                        UpdateMetaRow(
+                            label = strings.updateAvailableVersionLabel,
+                            value = AppLocaleManager.ltrIsolate(
+                                buildString {
+                                    append(updateSnapshot.availableVersionName)
+                                    if (updateSnapshot.matchedAbi.isNotBlank()) {
+                                        append(" • ${updateSnapshot.matchedAbi}")
+                                    }
+                                    val sizeLabel = ChannelUpdatePolicy.formatByteSize(updateSnapshot.apkSizeBytes)
+                                    if (sizeLabel.isNotBlank()) {
+                                        append(" • $sizeLabel")
+                                    }
+                                }
+                            ),
+                            valueColor = cyber.accentPrimary
+                        )
+                    }
+
+                    HorizontalDivider(color = cyber.cardBorder)
+
+                    val statusText = updateSnapshot.errorMessage ?: updateSnapshot.statusMessage
+                    if (statusText.isNotBlank()) {
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (!updateSnapshot.errorMessage.isNullOrBlank()) {
+                                cyber.error
+                            } else if (updateSnapshot.isUpdateAvailable || updateSnapshot.phase == UpdateInstallPhase.READY_TO_INSTALL) {
+                                cyber.accentPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+
+                    if (updateSnapshot.phase == UpdateInstallPhase.DOWNLOADING ||
+                        updateSnapshot.phase == UpdateInstallPhase.VERIFYING ||
+                        updateSnapshot.phase == UpdateInstallPhase.CHECKING
+                    ) {
+                        val pct = updateSnapshot.progressPercent
+                        if (pct != null && updateSnapshot.phase == UpdateInstallPhase.DOWNLOADING) {
+                            LinearProgressIndicator(
+                                progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp),
+                                color = cyber.accentPrimary
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp),
+                                color = cyber.accentPrimary
+                            )
+                        }
+                    }
+
+                    if (updateSnapshot.releaseNotes.isNotBlank() && updateSnapshot.isUpdateAvailable) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = cyber.cardSecondary,
+                            border = BorderStroke(1.dp, cyber.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = updateSnapshot.releaseNotes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 6,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    // Direct-only checksum transparency (never rendered in Play builds)
+                    if (updateSnapshot.channel.isDirect && updateSnapshot.expectedSha256.isNotBlank()) {
+                        Text(
+                            text = AppLocaleManager.ltrIsolate(
+                                "SHA-256: ${updateSnapshot.verifiedSha256.ifBlank { updateSnapshot.expectedSha256 }.take(32)}…"
+                            ),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = if (updateSnapshot.verifiedSha256.isNotBlank()) cyber.connected else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    // Channel-isolated action buttons
+                    if (updateSnapshot.channel.isPlay) {
+                        if (updateSnapshot.phase == UpdateInstallPhase.READY_TO_INSTALL) {
+                            Button(
+                                onClick = onCompleteFlexibleUpdate,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_play_restart_install_btn"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = cyber.connected)
+                            ) {
+                                Text(strings.updateRestartToInstallBtn, fontWeight = FontWeight.Bold)
+                            }
+                        } else if (updateSnapshot.isUpdateAvailable) {
+                            Button(
+                                onClick = onStartPrimaryUpdateAction,
+                                enabled = !updateSnapshot.isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_play_update_btn"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = cyber.accentPrimary)
+                            ) {
+                                Text(strings.updateViaPlayBtn, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                enabled = !updateSnapshot.isBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_check_updates_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.settingsCheckUpdates, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            if (updateSnapshot.canOpenStoreFallback) {
+                                OutlinedButton(
+                                    onClick = onOpenOfficialChannelPage,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("about_open_play_store_btn"),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(CyberIcons.OpenExternal, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(strings.updateOpenPlayStoreBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    } else {
+                        // DIRECT APK CHANNEL ONLY
+                        if (updateSnapshot.phase == UpdateInstallPhase.DOWNLOADING) {
+                            OutlinedButton(
+                                onClick = onCancelUpdateDownload,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_direct_cancel_download_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(strings.cancelAction)
+                            }
+                        } else if (updateSnapshot.phase == UpdateInstallPhase.READY_TO_INSTALL) {
+                            Button(
+                                onClick = onOpenOfficialChannelPage,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_direct_open_verified_release_btn"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = cyber.connected)
+                            ) {
+                                Text(strings.updateOpenGithubReleaseBtn, fontWeight = FontWeight.Bold)
+                            }
+                        } else if (updateSnapshot.isUpdateAvailable) {
+                            Button(
+                                onClick = onStartPrimaryUpdateAction,
+                                enabled = !updateSnapshot.isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_direct_download_verify_btn"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = cyber.accentPrimary)
+                            ) {
+                                Text(strings.updateDownloadVerifyBtn, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        if (updateSnapshot.requiresUnknownSourcesPermission &&
+                            (updateSnapshot.isUpdateAvailable || updateSnapshot.phase == UpdateInstallPhase.READY_TO_INSTALL)
+                        ) {
+                            Text(
+                                text = strings.updateUnknownSourcesHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = onOpenUnknownSourcesSettings,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_direct_unknown_sources_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(strings.updateUnknownSourcesBtn)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onCheckForUpdates,
+                                enabled = !updateSnapshot.isBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_check_updates_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.settingsCheckUpdates, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = onOpenOfficialChannelPage,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("about_direct_open_github_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(CyberIcons.OpenExternal, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.updateOpenGithubReleaseBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = if (updateSnapshot.channel.isPlay) strings.updatePlayIsolationNote else strings.updateDirectSecurityNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = strings.updateMigrationNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -194,7 +546,9 @@ fun AboutScreen(
                 ) {
                     Button(
                         onClick = onOpenYouTubeSubscribe,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = cyber.youtubeAccent,
@@ -205,7 +559,9 @@ fun AboutScreen(
                     }
                     OutlinedButton(
                         onClick = onOpenYouTubeChannel,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(CyberIcons.OpenExternal, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -254,7 +610,9 @@ fun AboutScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 Button(
                     onClick = onOpenTelegramChannel,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = cyber.telegramAccent,
@@ -293,7 +651,9 @@ fun AboutScreen(
         item(key = "licenses_btn") {
             OutlinedButton(
                 onClick = { showLicensesDialog = true },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Icon(CyberIcons.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -301,5 +661,33 @@ fun AboutScreen(
                 Text(strings.settingsLicenses)
             }
         }
+    }
+}
+
+@Composable
+private fun UpdateMetaRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = valueColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

@@ -163,6 +163,25 @@ fun PsiphonScreen(
                         color = cyber.accentPrimary
                     )
                 }
+                psiphonStatus.exitIp?.takeIf { it.isNotBlank() }?.let { exitIp ->
+                    val flag = CountryFlagHelper.toFlagEmoji(psiphonStatus.exitCountryCode)
+                    val countryDisplay = listOf(flag, psiphonStatus.exitCountryName.ifBlank { psiphonStatus.exitCountryCode })
+                        .filter { it.isNotBlank() }
+                        .joinToString(" ")
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = AppLocaleManager.ltrIsolate(
+                            buildString {
+                                append("Exit: $exitIp")
+                                if (countryDisplay.isNotBlank()) append(" • $countryDisplay")
+                                if (psiphonStatus.exitIsp.isNotBlank()) append(" (${psiphonStatus.exitIsp})")
+                            }
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = cyber.connected
+                    )
+                }
                 Spacer(modifier = Modifier.height(12.dp))
                 if (connectedViaPsiphon) {
                     Button(

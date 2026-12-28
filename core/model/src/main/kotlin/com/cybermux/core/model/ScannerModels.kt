@@ -189,6 +189,8 @@ data class NetworkEnvironmentInfo(
     val isMetered: Boolean = false,
     val isVpnActive: Boolean = false,
     val hasValidatedInternet: Boolean = false,
+    val linkDownstreamKbps: Int? = null,
+    val linkUpstreamKbps: Int? = null,
     val detectedAtEpochMs: Long = 0L
 ) {
     val transportKey: String

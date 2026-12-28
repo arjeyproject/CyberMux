@@ -514,6 +514,23 @@ object CyberIcons {
         }
     }
 
+    val Lock: ImageVector by lazy {
+        icon("Lock") {
+            strokePath {
+                moveTo(6.5f, 11f)
+                horizontalLineTo(17.5f)
+                verticalLineTo(19.5f)
+                horizontalLineTo(6.5f)
+                close()
+                moveTo(8.5f, 11f)
+                verticalLineTo(8f)
+                arcTo(3.5f, 3.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 15.5f, 8f)
+                verticalLineTo(11f)
+            }
+            circleFill(12f, 15.2f, 1.3f)
+        }
+    }
+
     private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

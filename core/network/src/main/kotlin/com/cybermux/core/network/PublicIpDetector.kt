@@ -490,11 +490,16 @@ class NetworkTransportInspector(private val context: Context) {
             else -> NetworkTransportType.OFFLINE
         }
 
+        val downstreamKbps = physicalCaps?.linkDownstreamBandwidthKbps?.takeIf { it > 0 }
+        val upstreamKbps = physicalCaps?.linkUpstreamBandwidthKbps?.takeIf { it > 0 }
+
         return NetworkEnvironmentInfo(
             transportType = transport,
             isMetered = physicalCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false,
             isVpnActive = isVpn,
             hasValidatedInternet = activeCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+            linkDownstreamKbps = downstreamKbps,
+            linkUpstreamKbps = upstreamKbps,
             detectedAtEpochMs = System.currentTimeMillis()
         )
     }
@@ -526,6 +531,7 @@ class NetworkTransportInspector(private val context: Context) {
     }.distinctUntilChanged { old, new ->
         old.transportType == new.transportType &&
             old.isVpnActive == new.isVpnActive &&
-            old.hasValidatedInternet == new.hasValidatedInternet
+            old.hasValidatedInternet == new.hasValidatedInternet &&
+            old.linkDownstreamKbps == new.linkDownstreamKbps
     }
 }

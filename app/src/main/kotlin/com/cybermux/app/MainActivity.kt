@@ -125,6 +125,17 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* Notification consent is optional; VPN still operates cleanly */ }
 
+    private val playUpdateLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onPlayUpdateActivityResult(result.resultCode)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onHostResume(playUpdateLauncher)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -164,6 +175,15 @@ class MainActivity : AppCompatActivity() {
                         CyberMuxAppShell(
                             viewModel = viewModel,
                             onRequestVpnConnect = { req -> launchVpnWithConsent(req) },
+                            onStartPrimaryUpdateAction = {
+                                viewModel.startPrimaryUpdateAction(this@MainActivity, playUpdateLauncher)
+                            },
+                            onOpenOfficialChannelPage = {
+                                viewModel.openOfficialChannelPage(this@MainActivity)
+                            },
+                            onOpenUnknownSourcesSettings = {
+                                viewModel.openUnknownSourcesSettings(this@MainActivity)
+                            },
                             onOpenUrl = { url -> openExternalUrl(url) },
                             onShareText = { text -> shareText(text) },
                             onOpenSystemVpnSettings = { openSystemVpnSettings() },
@@ -180,6 +200,11 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (request.proxyOnly) {
+            // Proxy Only mode runs a local SOCKS5 proxy without creating a device-wide Android TUN interface
+            viewModel.startVpnNow(request)
+            return
         }
         val consentIntent = VpnService.prepare(this)
         if (consentIntent != null) {
@@ -232,6 +257,9 @@ class MainActivity : AppCompatActivity() {
 private fun CyberMuxAppShell(
     viewModel: CyberMuxViewModel,
     onRequestVpnConnect: (VpnStartRequest) -> Unit,
+    onStartPrimaryUpdateAction: () -> Unit,
+    onOpenOfficialChannelPage: () -> Unit,
+    onOpenUnknownSourcesSettings: () -> Unit,
     onOpenUrl: (String) -> Unit,
     onShareText: (String) -> Unit,
     onOpenSystemVpnSettings: () -> Unit,
@@ -285,6 +313,10 @@ private fun CyberMuxAppShell(
     val settingsFeedback by viewModel.settingsFeedback.collectAsStateWithLifecycle()
     val updateStatus by viewModel.updateStatus.collectAsStateWithLifecycle()
     val checkingUpdates by viewModel.isCheckingUpdates.collectAsStateWithLifecycle()
+    val updateSnapshot by viewModel.channelUpdateSnapshot.collectAsStateWithLifecycle()
+    val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
+    val warpDiagnostics by viewModel.warpDiagnostics.collectAsStateWithLifecycle()
+    val isRunningWarpDiagnostics by viewModel.isRunningWarpDiagnostics.collectAsStateWithLifecycle()
     val torStatus by viewModel.torStatus.collectAsStateWithLifecycle()
     val psiphonStatus by viewModel.psiphonStatus.collectAsStateWithLifecycle()
     val telegramProxies by viewModel.telegramProxies.collectAsStateWithLifecycle()
@@ -295,6 +327,23 @@ private fun CyberMuxAppShell(
     val aiResults by viewModel.aiResults.collectAsStateWithLifecycle()
     val testingAllAi by viewModel.isTestingAllAi.collectAsStateWithLifecycle()
     val adminState by viewModel.adminState.collectAsStateWithLifecycle()
+
+    if (showUpdateDialog && (updateSnapshot.isUpdateAvailable ||
+            updateSnapshot.phase == com.cybermux.core.model.UpdateInstallPhase.READY_TO_INSTALL ||
+            updateSnapshot.phase == com.cybermux.core.model.UpdateInstallPhase.DOWNLOADING ||
+            updateSnapshot.phase == com.cybermux.core.model.UpdateInstallPhase.VERIFYING)
+    ) {
+        AppUpdateDialog(
+            snapshot = updateSnapshot,
+            onPrimaryAction = onStartPrimaryUpdateAction,
+            onCompleteFlexibleUpdate = { viewModel.completeFlexibleUpdate() },
+            onOpenOfficialChannelPage = onOpenOfficialChannelPage,
+            onOpenUnknownSourcesSettings = onOpenUnknownSourcesSettings,
+            onCancelDownload = { viewModel.cancelActiveUpdateDownload() },
+            onRemindLater = { viewModel.remindMeLaterForUpdate() },
+            onDismiss = { viewModel.dismissUpdateDialog() }
+        )
+    }
 
     var autoConnectTriggered by remember { mutableStateOf(false) }
     LaunchedEffect(preferences.autoConnectOnLaunch) {
@@ -552,6 +601,7 @@ private fun CyberMuxAppShell(
                                 personalWorkers = personalWorkers,
                                 discoveryState = discoveryState,
                                 rememberedWinnerLabel = rememberedWinnerLabel,
+                                engineLogs = engineLogs,
                                 onOpenDrawer = { openDrawer() },
                                 onToggleConnect = {
                                     when (tunnelState) {
@@ -562,13 +612,23 @@ private fun CyberMuxAppShell(
                                         else -> onRequestVpnConnect(viewModel.buildStartRequest())
                                     }
                                 },
+                                onStopAction = { viewModel.stopTunnelOrScan() },
+                                onSelectConnectionMode = { viewModel.setConnectionMode(it) },
                                 onSelectEngine = { viewModel.setSelectedEngine(it) },
+                                onSelectAetherMode = { viewModel.setSelectedAetherMode(it) },
+                                onSelectPsiphonRegion = { viewModel.setPsiphonEgressRegion(it) },
+                                onSelectTorCountry = { viewModel.setTorExitCountry(it) },
                                 onRefreshIp = { viewModel.refreshIpIntelligence() },
                                 onTestPing = { viewModel.testHomePing() },
+                                onNewScan = { navigateSubpage(CyberRoutes.CLEAN_IP) },
+                                onClearLogs = { viewModel.clearEngineLogs() },
                                 onNavigateCleanIp = { navigateSubpage(CyberRoutes.CLEAN_IP) },
                                 onNavigateProfiles = { navigateTop(CyberRoutes.PROFILES) },
                                 onNavigateSettings = { navigateTop(CyberRoutes.SETTINGS) },
                                 onNavigateCloudflare = { navigateSubpage(CyberRoutes.CLOUDFLARE) },
+                                onNavigateAether = { navigateSubpage(CyberRoutes.AETHER) },
+                                onNavigatePsiphon = { navigateSubpage(CyberRoutes.PSIPHON) },
+                                onNavigateTor = { navigateSubpage(CyberRoutes.TOR) },
                                 onConnectPersonalWorker = { workerId ->
                                     viewModel.setActivePersonalWorkerId(workerId)
                                     viewModel.setSelectedEngine(VpnEngineType.PERSONAL_WORKER)
@@ -641,9 +701,16 @@ private fun CyberMuxAppShell(
                             SettingsScreen(
                                 preferences = preferences,
                                 appVersionName = BuildConfig.VERSION_NAME,
+                                distributionChannel = viewModel.distributionChannel,
                                 singBoxProfileCount = singBoxProfiles.size,
                                 wireGuardProfileCount = wireGuardProfiles.size,
+                                psiphonSponsorConfigured = preferences.psiphonSponsorId.isNotBlank(),
+                                telegramProxyCount = telegramProxies.size,
                                 updateStatusMessage = updateStatus,
+                                updateAvailableTag = if (updateSnapshot.isUpdateAvailable) {
+                                    updateSnapshot.releaseTag.ifBlank { updateSnapshot.availableVersionName }
+                                } else null,
+                                updateReadyToInstall = updateSnapshot.phase == com.cybermux.core.model.UpdateInstallPhase.READY_TO_INSTALL,
                                 isCheckingUpdates = checkingUpdates,
                                 settingsFeedback = settingsFeedback,
                                 onOpenDrawer = { openDrawer() },
@@ -667,6 +734,8 @@ private fun CyberMuxAppShell(
                                 onOpenSingBoxImporter = { navigateSubpage(CyberRoutes.SINGBOX) },
                                 onOpenWarpWgSettings = { navigateSubpage(CyberRoutes.WARP_WG) },
                                 onOpenTorSettings = { navigateSubpage(CyberRoutes.TOR) },
+                                onOpenPsiphonSettings = { navigateSubpage(CyberRoutes.PSIPHON) },
+                                onOpenTelegramProxyCenter = { navigateSubpage(CyberRoutes.TELEGRAM) },
                                 onOpenCleanIpScanner = { navigateSubpage(CyberRoutes.CLEAN_IP) },
                                 onOpenDiagnostics = { navigateSubpage(CyberRoutes.AI) },
                                 onOpenCloudflareManager = { navigateSubpage(CyberRoutes.CLOUDFLARE) },
@@ -676,7 +745,8 @@ private fun CyberMuxAppShell(
                                 onClearConnectionMemory = { viewModel.clearConnectionMemory() },
                                 onResetPreferences = { viewModel.resetPreferences() },
                                 onClearVaultSecrets = { viewModel.clearEncryptedVault() },
-                                onCheckForUpdates = { viewModel.checkForUpdates() }
+                                onCheckForUpdates = { viewModel.checkForUpdates(userInitiated = true) },
+                                onOpenUpdateDialog = { viewModel.openUpdateDialog() }
                             )
                         }
 
@@ -817,6 +887,9 @@ private fun CyberMuxAppShell(
                                 selectedEndpoint = preferences.selectedEndpointAddress,
                                 wireGuardProfiles = wireGuardProfiles,
                                 feedback = profileFeedback,
+                                diagnosticsReport = warpDiagnostics,
+                                isRunningDiagnostics = isRunningWarpDiagnostics,
+                                onRunDiagnostics = { viewModel.runWarpDiagnostics() },
                                 onSelectMtu = { viewModel.setMtu(it) },
                                 onResetWarpIdentity = { viewModel.resetWarpIdentity() },
                                 onOpenCleanIpScanner = { navigateSubpage(CyberRoutes.CLEAN_IP) },
@@ -967,10 +1040,17 @@ private fun CyberMuxAppShell(
                             )
                         }
 
-                        // SUBPAGE: ABOUT CYBERMUX
+                        // SUBPAGE: ABOUT CYBERMUX (includes About > Updates)
                         composable(CyberRoutes.ABOUT) {
                             AboutScreen(
                                 appVersionName = BuildConfig.VERSION_NAME,
+                                updateSnapshot = updateSnapshot,
+                                onCheckForUpdates = { viewModel.checkForUpdates(userInitiated = true) },
+                                onStartPrimaryUpdateAction = onStartPrimaryUpdateAction,
+                                onCompleteFlexibleUpdate = { viewModel.completeFlexibleUpdate() },
+                                onOpenOfficialChannelPage = onOpenOfficialChannelPage,
+                                onOpenUnknownSourcesSettings = onOpenUnknownSourcesSettings,
+                                onCancelUpdateDownload = { viewModel.cancelActiveUpdateDownload() },
                                 onOpenYouTubeSubscribe = { onOpenUrl(MainActivity.YOUTUBE_SUBSCRIBE_URL) },
                                 onOpenYouTubeChannel = { onOpenUrl(MainActivity.YOUTUBE_CHANNEL_URL) },
                                 onOpenTelegramChannel = { onOpenUrl(MainActivity.TELEGRAM_CHANNEL_URL) },

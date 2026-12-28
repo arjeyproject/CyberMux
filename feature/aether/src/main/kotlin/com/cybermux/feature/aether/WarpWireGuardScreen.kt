@@ -25,6 +25,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -37,15 +38,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cybermux.core.designsystem.CyberIcons
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
+import com.cybermux.core.designsystem.StatusPill
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.LocalCyberStrings
 import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.ProxyProtocol
+import com.cybermux.core.model.WarpDiagnosticStatus
+import com.cybermux.core.model.WarpDiagnosticsReport
 
 /**
  * Dedicated Settings > VPN Engines > WARP & WireGuard page.
@@ -58,6 +64,9 @@ fun WarpWireGuardScreen(
     selectedEndpoint: String,
     wireGuardProfiles: List<ProxyProfile>,
     feedback: String?,
+    diagnosticsReport: WarpDiagnosticsReport? = null,
+    isRunningDiagnostics: Boolean = false,
+    onRunDiagnostics: () -> Unit = {},
     onSelectMtu: (Int) -> Unit,
     onResetWarpIdentity: () -> Unit,
     onOpenCleanIpScanner: () -> Unit,
@@ -182,6 +191,75 @@ fun WarpWireGuardScreen(
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(strings.warpResetKeysBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+
+        // WARP & WireGuard Live Diagnostics Card
+        item(key = "warp_diagnostics") {
+            val statusColor = when (diagnosticsReport?.overallStatus) {
+                WarpDiagnosticStatus.HEALTHY -> cyber.connected
+                WarpDiagnosticStatus.DEGRADED -> cyber.connecting
+                WarpDiagnosticStatus.BLOCKED, WarpDiagnosticStatus.OFFLINE -> cyber.error
+                else -> cyber.accentPrimary
+            }
+            GlassCard(accentBorder = if (diagnosticsReport != null) statusColor.copy(alpha = 0.5f) else null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "WARP & WireGuard Diagnostics",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    diagnosticsReport?.let { rep ->
+                        StatusPill(text = rep.overallStatus.name, color = statusColor)
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Verifies cached WARP identity, real Noise_IKpsk2 handshake response, Cloudflare edge trace (warp=), and DoH reachability.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                if (isRunningDiagnostics) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                Button(
+                    onClick = onRunDiagnostics,
+                    enabled = !isRunningDiagnostics,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("warp_run_diagnostics_btn"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(CyberIcons.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isRunningDiagnostics) strings.pingTestingLabel else "Run WARP Diagnostics")
+                }
+                diagnosticsReport?.let { rep ->
+                    Spacer(modifier = Modifier.height(10.dp))
+                    rep.summaryLines().forEach { line ->
+                        Text(
+                            text = AppLocaleManager.ltrIsolate(line),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    if (rep.notes.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        rep.notes.forEach { note ->
+                            Text(
+                                text = "• $note",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cyber.connecting
+                            )
+                        }
                     }
                 }
             }

@@ -9,16 +9,59 @@ android {
     namespace = "com.cybermux.app"
     compileSdk = 36
 
-    val baseVersionCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20100
-    val resolvedVersionName = System.getenv("CYBERMUX_VERSION_NAME") ?: "2.1.0"
+    val baseVersionCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20400
+    val resolvedVersionName = System.getenv("CYBERMUX_VERSION_NAME") ?: "2.4.0"
+
+    // Compile-time distribution channel selection: "play" (default for debug) or "direct".
+    // Pass -PcybermuxChannel=play|direct or CYBERMUX_DISTRIBUTION_CHANNEL=play|direct.
+    val explicitChannel = providers.gradleProperty("cybermuxChannel").orNull
+        ?: System.getenv("CYBERMUX_DISTRIBUTION_CHANNEL")
+    val isReleaseTaskRequested = gradle.startParameter.taskNames.any { task ->
+        task.contains("Release", ignoreCase = true)
+    }
+    if (isReleaseTaskRequested && explicitChannel.isNullOrBlank()) {
+        throw GradleException(
+            "Explicit distribution channel is required for release builds. " +
+                "Pass -PcybermuxChannel=play (Google Play AAB/APK) or -PcybermuxChannel=direct (GitHub Direct APK)."
+        )
+    }
+    val rawDistributionChannel = (explicitChannel ?: "play").trim().lowercase()
+    require(rawDistributionChannel == "play" || rawDistributionChannel == "direct") {
+        "Invalid cybermuxChannel '$rawDistributionChannel'. Expected 'play' or 'direct'."
+    }
+    val isPlayChannel = rawDistributionChannel == "play"
+    val isDirectChannel = rawDistributionChannel == "direct"
+    val distributionChannelConst = if (isDirectChannel) "DIRECT" else "PLAY"
+
+    // Independently pinned signing certificate SHA-256 for Direct APK verification (supplied at CI build time).
+    val trustedDirectCertSha256 = (
+        providers.gradleProperty("cybermuxDirectCertSha256").orNull
+            ?: System.getenv("CYBERMUX_DIRECT_CERT_SHA256")
+            ?: ""
+        ).trim().replace(":", "").lowercase().filter { it in '0'..'9' || it in 'a'..'f' }
 
     defaultConfig {
-        applicationId = "com.cybermux.vpn"
+        applicationId = if (isDirectChannel) "com.cybermux.vpn.direct" else "com.cybermux.vpn"
         minSdk = 29
         targetSdk = 35
         versionCode = baseVersionCode
         versionName = resolvedVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "DISTRIBUTION_CHANNEL", "\"$distributionChannelConst\"")
+        buildConfigField(
+            "String",
+            "PLAY_STORE_URL",
+            "\"https://play.google.com/store/apps/details?id=com.cybermux.vpn\""
+        )
+        buildConfigField("String", "TRUSTED_DIRECT_CERT_SHA256", "\"$trustedDirectCertSha256\"")
+    }
+
+    sourceSets {
+        getByName("main") {
+            // Strict compile-time channel isolation: Play builds never compile Direct updater code;
+            // Direct builds never compile Play Core In-App Updates code.
+            java.srcDir(if (isPlayChannel) "src/play/kotlin" else "src/direct/kotlin")
+        }
     }
 
     androidResources {
@@ -55,9 +98,13 @@ android {
         }
     }
 
+    val isBundleTaskRequested = gradle.startParameter.taskNames.any { task ->
+        task.contains("bundle", ignoreCase = true)
+    }
     splits {
         abi {
-            isEnable = true
+            // Google Play splits ABIs natively from the AAB; AGP 8.13 requires disabling APK splits for bundle tasks.
+            isEnable = !isBundleTaskRequested
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64")
             isUniversalApk = true
@@ -131,7 +178,7 @@ val abiVersionOffsets = mapOf(
 
 androidComponents {
     onVariants { variant ->
-        val baseCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20100
+        val baseCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20400
         variant.outputs.forEach { output ->
             val abiFilter = output.filters.find {
                 it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
@@ -182,6 +229,17 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+
+    // Google Play Core In-App Updates is included strictly in Google Play builds only.
+    val depChannel = (
+        providers.gradleProperty("cybermuxChannel").orNull
+            ?: System.getenv("CYBERMUX_DISTRIBUTION_CHANNEL")
+            ?: "play"
+        ).trim().lowercase()
+    if (depChannel == "play") {
+        implementation(libs.play.app.update)
+        implementation(libs.play.app.update.ktx)
+    }
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

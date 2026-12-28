@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,10 +36,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,15 +50,20 @@ import com.cybermux.core.designsystem.CyberIcons
 import com.cybermux.core.designsystem.GlassCard
 import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.StatusPill
+import com.cybermux.core.localization.AppLocaleManager
+import com.cybermux.core.localization.CyberStrings
 import com.cybermux.core.localization.LocalCyberStrings
 import com.cybermux.core.model.TelegramProxyEndpoint
 import com.cybermux.core.model.TelegramProxyKind
+import java.text.DateFormat
+import java.util.Date
+
+private enum class TelegramFilterTab { ALL, MTPROTO, WEB }
 
 /**
  * Telegram Proxy Center — full management UI over the on-device `telegram_proxies` Room table.
- * Import (paste) tg://proxy / https://t.me/proxy MTProto links and Telegram Web proxy URLs,
- * probe real reachability, pin favorites, prune dead entries, and hand the canonical share
- * link to the official Telegram app. Secrets never leave the device.
+ * Supports MTProto (`tg://proxy`, `https://t.me/proxy`) and Telegram Web proxy URLs, live probing,
+ * Best Available ranking, favorites, pruning, and safe coexistence guidance alongside device VPNs.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -77,6 +86,27 @@ fun TelegramProxyCenterScreen(
     val cyber = LocalCyberColors.current
     val clipboard = LocalClipboardManager.current
     var importText by remember { mutableStateOf("") }
+    var selectedTab by rememberSaveable { mutableStateOf(TelegramFilterTab.ALL) }
+
+    val filteredProxies = remember(proxies, selectedTab) {
+        val base = when (selectedTab) {
+            TelegramFilterTab.ALL -> proxies
+            TelegramFilterTab.MTPROTO -> proxies.filter { it.kind == TelegramProxyKind.MTPROTO }
+            TelegramFilterTab.WEB -> proxies.filter { it.kind == TelegramProxyKind.WEB }
+        }
+        base.sortedWith(
+            compareByDescending<TelegramProxyEndpoint> { it.isFavorite }
+                .thenByDescending { it.verifiedReachable }
+                .thenBy { it.latencyMs ?: Int.MAX_VALUE }
+        )
+    }
+
+    val bestAvailableId = remember(filteredProxies) {
+        filteredProxies
+            .filter { it.verifiedReachable }
+            .minByOrNull { it.latencyMs ?: Int.MAX_VALUE }
+            ?.id
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -88,7 +118,7 @@ fun TelegramProxyCenterScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(onClick = onBack, modifier = Modifier.testTag("telegram_back_btn")) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.closeAction)
                 }
                 Column {
@@ -102,18 +132,25 @@ fun TelegramProxyCenterScreen(
             }
         }
 
-        item(key = "security_warning") {
+        item(key = "security_and_coexistence") {
             GlassCard(accentBorder = cyber.connecting.copy(alpha = 0.45f)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.Top
                 ) {
                     Icon(Icons.Rounded.Warning, contentDescription = null, tint = cyber.connecting, modifier = Modifier.size(20.dp))
-                    Text(
-                        text = strings.telegramSecurityWarning,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = strings.telegramSecurityWarning,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = strings.telegramCoexistenceNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cyber.accentPrimary
+                        )
+                    }
                 }
             }
         }
@@ -125,10 +162,19 @@ fun TelegramProxyCenterScreen(
                 OutlinedTextField(
                     value = importText,
                     onValueChange = { importText = it },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("telegram_import_input"),
                     minLines = 3,
                     maxLines = 6,
-                    placeholder = { Text(strings.telegramImportHint, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis) },
+                    placeholder = {
+                        Text(
+                            strings.telegramImportHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
                     shape = RoundedCornerShape(12.dp)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -140,7 +186,10 @@ fun TelegramProxyCenterScreen(
                         }
                     },
                     enabled = importText.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("telegram_import_btn"),
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Icon(CyberIcons.TelegramPlane, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -158,7 +207,7 @@ fun TelegramProxyCenterScreen(
             }
         }
 
-        item(key = "actions_card") {
+        item(key = "actions_and_tabs") {
             GlassCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -166,12 +215,39 @@ fun TelegramProxyCenterScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = AppLocaleCompat.countSummary(proxies.count { it.verifiedReachable }, proxies.size, strings),
+                        text = AppLocaleCompat.countSummary(
+                            proxies.count { it.verifiedReachable },
+                            proxies.size,
+                            strings
+                        ),
                         style = MaterialTheme.typography.titleSmall
                     )
                     if (isProbing) {
                         StatusPill(text = strings.pingTestingLabel, color = cyber.connecting)
                     }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val mtprotoCount = proxies.count { it.kind == TelegramProxyKind.MTPROTO }
+                    val webCount = proxies.count { it.kind == TelegramProxyKind.WEB }
+                    FilterChip(
+                        selected = selectedTab == TelegramFilterTab.ALL,
+                        onClick = { selectedTab = TelegramFilterTab.ALL },
+                        label = { Text("${strings.profilesFilterAll} (${proxies.size})") }
+                    )
+                    FilterChip(
+                        selected = selectedTab == TelegramFilterTab.MTPROTO,
+                        onClick = { selectedTab = TelegramFilterTab.MTPROTO },
+                        label = { Text("${strings.telegramKindMtproto} ($mtprotoCount)") }
+                    )
+                    FilterChip(
+                        selected = selectedTab == TelegramFilterTab.WEB,
+                        onClick = { selectedTab = TelegramFilterTab.WEB },
+                        label = { Text("${strings.telegramKindWeb} ($webCount)") }
+                    )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -181,7 +257,10 @@ fun TelegramProxyCenterScreen(
                     OutlinedButton(
                         onClick = onProbeAll,
                         enabled = proxies.isNotEmpty() && !isProbing,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("telegram_probe_all_btn"),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -191,7 +270,10 @@ fun TelegramProxyCenterScreen(
                     OutlinedButton(
                         onClick = onPruneDead,
                         enabled = proxies.isNotEmpty(),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("telegram_prune_btn"),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(17.dp))
@@ -202,7 +284,7 @@ fun TelegramProxyCenterScreen(
             }
         }
 
-        if (proxies.isEmpty()) {
+        if (filteredProxies.isEmpty()) {
             item(key = "empty_state") {
                 GlassCard {
                     Text(
@@ -213,9 +295,10 @@ fun TelegramProxyCenterScreen(
                 }
             }
         } else {
-            items(proxies, key = { it.id }) { proxy ->
+            items(filteredProxies, key = { it.id }) { proxy ->
                 ProxyCard(
                     proxy = proxy,
+                    isBestAvailable = proxy.id == bestAvailableId,
                     onProbeSingle = onProbeSingle,
                     onToggleFavorite = onToggleFavorite,
                     onDelete = onDelete,
@@ -233,6 +316,7 @@ fun TelegramProxyCenterScreen(
 @Composable
 private fun ProxyCard(
     proxy: TelegramProxyEndpoint,
+    isBestAvailable: Boolean,
     onProbeSingle: (TelegramProxyEndpoint) -> Unit,
     onToggleFavorite: (TelegramProxyEndpoint) -> Unit,
     onDelete: (TelegramProxyEndpoint) -> Unit,
@@ -254,17 +338,17 @@ private fun ProxyCard(
         else -> cyber.accentPrimary
     }
 
-    GlassCard(accentBorder = accent.copy(alpha = 0.45f)) {
+    GlassCard(accentBorder = accent.copy(alpha = if (isBestAvailable) 0.70f else 0.45f)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { onToggleFavorite(proxy) }, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = { onToggleFavorite(proxy) }) {
                 Icon(
                     imageVector = if (proxy.isFavorite) Icons.Rounded.Star else CyberIcons.StarOutline,
-                    contentDescription = null,
+                    contentDescription = "Favorite",
                     tint = if (proxy.isFavorite) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -281,7 +365,12 @@ private fun ProxyCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            StatusPill(text = kindLabel, color = accent)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (isBestAvailable) {
+                    StatusPill(text = strings.telegramBestAvailableBadge, color = cyber.connected)
+                }
+                StatusPill(text = kindLabel, color = accent)
+            }
         }
         Spacer(modifier = Modifier.height(6.dp))
         Row(
@@ -289,14 +378,26 @@ private fun ProxyCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = com.cybermux.core.localization.AppLocaleManager.ltrIsolate("${proxy.server}:${proxy.port}"),
-                style = MaterialTheme.typography.bodySmall,
-                color = cyber.accentPrimary
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = AppLocaleManager.ltrIsolate("${proxy.server}:${proxy.port}"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cyber.accentPrimary
+                )
+                if (proxy.lastCheckedEpochMs > 0L) {
+                    val formattedTime = remember(proxy.lastCheckedEpochMs) {
+                        DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(proxy.lastCheckedEpochMs))
+                    }
+                    Text(
+                        text = AppLocaleManager.ltrIsolate(formattedTime),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             when {
                 proxy.verifiedReachable -> StatusPill(
-                    text = proxy.latencyMs?.let { com.cybermux.core.localization.AppLocaleManager.ltrIsolate("${strings.badgeVerified} • ${it}ms") }
+                    text = proxy.latencyMs?.let { AppLocaleManager.ltrIsolate("${strings.badgeVerified} • ${it}ms") }
                         ?: strings.badgeVerified,
                     color = cyber.connected
                 )
@@ -307,7 +408,7 @@ private fun ProxyCard(
         proxy.lastError?.let { err ->
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = com.cybermux.core.localization.AppLocaleManager.ltrIsolate(err.take(120)),
+                text = AppLocaleManager.ltrIsolate(err.take(120)),
                 style = MaterialTheme.typography.labelSmall,
                 color = cyber.error,
                 maxLines = 1,
@@ -350,8 +451,8 @@ private fun ProxyCard(
 
 /** Small formatting helper kept package-private so the screen stays declarative. */
 object AppLocaleCompat {
-    fun countSummary(verified: Int, total: Int, strings: com.cybermux.core.localization.CyberStrings): String =
-        com.cybermux.core.localization.AppLocaleManager.ltrIsolate(
+    fun countSummary(verified: Int, total: Int, strings: CyberStrings): String =
+        AppLocaleManager.ltrIsolate(
             if (total == 0) "0 / 0 ${strings.badgeVerified}" else "$verified / $total ${strings.badgeVerified}"
         )
 }

@@ -1,6 +1,9 @@
 package com.cybermux.app
 
 import android.app.Application
+import android.content.Context
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.IntentSenderRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cybermux.core.database.toDomain
@@ -16,8 +19,11 @@ import com.cybermux.core.model.AiServiceTarget
 import com.cybermux.core.model.AppLanguage
 import com.cybermux.core.model.AppPreferences
 import com.cybermux.core.model.AppThemeMode
+import com.cybermux.core.model.ChannelUpdateSnapshot
 import com.cybermux.core.model.CloudflareWorkerSummary
 import com.cybermux.core.model.ConnectionMemoryRecord
+import com.cybermux.core.model.ConnectionMode
+import com.cybermux.core.model.DistributionChannel
 import com.cybermux.core.model.DnsPreset
 import com.cybermux.core.model.EndpointScanMode
 import com.cybermux.core.model.EndpointStatus
@@ -40,6 +46,7 @@ import com.cybermux.core.model.TelegramProxyEndpoint
 import com.cybermux.core.model.TorStatus
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
+import com.cybermux.core.model.WarpDiagnosticsReport
 import com.cybermux.core.model.WorkerDeploymentRecord
 import com.cybermux.core.model.WorkerTemplateKind
 import com.cybermux.core.network.AdminApiResult
@@ -111,6 +118,10 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
                 activeWorkerUrl = prefs.connectedWorkerUrl,
                 activePersonalWorkerId = prefs.activePersonalWorkerId
             )
+            if (!autoUpdateChecked) {
+                autoUpdateChecked = true
+                checkForUpdates(userInitiated = false)
+            }
         }
         .stateIn(
             scope = viewModelScope,
@@ -237,13 +248,28 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     private val _isCheckingUpdates = MutableStateFlow(false)
     val isCheckingUpdates: StateFlow<Boolean> = _isCheckingUpdates.asStateFlow()
 
+    val distributionChannel: DistributionChannel = c.updateController.channel
+    val channelUpdateSnapshot: StateFlow<ChannelUpdateSnapshot> = c.updateController.snapshot
+
+    private val _showUpdateDialog = MutableStateFlow(false)
+    val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
+
+    private val _warpDiagnostics = MutableStateFlow<WarpDiagnosticsReport?>(null)
+    val warpDiagnostics: StateFlow<WarpDiagnosticsReport?> = _warpDiagnostics.asStateFlow()
+
+    private val _isRunningWarpDiagnostics = MutableStateFlow(false)
+    val isRunningWarpDiagnostics: StateFlow<Boolean> = _isRunningWarpDiagnostics.asStateFlow()
+
     private var scanJob: Job? = null
+    private var updateActionJob: Job? = null
     private var torProxyJob: Job? = null
     private var pingJob: Job? = null
     private var diagJob: Job? = null
+    private var warpDiagJob: Job? = null
     private var discoveryJob: Job? = null
     private var proxyVerifyJob: Job? = null
     private var telegramProbeJob: Job? = null
+    private var autoUpdateChecked: Boolean = false
 
     /** Pending VPN request held briefly while awaiting Android VpnService.prepare() consent. */
     var pendingVpnRequest: VpnStartRequest? = null
@@ -556,7 +582,8 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
             networkTransport = env.transportKey,
             ispDisplay = ispDisplay,
             rememberWinner = prefs.smartConnectRememberWinners,
-            forceRediscover = forceRediscover
+            forceRediscover = forceRediscover,
+            proxyOnly = prefs.connectionMode == ConnectionMode.PROXY_ONLY
         )
     }
 
@@ -570,6 +597,35 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         torProxyJob = null
         c.torRunner.stop()
         CyberMuxVpnService.stop(app)
+    }
+
+    fun stopTunnelOrScan() {
+        if (_scanProgress.value.isScanning) {
+            stopEndpointScan()
+        }
+        disconnectVpn()
+    }
+
+    fun clearEngineLogs() {
+        CyberMuxVpnRuntime.stateMachine.clearLogs()
+    }
+
+    fun runWarpDiagnostics() {
+        warpDiagJob?.cancel()
+        warpDiagJob = viewModelScope.launch {
+            _isRunningWarpDiagnostics.value = true
+            val endpoint = preferences.value.selectedEndpointAddress
+                .ifBlank { recommendedForIsp.value.firstOrNull { it.protocol != "CF-Edge-TLS" }?.address.orEmpty() }
+                .ifBlank { "engage.cloudflareclient.com:2408" }
+            val tunnelActive = tunnelState.value is TunnelState.Connected
+            val report = c.warpDiagnosticsRunner.run(
+                endpointAddress = endpoint,
+                tunnelActive = tunnelActive,
+                onLog = { line -> CyberMuxVpnRuntime.stateMachine.appendLog(line) }
+            )
+            _warpDiagnostics.value = report
+            _isRunningWarpDiagnostics.value = false
+        }
     }
 
     // ------------------------------------------------------------------ Multi-Factor Clean IP Scanner
@@ -1626,6 +1682,7 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
     fun setPrivacyMinimalLogs(enabled: Boolean) = viewModelScope.launch { c.preferences.setPrivacyMinimalLogs(enabled) }
     fun dismissOnboarding() = viewModelScope.launch { c.preferences.setOnboardingDismissed(true) }
     fun setSelectedEngine(engine: VpnEngineType) = viewModelScope.launch { c.preferences.setSelectedEngine(engine) }
+    fun setConnectionMode(mode: ConnectionMode) = viewModelScope.launch { c.preferences.setConnectionMode(mode) }
     fun setSelectedAetherMode(mode: AetherProtocolMode) = viewModelScope.launch { c.preferences.setSelectedAetherMode(mode) }
     fun setAetherScanMode(mode: AetherScanMode) = viewModelScope.launch { c.preferences.setAetherScanMode(mode) }
     fun setAetherOpener(opener: AetherOpenerMode) = viewModelScope.launch { c.preferences.setAetherOpener(opener) }
@@ -1674,40 +1731,100 @@ class CyberMuxViewModel(application: Application) : AndroidViewModel(application
         _settingsFeedback.value = "Encrypted vault wiped (Cloudflare tokens, Worker UUIDs, WARP keys, Admin session)."
     }
 
-    fun checkForUpdates() {
+    fun openUpdateDialog() {
+        val snap = channelUpdateSnapshot.value
+        if (snap.isUpdateAvailable || snap.phase == com.cybermux.core.model.UpdateInstallPhase.READY_TO_INSTALL) {
+            _showUpdateDialog.value = true
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _showUpdateDialog.value = false
+    }
+
+    fun remindMeLaterForUpdate() {
+        val tag = channelUpdateSnapshot.value.releaseTag
+        _showUpdateDialog.value = false
+        if (tag.isNotBlank()) {
+            val snoozeUntil = System.currentTimeMillis() + 24L * 60L * 60L * 1000L
+            viewModelScope.launch {
+                c.preferences.snoozeUpdateRelease(tag = tag, untilEpochMs = snoozeUntil)
+            }
+        }
+    }
+
+    fun checkForUpdates(userInitiated: Boolean = true) {
         viewModelScope.launch {
             _isCheckingUpdates.value = true
-            _updateStatus.value = "Checking latest CyberMux release…"
-            val status = withContext(Dispatchers.IO) {
-                runCatching {
-                    val req = Request.Builder()
-                        .url("https://api.github.com/repos/arjeyproject/CyberMux/releases/latest")
-                        .header("Accept", "application/vnd.github+json")
-                        .header("User-Agent", "CyberMux/${BuildConfig.VERSION_NAME}")
-                        .get()
-                        .build()
-                    c.httpClient.newCall(req).execute().use { resp ->
-                        when (resp.code) {
-                            200 -> {
-                                val body = resp.body?.string().orEmpty()
-                                val tag = CyberHttpFactory.json.parseToJsonElement(body).jsonObject["tag_name"]
-                                    ?.jsonPrimitive?.contentOrNull.orEmpty()
-                                if (tag.isNotBlank() && tag.removePrefix("v") != BuildConfig.VERSION_NAME) {
-                                    "Update available: $tag (installed: v${BuildConfig.VERSION_NAME})"
-                                } else {
-                                    "You are running the latest version (v${BuildConfig.VERSION_NAME})."
-                                }
-                            }
-                            404 -> "Installed v${BuildConfig.VERSION_NAME}. Follow @Cyber_Mux on Telegram or @CyberMux on YouTube for release updates."
-                            else -> "Update check unavailable (HTTP ${resp.code})."
-                        }
-                    }
-                }.getOrElse {
-                    "Update check failed — check internet connection."
+            c.updateController.checkForUpdates(userInitiated = userInitiated)
+            val snap = channelUpdateSnapshot.value
+            _updateStatus.value = when {
+                snap.isUpdateAvailable -> snap.statusMessage
+                !snap.errorMessage.isNullOrBlank() -> if (userInitiated) snap.errorMessage else _updateStatus.value
+                else -> snap.statusMessage
+            }
+
+            if (snap.isUpdateAvailable || snap.phase == com.cybermux.core.model.UpdateInstallPhase.READY_TO_INSTALL) {
+                val prefs = preferences.value
+                val now = System.currentTimeMillis()
+                val isSnoozed = !userInitiated &&
+                    snap.releaseTag.isNotBlank() &&
+                    prefs.snoozedReleaseTag == snap.releaseTag &&
+                    prefs.updateSnoozedUntilEpochMs > now
+                val isConnecting = tunnelState.value is TunnelState.Connecting ||
+                    tunnelState.value is TunnelState.Reconnecting
+                if (userInitiated || (!isSnoozed && !isConnecting)) {
+                    _showUpdateDialog.value = true
                 }
             }
-            _updateStatus.value = status
             _isCheckingUpdates.value = false
         }
+    }
+
+    fun startPrimaryUpdateAction(
+        context: Context,
+        playLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
+    ) {
+        updateActionJob?.cancel()
+        updateActionJob = viewModelScope.launch {
+            c.updateController.startPrimaryUpdateAction(context, playLauncher)
+            val snap = channelUpdateSnapshot.value
+            _updateStatus.value = snap.errorMessage ?: snap.statusMessage
+        }
+    }
+
+    fun completeFlexibleUpdate() {
+        c.updateController.completeFlexibleUpdate()
+    }
+
+    fun onPlayUpdateActivityResult(resultCode: Int) {
+        c.updateController.onPlayUpdateActivityResult(resultCode)
+        val snap = channelUpdateSnapshot.value
+        _updateStatus.value = snap.errorMessage ?: snap.statusMessage
+    }
+
+    fun onHostResume(playLauncher: ActivityResultLauncher<IntentSenderRequest>?) {
+        viewModelScope.launch {
+            c.updateController.onHostResume(playLauncher)
+        }
+    }
+
+    fun openOfficialChannelPage(context: Context) {
+        c.updateController.openOfficialChannelPage(context)
+    }
+
+    fun openUnknownSourcesSettings(context: Context) {
+        c.updateController.openUnknownSourcesSettings(context)
+    }
+
+    fun cancelActiveUpdateDownload() {
+        updateActionJob?.cancel()
+        updateActionJob = null
+        c.updateController.cancelActiveDownload()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        c.updateController.dispose()
     }
 }

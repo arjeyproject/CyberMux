@@ -13,6 +13,12 @@ enum class VpnEngineType {
     PSIPHON
 }
 
+@Serializable
+enum class ConnectionMode {
+    VPN,
+    PROXY_ONLY
+}
+
 /**
  * Verified transport modes compiled into official CluvexStudio/Aether v2.5.0 (aether/src/cli.rs).
  * Every enum value maps 1:1 to real upstream CLI flags.
@@ -259,3 +265,46 @@ data class ProxyProfile(
     val lastLatencyMs: Int? = null,
     val isFavorite: Boolean = false
 )
+
+@Serializable
+enum class WarpDiagnosticStatus { HEALTHY, DEGRADED, BLOCKED, OFFLINE, UNKNOWN }
+
+@Serializable
+data class WarpDiagnosticsReport(
+    val generatedAtEpochMs: Long,
+    val hasRegisteredIdentity: Boolean = false,
+    val identitySource: String = "",
+    val identityAgeDays: Int? = null,
+    val registeredIpv4Present: Boolean = false,
+    val clientIdPresent: Boolean = false,
+    val probedEndpoint: String = "",
+    val handshakeOk: Boolean = false,
+    val handshakeLatencyMs: Int? = null,
+    val handshakeDetail: String = "",
+    val traceLatencyMs: Int? = null,
+    val traceWarpState: String = "unknown",
+    val traceExitIp: String = "",
+    val traceColo: String = "",
+    val traceCountry: String = "",
+    val dohLatencyMs: Int? = null,
+    val dohOk: Boolean = false,
+    val directInternetReachable: Boolean = false,
+    val tunnelActiveWhileChecked: Boolean = false,
+    val overallStatus: WarpDiagnosticStatus = WarpDiagnosticStatus.UNKNOWN,
+    val notes: List<String> = emptyList()
+) {
+    /** Human-readable, secret-free summary suitable for UI rendering. */
+    fun summaryLines(): List<String> = buildList {
+        add("Registration: " + if (hasRegisteredIdentity) "cached WARP identity present" else "no local WARP identity")
+        if (identityAgeDays != null) add("Identity age: ${identityAgeDays}d")
+        add(
+            "Handshake: " + if (handshakeOk) "OK (${handshakeLatencyMs ?: "?"}ms) $probedEndpoint" else "FAILED $probedEndpoint ${handshakeDetail.take(90)}"
+        )
+        add(
+            "Edge trace: $traceWarpState colo=${traceColo.ifBlank { "?" }} country=${traceCountry.ifBlank { "?" }} ${traceLatencyMs?.let { "${it}ms" } ?: ""}"
+        )
+        if (traceExitIp.isNotBlank()) add("Exit IP: $traceExitIp")
+        add("DNS (DoH): " + if (dohOk) "OK ${dohLatencyMs ?: "?"}ms" else "FAILED")
+        add("Overall: ${overallStatus.name}")
+    }
+}

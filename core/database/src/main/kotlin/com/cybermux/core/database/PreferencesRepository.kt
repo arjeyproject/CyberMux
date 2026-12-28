@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -15,6 +16,7 @@ import com.cybermux.core.model.AetherScanMode
 import com.cybermux.core.model.AppLanguage
 import com.cybermux.core.model.AppPreferences
 import com.cybermux.core.model.AppThemeMode
+import com.cybermux.core.model.ConnectionMode
 import com.cybermux.core.model.DnsPreset
 import com.cybermux.core.model.SplitTunnelMode
 import com.cybermux.core.model.VpnEngineType
@@ -63,6 +65,9 @@ class PreferencesRepository(private val context: Context) {
         val ADMIN_WORKER_URL = stringPreferencesKey("admin_worker_url")
         val CONNECTED_WORKER_NAME = stringPreferencesKey("connected_worker_name")
         val CONNECTED_WORKER_URL = stringPreferencesKey("connected_worker_url")
+        val CONNECTION_MODE = stringPreferencesKey("connection_mode")
+        val UPDATE_SNOOZED_UNTIL = longPreferencesKey("update_snoozed_until_epoch_ms")
+        val SNOOZED_RELEASE_TAG = stringPreferencesKey("snoozed_release_tag")
     }
 
     val preferences: Flow<AppPreferences> = context.cyberMuxDataStore.data.map { p ->
@@ -111,7 +116,11 @@ class PreferencesRepository(private val context: Context) {
             psiphonEgressRegion = p[Keys.PSIPHON_EGRESS_REGION] ?: "",
             adminWorkerUrl = p[Keys.ADMIN_WORKER_URL] ?: DEFAULT_ADMIN_WORKER_URL,
             connectedWorkerName = p[Keys.CONNECTED_WORKER_NAME] ?: "",
-            connectedWorkerUrl = p[Keys.CONNECTED_WORKER_URL] ?: ""
+            connectedWorkerUrl = p[Keys.CONNECTED_WORKER_URL] ?: "",
+            connectionMode = p[Keys.CONNECTION_MODE]?.let { runCatching { ConnectionMode.valueOf(it) }.getOrNull() }
+                ?: ConnectionMode.VPN,
+            updateSnoozedUntilEpochMs = p[Keys.UPDATE_SNOOZED_UNTIL] ?: 0L,
+            snoozedReleaseTag = p[Keys.SNOOZED_RELEASE_TAG] ?: ""
         )
     }
 
@@ -167,6 +176,17 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setConnectedWorker(name: String, url: String) = edit {
         it[Keys.CONNECTED_WORKER_NAME] = name.trim()
         it[Keys.CONNECTED_WORKER_URL] = url.trim()
+    }
+    suspend fun setConnectionMode(mode: ConnectionMode) = edit {
+        it[Keys.CONNECTION_MODE] = mode.name
+    }
+    suspend fun snoozeUpdateRelease(tag: String, untilEpochMs: Long) = edit {
+        it[Keys.SNOOZED_RELEASE_TAG] = tag.trim()
+        it[Keys.UPDATE_SNOOZED_UNTIL] = untilEpochMs
+    }
+    suspend fun clearUpdateSnooze() = edit {
+        it[Keys.SNOOZED_RELEASE_TAG] = ""
+        it[Keys.UPDATE_SNOOZED_UNTIL] = 0L
     }
 
     suspend fun resetToDefaults(keepOnboarding: Boolean = true) = edit { prefs ->

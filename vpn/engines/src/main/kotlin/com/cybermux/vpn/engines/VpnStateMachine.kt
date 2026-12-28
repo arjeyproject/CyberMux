@@ -6,9 +6,12 @@ import com.cybermux.core.model.TunnelHealth
 import com.cybermux.core.model.TunnelMetrics
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
+import com.cybermux.core.security.SecretRedactor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 
 /**
  * Pure-Kotlin, JVM-testable VPN state machine guaranteeing truthful connection reporting.
@@ -126,8 +129,16 @@ class VpnStateMachine {
     }
 
     fun appendLog(line: String, maxLines: Int = 120) {
+        val redacted = SecretRedactor.redact(line).trim()
+        if (redacted.isEmpty()) return
+        val formatted = if (TIMESTAMP_REGEX.containsMatchIn(redacted)) {
+            redacted
+        } else {
+            val stamp = LocalTime.now().format(TIME_FORMATTER)
+            "[$stamp] $redacted"
+        }
         val current = _logs.value
-        val next = (current + line).takeLast(maxLines)
+        val next = (current + formatted).takeLast(maxLines)
         _logs.value = next
     }
 
@@ -153,5 +164,8 @@ class VpnStateMachine {
 
         fun reconnectBackoffMs(attempt: Int): Long =
             (1_500L * (1L shl (attempt - 1).coerceIn(0, 4))).coerceAtMost(24_000L)
+
+        private val TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
+        private val TIMESTAMP_REGEX = Regex("^\\[\\d{2}:\\d{2}:\\d{2}\\]")
     }
 }

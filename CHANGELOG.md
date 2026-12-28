@@ -5,6 +5,24 @@ CyberMux follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.4.0] — 2026-12-28
+
+### خلاصه فارسی (نسخه ۲.۴.۰)
+نسخه **۲.۴.۰ سایبرماکس** بازطراحی کامل صفحه خانه، حالت پراکسی محلی، تشخیص زنده WARP، ارتقای مرکز پراکسی تلگرام و سیستم بررسی خودکار نسخه رسمی گیت‌هاب را ارائه می‌کند:
+- **بازطراحی کامل صفحه خانه:** نوار بالا با دکمه کشو، لوگو و دو دکمه دایره‌ای پروفایل و تنظیمات؛ گوی اتصال مرکزی با انیمیشن وضعیت؛ نمایشگر یکپارچه آمار زنده (پینگ، دانلود، آپلود، سرعت لینک واقعی شبکه)؛ ردیف دکمه‌های عملیات سریع (تست، توقف، اسکن جدید)؛ انتخابگر حالت **VPN / فقط پراکسی (Proxy Only)**؛ انتخابگر فشرده موتورها (**Aether | Psiphon | Tor** به همراه Smart Auto، WARP، Worker و sing-box) با کنترل‌های سریع؛ کارت پیکربندی انتخاب‌شده با قفل هنگام اتصال؛ و پنل فشرده گزارش فعالیت زنده با برچسب زمان و سانسور خودکار اسرار.
+- **حالت Proxy Only (پراکسی محلی SOCKS5):** اجرای موتورها به‌صورت پراکسی محلی `127.0.0.1` بدون ایجاد رابط TUN سراسری و بدون درخواست مجوز VPN سیستم، همراه با توضیح شفاف محدوده پراکسی.
+- **یکپارچه‌سازی عمیق‌تر Psiphon، تشخیص WARP و مرکز پراکسی تلگرام:** نمایش آی‌پی و کشور و اپراتور خروجی تأییدشده Psiphon و مشارکت در Smart Connect هنگام تنظیم Sponsor ID؛ اتصال ابزار تشخیص زنده WARP/WireGuard به صفحه تنظیمات WARP؛ افزودن تب‌های فیلتر MTProto/Web، نشان «بهترین» و زمان آخرین تست به مرکز پراکسی تلگرام؛ و افزودن دسترسی مستقیم Psiphon و مرکز پراکسی تلگرام در تنظیمات.
+- **بررسی خودکار به‌روزرسانی رسمی (سازگار با قوانین Google Play):** بررسی آخرین نسخه رسمی گیت‌هاب با مقایسه نسخه‌های معنایی (SemVer)، تطبیق خودکار ABI دستگاه (`arm64-v8a`، `armeabi-v7a`، `x86_64`، `universal`)، نمایش یادداشت انتشار، حجم APK، هش SHA-256 و گواهی نصب‌شده، دکمه «بعداً یادآوری کن» (۲۴ ساعت) و باز کردن مستقیم لینک رسمی گیت‌هاب در مرورگر بدون درخواست مجوز `REQUEST_INSTALL_PACKAGES`.
+
+### Added
+- **Redesigned Home Dashboard (`feature:home`):** Clean hierarchy with compact top header (drawer + brand + circular Profiles/Settings buttons), centered `AnimatedConnectOrb`, unified 4-metric Network Statistics card (Ping, Download, Upload, real `NetworkCapabilities` Link Speed with honest `N/A` fallback), 3-button action bar (`Test`, `Stop`, `New Scan`), `VPN` vs `Proxy Only` segmented selector, primary `Aether | Psiphon | Tor` + secondary engine selector with inline quick options, Selected Configuration card with lock indicator while connected, and real-time timestamped & redacted Connection Activity log panel.
+- **Proxy Only Mode (`ConnectionMode.PROXY_ONLY`):** Runs local SOCKS5 engines without establishing a device-wide Android TUN interface or triggering `VpnService.prepare()`, while honestly rejecting TUN-only WireGuard mode.
+- **WARP & WireGuard Live Diagnostics UI:** Wired `WarpDiagnosticsRunner` directly into `WarpWireGuardScreen` with real Noise handshake, `/cdn-cgi/trace`, and DoH latency checks.
+- **Psiphon & Telegram Proxy Center Polish:** Verified Psiphon exit IP/country/ISP resolution and Smart Connect participation (when Sponsor ID is configured); MTProto/Web filter tabs, Best Available badge, last-tested timestamp, and VPN coexistence note in Telegram Proxy Center; Settings entries for Psiphon and Telegram Proxy Center.
+- **Play-Compliant Automatic Update Checker (`AppUpdateChecker` + `AppUpdateDialog`):** Checks official GitHub Releases on launch and on demand, compares SemVer, matches device CPU ABI, shows release notes/size/SHA-256/local cert fingerprint, supports 24-hour "Remind Me Later" snooze, and opens the verified HTTPS release URL in the browser without `REQUEST_INSTALL_PACKAGES`.
+
+---
+
 ## [2.3.0] — 2026-12-28
 
 ### خلاصه فارسی (نسخه ۲.۳.۰)

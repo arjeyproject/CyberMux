@@ -181,6 +181,20 @@ class PsiphonEngineRunner(private val context: Context) {
 
     fun isAlive(): Boolean = started && tunnel != null
 
+    fun updateExitDetails(
+        exitIp: String?,
+        countryCode: String,
+        countryName: String,
+        isp: String
+    ) {
+        _status.value = _status.value.copy(
+            exitIp = exitIp?.takeIf { it.isNotBlank() },
+            exitCountryCode = countryCode.trim().uppercase(),
+            exitCountryName = countryName.trim(),
+            exitIsp = isp.trim()
+        )
+    }
+
     fun stop() {
         started = false
         val t = tunnel

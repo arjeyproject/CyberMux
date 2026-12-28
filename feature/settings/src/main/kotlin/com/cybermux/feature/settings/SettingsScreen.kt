@@ -52,6 +52,7 @@ import com.cybermux.core.localization.LocalCyberStrings
 import com.cybermux.core.model.AppLanguage
 import com.cybermux.core.model.AppPreferences
 import com.cybermux.core.model.AppThemeMode
+import com.cybermux.core.model.DistributionChannel
 import com.cybermux.core.model.DnsPreset
 import com.cybermux.core.model.SplitTunnelMode
 
@@ -60,9 +61,14 @@ import com.cybermux.core.model.SplitTunnelMode
 fun SettingsScreen(
     preferences: AppPreferences,
     appVersionName: String,
+    distributionChannel: DistributionChannel = DistributionChannel.PLAY,
     singBoxProfileCount: Int,
     wireGuardProfileCount: Int,
+    psiphonSponsorConfigured: Boolean = false,
+    telegramProxyCount: Int = 0,
     updateStatusMessage: String?,
+    updateAvailableTag: String? = null,
+    updateReadyToInstall: Boolean = false,
     isCheckingUpdates: Boolean,
     settingsFeedback: String?,
     onOpenDrawer: () -> Unit,
@@ -86,6 +92,8 @@ fun SettingsScreen(
     onOpenSingBoxImporter: () -> Unit,
     onOpenWarpWgSettings: () -> Unit,
     onOpenTorSettings: () -> Unit,
+    onOpenPsiphonSettings: () -> Unit = {},
+    onOpenTelegramProxyCenter: () -> Unit = {},
     onOpenCleanIpScanner: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenCloudflareManager: () -> Unit,
@@ -96,6 +104,7 @@ fun SettingsScreen(
     onResetPreferences: () -> Unit,
     onClearVaultSecrets: () -> Unit,
     onCheckForUpdates: () -> Unit,
+    onOpenUpdateDialog: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -336,6 +345,14 @@ fun SettingsScreen(
                     badge = if (preferences.torVpnMode) "VPN" else "SOCKS5",
                     onClick = onOpenTorSettings
                 )
+                HorizontalDivider(color = cyber.cardBorder)
+                SettingsNavRow(
+                    icon = CyberIcons.Shield,
+                    title = strings.psiphonTitle,
+                    subtitle = strings.psiphonSubtitle,
+                    badge = if (psiphonSponsorConfigured) strings.engineReadyBadge else strings.psiphonSponsorMissingBadge,
+                    onClick = onOpenPsiphonSettings
+                )
             }
         }
 
@@ -443,6 +460,14 @@ fun SettingsScreen(
                     badge = if (preferences.connectedWorkerUrl.isNotBlank()) "LIVE" else null,
                     onClick = onOpenCloudflareManager
                 )
+                HorizontalDivider(color = cyber.cardBorder)
+                SettingsNavRow(
+                    icon = CyberIcons.TelegramPlane,
+                    title = strings.telegramCenterTitle,
+                    subtitle = strings.telegramCenterSubtitle,
+                    badge = if (telegramProxyCount > 0) "$telegramProxyCount" else null,
+                    onClick = onOpenTelegramProxyCenter
+                )
                 HorizontalDivider(color = cyber.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
                 SettingToggleRow(
                     label = strings.settingsPrivacyLogs,
@@ -479,10 +504,11 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(strings.appName, style = MaterialTheme.typography.titleSmall)
+                        val channelName = if (distributionChannel.isPlay) strings.updateChannelPlay else strings.updateChannelDirect
                         Text(
-                            text = "${strings.settingsVersionTapHint}: ${AppLocaleManager.ltrIsolate("v$appVersionName")}",
+                            text = "${strings.settingsVersionTapHint}: ${AppLocaleManager.ltrIsolate("v$appVersionName")} • $channelName",
                             style = MaterialTheme.typography.labelSmall,
                             color = cyber.accentPrimary
                         )
@@ -504,8 +530,23 @@ fun SettingsScreen(
                     Text(
                         text = updateStatusMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (!updateAvailableTag.isNullOrBlank() || updateReadyToInstall) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                if (!updateAvailableTag.isNullOrBlank() || updateReadyToInstall) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = onOpenUpdateDialog,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        val actionLabel = when {
+                            updateReadyToInstall && distributionChannel.isPlay -> strings.updateRestartToInstallBtn
+                            distributionChannel.isPlay -> strings.updateViaPlayBtn
+                            else -> "${strings.updateNowBtn} (${updateAvailableTag.orEmpty()})"
+                        }
+                        Text(actionLabel)
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))

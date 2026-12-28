@@ -2,14 +2,12 @@ name: Android Release
 
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*.*.*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "SemVer tag to release (e.g. v2.2.0). Leave empty to use RELEASE_VERSION."
+        description: "SemVer tag to release (e.g. v2.4.0). Leave empty to use RELEASE_VERSION."
         required: false
         default: ""
 
@@ -148,18 +146,39 @@ jobs:
           chmod +x scripts/fetch-native-engines.sh
           ./scripts/fetch-native-engines.sh
 
-      - name: Run unit tests and Android Lint before release
-        run: ./gradlew test testDebugUnitTest lintDebug --stacktrace
+      - name: Run dual-channel unit tests and Android Lint before release
+        run: |
+          ./gradlew test testDebugUnitTest lintDebug -PcybermuxChannel=play --stacktrace
+          ./gradlew :app:testDebugUnitTest -PcybermuxChannel=direct --stacktrace
 
-      - name: Assemble signed Release APKs
+      - name: Extract Direct release certificate SHA-256 trust anchor
+        id: cert
         env:
+          KEYSTORE_PATH: ${{ format('{0}/cybermux-release.jks', runner.temp) }}
+          KEYSTORE_PASSWORD: ${{ secrets.CYBERMUX_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.CYBERMUX_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          CERT_SHA256="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" \
+            | awk '/SHA256:/ {print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$CERT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to extract valid 64-hex SHA-256 certificate fingerprint from Direct release keystore."
+            exit 1
+          fi
+          echo "sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
+          echo "Pinned Direct release certificate SHA-256: ${CERT_SHA256:0:12}..."
+
+      - name: Assemble signed Direct Release APKs (com.cybermux.vpn.direct)
+        env:
+          CYBERMUX_DISTRIBUTION_CHANNEL: direct
+          CYBERMUX_DIRECT_CERT_SHA256: ${{ steps.cert.outputs.sha256 }}
           CYBERMUX_VERSION_NAME: ${{ needs.gate.outputs.version }}
           CYBERMUX_VERSION_CODE: ${{ needs.gate.outputs.vcode }}
           CYBERMUX_KEYSTORE_PATH: ${{ format('{0}/cybermux-release.jks', runner.temp) }}
           CYBERMUX_KEYSTORE_PASSWORD: ${{ secrets.CYBERMUX_KEYSTORE_PASSWORD }}
           CYBERMUX_KEY_ALIAS: ${{ secrets.CYBERMUX_KEY_ALIAS }}
           CYBERMUX_KEY_PASSWORD: ${{ secrets.CYBERMUX_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --stacktrace
+        run: ./gradlew assembleRelease -PcybermuxChannel=direct --stacktrace
 
       - name: Verify signing (V1/V2/V3), zipalign & ABI completeness; collect artifacts
         run: |
@@ -178,12 +197,17 @@ jobs:
               exit 1
             fi
             echo "=== Verifying $base ==="
-            "$AAPT2" dump badging "$apk" | grep -E "^package:|^targetSdkVersion:|^native-code:|^locales:" || true
+            BADGING="$("$AAPT2" dump badging "$apk")"
+            echo "$BADGING" | grep -E "^package:|^targetSdkVersion:|^native-code:|^locales:" || true
+            if ! echo "$BADGING" | grep -q "package: name='com.cybermux.vpn.direct'"; then
+              echo "::error::Expected Direct package ID 'com.cybermux.vpn.direct' in $base!"
+              exit 1
+            fi
             "$ZIPALIGN" -c 4 "$apk"
             "$APKSIGNER" verify --verbose "$apk" | tail -n 6
             for abi in arm64-v8a armeabi-v7a x86_64 universal; do
               if [[ "$base" == *"$abi"* ]]; then
-                cp "$apk" "release-dist/CyberMux-${VER}-${abi}-release.apk"
+                cp "$apk" "release-dist/CyberMux-${VER}-direct-${abi}-release.apk"
                 SEEN["$abi"]=1
               fi
             done
@@ -251,12 +275,14 @@ jobs:
             cp "docs/RELEASE_NOTES_${TAG}.md" release-dist/RELEASE_NOTES.md
           else
             cat > release-dist/RELEASE_NOTES.md <<EOF
-          ## CyberMux $TAG
+          ## CyberMux $TAG (Direct APK Edition)
 
-          - **Signing status:** Signed with the repository release keystore and verified via \`apksigner\` & \`zipalign\`.
-          - **Recommended APK:** \`CyberMux-${VER}-arm64-v8a-release.apk\` (Android 10+ / API 29+).
+          - **Distribution channel:** Direct APK (\`com.cybermux.vpn.direct\`) — independent from the Google Play edition (\`com.cybermux.vpn\`).
+          - **Signing status:** Signed with the official CyberMux Direct release key and verified via \`apksigner\` & \`zipalign\`.
+          - **Recommended APK:** \`CyberMux-${VER}-direct-arm64-v8a-release.apk\` (Android 10+ / API 29+).
           - **Verification:** Verify SHA-256 digests against \`SHA256SUMS.txt\`.
-          - **Changelog:** See \`CHANGELOG.md\` and the Persian user guide in \`docs/USER_GUIDE_FA.md\`.
+          - **Channel note:** Google Play and Direct editions use separate package IDs and do not share private data. Back up profiles before switching channels.
+          - **Changelog:** See \`CHANGELOG.md\` and \`docs/DUAL_DISTRIBUTION_AND_SIGNING.md\`.
           EOF
           fi
 

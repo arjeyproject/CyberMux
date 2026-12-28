@@ -156,4 +156,15 @@ class VpnStateMachineAndTorTest {
         assertTrue(!SmartConnectMemoryPolicy.isEligibleWarmWinner(failed, nowEpochMs = now + 60_000L))
         assertTrue(!SmartConnectMemoryPolicy.isCoolingDown(failed, nowEpochMs = now + 20L * 60_000L))
     }
+
+    @Test
+    fun vpnStateMachine_logsAreTimestampedAndRedacted() {
+        val sm = VpnStateMachine()
+        sm.appendLog("Engine initialized — Authorization: Bearer super_secret_token_1234567890")
+        assertEquals(1, sm.logs.value.size)
+        val entry = sm.logs.value.first()
+        assertTrue("Expected [HH:mm:ss] prefix, got: $entry", Regex("^\\[\\d{2}:\\d{2}:\\d{2}\\] ").containsMatchIn(entry))
+        assertTrue("Secret token must be redacted, got: $entry", !entry.contains("super_secret_token_1234567890"))
+    }
 }
+

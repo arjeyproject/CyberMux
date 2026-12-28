@@ -52,14 +52,16 @@ jobs:
           chmod +x scripts/fetch-native-engines.sh
           ./scripts/fetch-native-engines.sh
 
-      - name: Run unit tests across all modules
-        run: ./gradlew test testDebugUnitTest --stacktrace
+      - name: Run unit tests across all modules (Play & Direct channels)
+        run: |
+          ./gradlew test testDebugUnitTest -PcybermuxChannel=play --stacktrace
+          ./gradlew :app:testDebugUnitTest -PcybermuxChannel=direct --stacktrace
 
-      - name: Run Android Lint
-        run: ./gradlew lintDebug --stacktrace
+      - name: Run Android Lint (Play channel)
+        run: ./gradlew lintDebug -PcybermuxChannel=play --stacktrace
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Build Debug APK (Play channel)
+        run: ./gradlew assembleDebug -PcybermuxChannel=play --stacktrace
 
       - name: Decode signing keystore if secrets are configured
         id: signing
@@ -77,13 +79,14 @@ jobs:
             echo "::notice::Release signing secrets are not configured; building unsigned release APK."
           fi
 
-      - name: Build Release APK
+      - name: Build Release APK (Play channel verification)
         env:
+          CYBERMUX_DISTRIBUTION_CHANNEL: play
           CYBERMUX_KEYSTORE_PATH: ${{ steps.signing.outputs.signed == 'true' && format('{0}/cybermux-release.jks', runner.temp) || '' }}
           CYBERMUX_KEYSTORE_PASSWORD: ${{ secrets.CYBERMUX_KEYSTORE_PASSWORD }}
           CYBERMUX_KEY_ALIAS: ${{ secrets.CYBERMUX_KEY_ALIAS }}
           CYBERMUX_KEY_PASSWORD: ${{ secrets.CYBERMUX_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --stacktrace
+        run: ./gradlew assembleRelease -PcybermuxChannel=play --stacktrace
 
       - name: Clean up temporary keystore
         if: always()

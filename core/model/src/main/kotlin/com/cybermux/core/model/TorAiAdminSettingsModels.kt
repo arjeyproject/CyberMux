@@ -39,7 +39,38 @@ data class PsiphonStatus(
     val socksReady: Boolean = false,
     val socksPort: Int = 0,
     val phase: String = "",
+    val exitIp: String? = null,
+    val exitCountryCode: String = "",
+    val exitCountryName: String = "",
+    val exitIsp: String = "",
+    val availableRegions: List<String> = emptyList(),
     val lastError: String? = null
+)
+
+@Serializable
+data class AppReleaseInfo(
+    val tagName: String,
+    val versionName: String,
+    val publishedAtIso: String = "",
+    val releaseNotes: String = "",
+    val releasePageUrl: String = "",
+    val matchedAssetName: String = "",
+    val matchedAssetSizeBytes: Long? = null,
+    val matchedAbi: String = "",
+    val downloadUrl: String = "",
+    val sha256Digest: String = "",
+    val installedSigningSha256: String = ""
+)
+
+@Serializable
+data class AppUpdateState(
+    val isChecking: Boolean = false,
+    val isUpdateAvailable: Boolean = false,
+    val currentVersion: String = "",
+    val release: AppReleaseInfo? = null,
+    val checkedAtEpochMs: Long = 0L,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null
 )
 
 @Serializable
@@ -103,8 +134,8 @@ data class AdminAuditEntry(
 
 @Serializable
 data class AdminDashboardSnapshot(
-    val appVersion: String = "2.1.0",
-    val latestReleaseTag: String = "v2.1.0",
+    val appVersion: String = "2.4.0",
+    val latestReleaseTag: String = "v2.4.0",
     val activeSessionsCount: Int = 0,
     val workerDeploymentsCount: Int = 0,
     val serviceHealth: String = "unknown",
@@ -166,6 +197,7 @@ data class AppPreferences(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val themeMode: AppThemeMode = AppThemeMode.DARK,
     val dynamicColor: Boolean = false,
+    val connectionMode: ConnectionMode = ConnectionMode.VPN,
     val selectedEngine: VpnEngineType = VpnEngineType.AUTO_BEST,
     val selectedAetherMode: AetherProtocolMode = AetherProtocolMode.MASQUE_H3,
     val aetherScanMode: AetherScanMode = AetherScanMode.BALANCED,
@@ -199,7 +231,9 @@ data class AppPreferences(
     val psiphonEgressRegion: String = "",
     val adminWorkerUrl: String = "",
     val connectedWorkerName: String = "",
-    val connectedWorkerUrl: String = ""
+    val connectedWorkerUrl: String = "",
+    val updateSnoozedUntilEpochMs: Long = 0L,
+    val snoozedReleaseTag: String = ""
 ) {
     val activeDnsPrimary: String
         get() = if (dnsPreset == DnsPreset.CUSTOM) customDnsPrimary.ifBlank { "1.1.1.1" } else dnsPreset.primary
