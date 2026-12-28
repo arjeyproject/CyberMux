@@ -142,7 +142,9 @@ class PsiphonEngineRunner(private val context: Context) {
             val t = PsiphonTunnel.newPsiphonTunnel(host)
             tunnel = t
             started = true
-            t.startTunneling(emptyList<String>())
+            // tunnel-core v2.0.44 API: embedded server entries are passed as a JSON array
+            // string; an empty array means "no embedded server entries".
+            t.startTunneling("[]")
 
             val boundedTimeoutSec = timeoutSec.coerceIn(45, 150)
             val port = withTimeoutOrNull(boundedTimeoutSec * 1_000L) { socksPortDeferred.await() }
