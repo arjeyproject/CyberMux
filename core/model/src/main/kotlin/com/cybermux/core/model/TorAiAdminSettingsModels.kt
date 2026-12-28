@@ -33,6 +33,16 @@ data class TorStatus(
 )
 
 @Serializable
+data class PsiphonStatus(
+    val isRunning: Boolean = false,
+    val connected: Boolean = false,
+    val socksReady: Boolean = false,
+    val socksPort: Int = 0,
+    val phase: String = "",
+    val lastError: String? = null
+)
+
+@Serializable
 data class AiServiceTarget(
     val id: String,
     val name: String,
@@ -106,14 +116,17 @@ data class AdminDashboardSnapshot(
         "AETHER_MASQUE" to true,
         "PERSONAL_WORKER" to true,
         "SING_BOX" to true,
-        "TOR" to true
+        "TOR" to true,
+        "PSIPHON" to true
     ),
     val featureFlags: Map<String, Boolean> = mapOf(
         "clean_ip_scanner" to true,
         "cloudflare_worker_manager" to true,
         "ai_connectivity_checks" to true,
         "tor_engine" to true,
-        "smart_connect_memory" to true
+        "smart_connect_memory" to true,
+        "telegram_proxy_center" to true,
+        "psiphon_engine" to true
     ),
     val recentErrors: List<String> = emptyList(),
     val auditLogs: List<AdminAuditEntry> = emptyList(),
@@ -182,6 +195,8 @@ data class AppPreferences(
     val torVpnMode: Boolean = true,
     val torAutoRetry: Boolean = true,
     val torExitCountryCode: String = "",
+    val psiphonSponsorId: String = "",
+    val psiphonEgressRegion: String = "",
     val adminWorkerUrl: String = "",
     val connectedWorkerName: String = "",
     val connectedWorkerUrl: String = ""

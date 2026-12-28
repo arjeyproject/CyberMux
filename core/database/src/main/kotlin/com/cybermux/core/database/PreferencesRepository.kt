@@ -58,6 +58,8 @@ class PreferencesRepository(private val context: Context) {
         val TOR_VPN_MODE = booleanPreferencesKey("tor_vpn_mode")
         val TOR_AUTO_RETRY = booleanPreferencesKey("tor_auto_retry")
         val TOR_EXIT_COUNTRY = stringPreferencesKey("tor_exit_country_code")
+        val PSIPHON_SPONSOR_ID = stringPreferencesKey("psiphon_sponsor_id")
+        val PSIPHON_EGRESS_REGION = stringPreferencesKey("psiphon_egress_region")
         val ADMIN_WORKER_URL = stringPreferencesKey("admin_worker_url")
         val CONNECTED_WORKER_NAME = stringPreferencesKey("connected_worker_name")
         val CONNECTED_WORKER_URL = stringPreferencesKey("connected_worker_url")
@@ -105,6 +107,8 @@ class PreferencesRepository(private val context: Context) {
             torVpnMode = p[Keys.TOR_VPN_MODE] ?: true,
             torAutoRetry = p[Keys.TOR_AUTO_RETRY] ?: true,
             torExitCountryCode = p[Keys.TOR_EXIT_COUNTRY] ?: "",
+            psiphonSponsorId = p[Keys.PSIPHON_SPONSOR_ID] ?: "",
+            psiphonEgressRegion = p[Keys.PSIPHON_EGRESS_REGION] ?: "",
             adminWorkerUrl = p[Keys.ADMIN_WORKER_URL] ?: DEFAULT_ADMIN_WORKER_URL,
             connectedWorkerName = p[Keys.CONNECTED_WORKER_NAME] ?: "",
             connectedWorkerUrl = p[Keys.CONNECTED_WORKER_URL] ?: ""
@@ -151,6 +155,13 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setTorExitCountryCode(code: String) = edit {
         val clean = code.trim().uppercase()
         it[Keys.TOR_EXIT_COUNTRY] = if (clean.length == 2 && clean.all { c -> c in 'A'..'Z' }) clean else ""
+    }
+    suspend fun setPsiphonSponsorId(sponsorId: String) = edit {
+        it[Keys.PSIPHON_SPONSOR_ID] = sponsorId.trim()
+    }
+    suspend fun setPsiphonEgressRegion(region: String) = edit {
+        val clean = region.trim().uppercase()
+        it[Keys.PSIPHON_EGRESS_REGION] = if (clean.length == 2 && clean.all { c -> c in 'A'..'Z' }) clean else ""
     }
     suspend fun setAdminWorkerUrl(url: String) = edit { it[Keys.ADMIN_WORKER_URL] = url.trim() }
     suspend fun setConnectedWorker(name: String, url: String) = edit {

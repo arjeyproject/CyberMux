@@ -9,7 +9,8 @@ enum class VpnEngineType {
     AETHER_MASQUE,
     PERSONAL_WORKER,
     SING_BOX,
-    TOR
+    TOR,
+    PSIPHON
 }
 
 /**
