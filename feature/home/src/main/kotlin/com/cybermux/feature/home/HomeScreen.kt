@@ -1013,6 +1013,7 @@ private fun engineLabel(engine: VpnEngineType, strings: CyberStrings): String =
         VpnEngineType.PERSONAL_WORKER -> strings.enginePersonalWorker
         VpnEngineType.SING_BOX -> strings.engineSingBox
         VpnEngineType.TOR -> strings.engineTor
+        VpnEngineType.PSIPHON -> strings.enginePsiphon
     }
 
 private fun formatDuration(totalSec: Long): String {
