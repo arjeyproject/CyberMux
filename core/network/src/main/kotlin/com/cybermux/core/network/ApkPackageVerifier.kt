@@ -223,9 +223,11 @@ object ApkPackageVerifier {
                     apkFile.absolutePath,
                     PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong())
                 )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
             } else {
                 @Suppress("DEPRECATION")
-                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
             }
         }.getOrNull() ?: return rejectAndDelete(
             VerificationResult.Rejected(
@@ -235,7 +237,12 @@ object ApkPackageVerifier {
         )
 
         val archivePackageName = pkgInfo.packageName.orEmpty()
-        val archiveVersionCode = pkgInfo.longVersionCode
+        @Suppress("DEPRECATION")
+        val archiveVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo.longVersionCode
+        } else {
+            pkgInfo.versionCode.toLong()
+        }
         val archiveVersionName = pkgInfo.versionName.orEmpty()
         val archiveAbis = extractNativeAbisFromApk(apkFile)
 
@@ -250,11 +257,17 @@ object ApkPackageVerifier {
             return rejectAndDelete(it)
         }
 
-        val signerDigests = pkgInfo.signingInfo
-            ?.let { info ->
-                (info.apkContentsSigners?.toList().orEmpty() + info.signingCertificateHistory?.toList().orEmpty())
-            }
-            .orEmpty()
+        @Suppress("DEPRECATION")
+        val archiveSignatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo.signingInfo
+                ?.let { info ->
+                    (info.apkContentsSigners?.toList().orEmpty() + info.signingCertificateHistory?.toList().orEmpty())
+                }
+                .orEmpty()
+        } else {
+            pkgInfo.signatures?.toList().orEmpty()
+        }
+        val signerDigests = archiveSignatures
             .mapNotNull { sig ->
                 runCatching {
                     val digest = MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())

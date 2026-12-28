@@ -344,12 +344,18 @@ class AppUpdateChecker(
             return ""
         }
 
+        @Suppress("DEPRECATION")
         fun installedSigningCertSha256(context: Context): String = runCatching {
             val pm = context.packageManager
-            val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-            val sig = pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()
-                ?: pkgInfo.signingInfo?.signingCertificateHistory?.firstOrNull()
-                ?: return@runCatching ""
+            val sig = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()
+                    ?: pkgInfo.signingInfo?.signingCertificateHistory?.firstOrNull()
+            } else {
+                val legacyInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                legacyInfo.signatures?.firstOrNull()
+            }
+            sig ?: return@runCatching ""
             val digest = MessageDigest.getInstance("SHA-256").digest(sig.toByteArray())
             digest.joinToString(":") { "%02X".format(it) }
         }.getOrDefault("")
