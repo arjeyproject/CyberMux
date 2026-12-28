@@ -22,6 +22,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.CyberMux"
         android:usesCleartextTraffic="false"
+        tools:replace="android:fullBackupContent,android:dataExtractionRules"
         tools:targetApi="35">
 
         <activity
