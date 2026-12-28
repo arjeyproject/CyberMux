@@ -11,7 +11,7 @@ class TelegramProxyLinkParserTest {
     @Test
     fun `parses tg proxy scheme link`() {
         val result = TelegramProxyLinkParser.parse(
-            "tg://proxy?server=proxy.example.com&port=443&secret=ddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa32"
+            "tg://proxy?server=proxy.example.com&port=443&secret=ddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         )
         assertEquals(1, result.entries.size)
         assertEquals(0, result.errorCount)
@@ -20,7 +20,7 @@ class TelegramProxyLinkParserTest {
         assertEquals(TelegramProxyKind.MTPROTO, ep.kind)
         assertEquals("proxy.example.com", ep.server)
         assertEquals(443, ep.port)
-        assertEquals("ddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa32", ep.secret)
+        assertEquals("ddaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ep.secret)
     }
 
     @Test
