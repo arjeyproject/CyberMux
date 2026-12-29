@@ -146,10 +146,11 @@ jobs:
           chmod +x scripts/fetch-native-engines.sh
           ./scripts/fetch-native-engines.sh
 
-      - name: Run dual-channel unit tests and Android Lint before release
+      - name: Run dual-channel unit tests, Worker tests, and Android Lint before release
         run: |
           ./gradlew test testDebugUnitTest lintDebug -PcybermuxChannel=play --stacktrace
           ./gradlew :app:testDebugUnitTest -PcybermuxChannel=direct --stacktrace
+          npm --prefix backend/cloudflare-workers test
 
       - name: Extract Direct release certificate SHA-256 trust anchor
         id: cert
@@ -178,9 +179,13 @@ jobs:
           CYBERMUX_KEYSTORE_PASSWORD: ${{ secrets.CYBERMUX_KEYSTORE_PASSWORD }}
           CYBERMUX_KEY_ALIAS: ${{ secrets.CYBERMUX_KEY_ALIAS }}
           CYBERMUX_KEY_PASSWORD: ${{ secrets.CYBERMUX_KEY_PASSWORD }}
+          MUXVPN_PSIPHON_CONFIG_B64: ${{ secrets.MUXVPN_PSIPHON_CONFIG_B64 }}
+          MUXVPN_PSIPHON_EMBEDDED_SERVERS_B64: ${{ secrets.MUXVPN_PSIPHON_EMBEDDED_SERVERS_B64 }}
         run: ./gradlew assembleRelease -PcybermuxChannel=direct --stacktrace
 
-      - name: Verify signing (V1/V2/V3), zipalign, MuxVpn label & ABI completeness; collect Direct APKs
+      - name: Verify signing (V1/V2/V3 + cert match), zipalign, MuxVpn label, versionCode & ABI completeness; collect Direct APKs
+        env:
+          EXPECTED_CERT_SHA256: ${{ steps.cert.outputs.sha256 }}
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -188,8 +193,10 @@ jobs:
           ZIPALIGN="$SDK_ROOT/build-tools/35.0.0/zipalign"
           APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
           VER="${{ needs.gate.outputs.version }}"
+          BASE_VCODE="${{ needs.gate.outputs.vcode }}"
           mkdir -p release-dist
           declare -A SEEN
+          declare -A ABI_OFFSET=( ["universal"]=0 ["armeabi-v7a"]=1 ["arm64-v8a"]=2 ["x86_64"]=3 )
           for apk in app/build/outputs/apk/release/*.apk; do
             base="$(basename "$apk")"
             if [[ "$base" == *-unsigned.apk ]]; then
@@ -203,14 +210,28 @@ jobs:
               echo "::error::Expected Direct package ID 'com.cybermux.vpn.direct' in $base!"
               exit 1
             fi
+            if ! echo "$BADGING" | grep -q "versionName='${VER}'"; then
+              echo "::error::Expected versionName='${VER}' in $base!"
+              exit 1
+            fi
             if ! echo "$BADGING" | grep -q "application-label:'MuxVpn'"; then
               echo "::error::Expected application-label:'MuxVpn' in $base!"
               exit 1
             fi
             "$ZIPALIGN" -c 4 "$apk"
-            "$APKSIGNER" verify --verbose "$apk" | tail -n 6
+            SIG_OUT="$("$APKSIGNER" verify --verbose --print-certs "$apk")"
+            echo "$SIG_OUT" | grep -E "Verified using|Signer #1 certificate SHA-256"
+            if ! echo "$SIG_OUT" | grep -qi "$EXPECTED_CERT_SHA256"; then
+              echo "::error::Signing certificate SHA-256 mismatch in $base!"
+              exit 1
+            fi
             for abi in arm64-v8a armeabi-v7a x86_64 universal; do
               if [[ "$base" == *"$abi"* ]]; then
+                EXPECTED_VCODE=$((BASE_VCODE + ABI_OFFSET[$abi]))
+                if ! echo "$BADGING" | grep -q "versionCode='${EXPECTED_VCODE}'"; then
+                  echo "::error::Expected versionCode='${EXPECTED_VCODE}' for $abi in $base!"
+                  exit 1
+                fi
                 cp "$apk" "release-dist/MuxVpn-${VER}-direct-${abi}-release.apk"
                 SEEN["$abi"]=1
               fi
@@ -229,24 +250,59 @@ jobs:
           fi
           (cd release-dist && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
-      - name: Build Google Play Release AAB (com.cybermux.vpn — workflow artifact only)
+      - name: Check dedicated Google Play Upload Key secrets (strictly separate from Direct key)
+        id: play_key
+        env:
+          PLAY_KS_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_BASE64 }}
+          PLAY_KS_PASS: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          PLAY_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          PLAY_KEY_PASS: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          DIRECT_CERT_SHA256: ${{ steps.cert.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PLAY_KS_B64" ] && [ -n "$PLAY_KS_PASS" ] && [ -n "$PLAY_KEY_ALIAS" ] && [ -n "$PLAY_KEY_PASS" ]; then
+            echo "$PLAY_KS_B64" | base64 --decode > "$RUNNER_TEMP/play-upload.jks"
+            PLAY_SHA256="$(keytool -list -v -keystore "$RUNNER_TEMP/play-upload.jks" -storepass "$PLAY_KS_PASS" -alias "$PLAY_KEY_ALIAS" \
+              | awk '/SHA256:/ {print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if [ "$PLAY_SHA256" = "$DIRECT_CERT_SHA256" ]; then
+              echo "::error::PLAY_UPLOAD_KEYSTORE_* matches the Direct release certificate! Play and Direct signing identities must remain separate."
+              exit 1
+            fi
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Dedicated Google Play Upload Key verified (SHA-256: ${PLAY_SHA256:0:12}..., distinct from Direct key)."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Dedicated Google Play Upload Key secrets (PLAY_UPLOAD_KEYSTORE_BASE64, PLAY_UPLOAD_KEYSTORE_PASSWORD, PLAY_UPLOAD_KEY_ALIAS, PLAY_UPLOAD_KEY_PASSWORD) are not configured. Building Play AAB for compilation/packaging verification only — refusing to sign with Direct key or upload an unsigned AAB as a Play Console release artifact."
+          fi
+
+      - name: Build Google Play Release AAB (com.cybermux.vpn — verified & strictly separated)
         env:
           CYBERMUX_DISTRIBUTION_CHANNEL: play
           CYBERMUX_VERSION_NAME: ${{ needs.gate.outputs.version }}
           CYBERMUX_VERSION_CODE: ${{ needs.gate.outputs.vcode }}
-          CYBERMUX_KEYSTORE_PATH: ${{ format('{0}/cybermux-release.jks', runner.temp) }}
-          CYBERMUX_KEYSTORE_PASSWORD: ${{ secrets.CYBERMUX_KEYSTORE_PASSWORD }}
-          CYBERMUX_KEY_ALIAS: ${{ secrets.CYBERMUX_KEY_ALIAS }}
-          CYBERMUX_KEY_PASSWORD: ${{ secrets.CYBERMUX_KEY_PASSWORD }}
+          CYBERMUX_KEYSTORE_PATH: ${{ steps.play_key.outputs.signed == 'true' && format('{0}/play-upload.jks', runner.temp) || '' }}
+          CYBERMUX_KEYSTORE_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEYSTORE_PASSWORD }}
+          CYBERMUX_KEY_ALIAS: ${{ secrets.PLAY_UPLOAD_KEY_ALIAS }}
+          CYBERMUX_KEY_PASSWORD: ${{ secrets.PLAY_UPLOAD_KEY_PASSWORD }}
+          MUXVPN_PSIPHON_CONFIG_B64: ${{ secrets.MUXVPN_PSIPHON_CONFIG_B64 }}
+          MUXVPN_PSIPHON_EMBEDDED_SERVERS_B64: ${{ secrets.MUXVPN_PSIPHON_EMBEDDED_SERVERS_B64 }}
         run: |
           set -euo pipefail
           ./gradlew bundleRelease -PcybermuxChannel=play --stacktrace
           VER="${{ needs.gate.outputs.version }}"
-          mkdir -p play-dist
-          cp app/build/outputs/bundle/release/app-release.aab "play-dist/MuxVpn-${VER}-play-release.aab"
-          (cd play-dist && sha256sum *.aab > SHA256SUMS-PLAY-AAB.txt && cat SHA256SUMS-PLAY-AAB.txt)
+          AAB="app/build/outputs/bundle/release/app-release.aab"
+          test -s "$AAB"
+          if [ "${{ steps.play_key.outputs.signed }}" = "true" ]; then
+            jarsigner -verify "$AAB"
+            mkdir -p play-dist
+            cp "$AAB" "play-dist/MuxVpn-${VER}-play-release.aab"
+            (cd play-dist && sha256sum *.aab > SHA256SUMS-PLAY-AAB.txt && cat SHA256SUMS-PLAY-AAB.txt)
+          else
+            echo "Play AAB compiled & packaged successfully (unsigned verification build; not uploaded until PLAY_UPLOAD_KEYSTORE_* secrets are configured)."
+          fi
 
-      - name: Upload Google Play AAB workflow artifact (kept separate from Direct GitHub Release)
+      - name: Upload signed Google Play AAB workflow artifact (only when signed with Play Upload Key)
+        if: steps.play_key.outputs.signed == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: muxvpn-play-aab-${{ needs.gate.outputs.tag }}
@@ -268,9 +324,9 @@ jobs:
           fi
           git push origin --delete "refs/tags/$TAG"
 
-      - name: Clean up temporary keystore
+      - name: Clean up temporary keystores
         if: always()
-        run: rm -f "$RUNNER_TEMP/cybermux-release.jks"
+        run: rm -f "$RUNNER_TEMP/cybermux-release.jks" "$RUNNER_TEMP/play-upload.jks"
 
       - name: Prepare bilingual release notes
         run: |

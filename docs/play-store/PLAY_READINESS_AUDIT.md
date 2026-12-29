@@ -1,9 +1,9 @@
-# MuxVpn v2.5.0 — Google Play Readiness & Compliance Audit
+# MuxVpn v2.6.0 — Google Play Readiness & Compliance Audit
 
 **Target Package ID (Preserved):** `com.cybermux.vpn`  
-**Target Version:** `2.5.0` (`versionCode = 20500`)  
+**Target Version:** `2.6.0` (`versionCode = 20600`)  
 **Target SDK / Min SDK:** `targetSdk = 35` (Android 15), `compileSdk = 36`, `minSdk = 29` (Android 10)  
-**Artifact Format:** Signed Android App Bundle (`MuxVpn-2.5.0-play-release.aab`) built via `./gradlew bundleRelease -PcybermuxChannel=play`
+**Artifact Format:** Signed Android App Bundle (`MuxVpn-2.6.0-play-release.aab`) built via `./gradlew bundleRelease -PcybermuxChannel=play` with the dedicated **Google Play Upload Key** (`PLAY_UPLOAD_KEYSTORE_*`, strictly separate from the Direct release key `CYBERMUX_KEYSTORE_*`).
 
 ---
 
@@ -47,7 +47,7 @@
 ## 3. Remaining Human Steps to Publish on Google Play
 
 1. Sign in to **Google Play Console** (`https://play.google.com/console`) with your Developer Account.
-2. Create or open app **`MuxVpn`** with package ID **`com.cybermux.vpn`** and enroll in **Google Play App Signing** (using a dedicated Play Upload Key kept separate from the Direct APK signing key if desired).
-3. Upload the generated Android App Bundle (`MuxVpn-2.5.0-play-release.aab` from the GitHub Actions workflow artifact `muxvpn-play-aab-v2.5.0`, or sign locally with your Play Upload Key).
+2. Create or open app **`MuxVpn`** with package ID **`com.cybermux.vpn`** and enroll in **Google Play App Signing** with a dedicated **Google Play Upload Key** (kept strictly separate from the Direct APK signing key).
+3. Configure GitHub Actions secrets `PLAY_UPLOAD_KEYSTORE_BASE64`, `PLAY_UPLOAD_KEYSTORE_PASSWORD`, `PLAY_UPLOAD_KEY_ALIAS`, and `PLAY_UPLOAD_KEY_PASSWORD` (or sign locally with your existing Play Upload Key) to produce signed **`MuxVpn-2.6.0-play-release.aab`**, and upload it to Google Play Console.
 4. Paste the English and Persian store listings from [`PLAY_LISTING_EN.md`](PLAY_LISTING_EN.md) and [`PLAY_LISTING_FA.md`](PLAY_LISTING_FA.md), and upload [`app-icon-512x512.png`](assets/app-icon-512x512.png), [`feature-graphic-1024x500.png`](assets/feature-graphic-1024x500.png), and phone/tablet screenshots captured on a physical Android device or emulator.
 5. Complete the **App Content** forms (Privacy Policy URL, Data Safety, `VpnService` declaration, and `specialUse` Foreground Service `vpn_tunnel` video/justification) and submit to Internal Testing → Closed Testing → Production.

@@ -300,7 +300,7 @@ object PsiphonConfigBuilder {
     }
 
     const val DEFAULT_EMBEDDED_PROPAGATION_CHANNEL_ID = "0"
-    const val DEFAULT_CLIENT_VERSION = "20500"
+    const val DEFAULT_CLIENT_VERSION = "20600"
 }
 
 /**

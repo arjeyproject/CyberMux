@@ -9,8 +9,8 @@ android {
     namespace = "com.cybermux.app"
     compileSdk = 36
 
-    val baseVersionCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20500
-    val resolvedVersionName = System.getenv("CYBERMUX_VERSION_NAME") ?: "2.5.0"
+    val baseVersionCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20600
+    val resolvedVersionName = System.getenv("CYBERMUX_VERSION_NAME") ?: "2.6.0"
 
     // Compile-time distribution channel selection: "play" (default for debug) or "direct".
     // Pass -PcybermuxChannel=play|direct or CYBERMUX_DISTRIBUTION_CHANNEL=play|direct.
@@ -195,7 +195,7 @@ val abiVersionOffsets = mapOf(
 
 androidComponents {
     onVariants { variant ->
-        val baseCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20500
+        val baseCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20600
         variant.outputs.forEach { output ->
             val abiFilter = output.filters.find {
                 it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI

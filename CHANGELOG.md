@@ -5,6 +5,27 @@ MuxVpn follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.6.0] — 2026-12-29
+
+### خلاصه فارسی (نسخه ۲.۶.۰ — MuxVpn)
+نسخه **۲.۶.۰ MuxVpn** بازسازی عمیق زیرساخت موتورهای VPN، زنجیره‌سازی چندپرشی، داشبورد کامل ورکر کلادفلر با QR کد محلی و کشف کاملاً خودکار پراکسی تلگرام را ارائه می‌دهد:
+- **رجیستری مرکزی موتورها (`EngineRegistry`) و زنجیره‌سازی (`EngineChainManager`):** گزارش ۶ مرحله‌ای واقعی موتورها در لیست بازشونده صفحه خانه و پشتیبانی از زنجیره دو موتور روی یک سرویس VPN (مانند `WARP → Tor`، `Aether → Tor` و `Worker → Tor`).
+- **بازسازی Psiphon (`v2.0.44`) و Tor (`0.4.9.5`):** رفع ۶ باگ هسته سایفون، حذف فیلد دستی Sponsor ID (پشتیبانی از پیکربندی سازمانی در زمان ساخت `MUXVPN_PSIPHON_CONFIG_B64`)؛ و در تور افزودن `TorControlClient` واقعی، خاموشی ایمن `SIGNAL SHUTDOWN` و کلیدهای پروکسی بالادستی.
+- **اسکنر هوشمند WireGuard (`Noise_IKpsk2`) و جداسازی کامل دسته‌های آی‌پی تمیز:** تست واقعی هندشیک IPv4/IPv6 برای `.conf` واردشده با جایگزینی ایمن فقط برای اندپوینت تأییدشده.
+- **داشبورد کامل ورکر کلادفلر + QR کد ZXing و پراکسی تلگرام کاملاً خودکار:** مدیریت متغیرها، Secrets، دامنه اختصاصی، مسیرهای Zone، Tail، تست WebSocket `101`، ساخت محلی QR کد VLESS/Trojan با افزودن تک‌لمسی به sing-box، و حذف کامل ورود دستی پراکسی تلگرام با نمایش فقط پراکسی‌های تأییدشده.
+
+### Added & Repaired
+- **Central `EngineRegistry` & `EngineChainManager` (`vpn:engines`, `core:model`):** 6-stage lifecycle reporting (`SOURCE_INCLUDED` → `TRAFFIC_VERIFIED`), protocol-audited multi-hop compatibility matrix, ordered startup, disjoint loopback port checks, partial-failure rollback, and reverse teardown under a single `CyberMuxVpnService` owner.
+- **Psiphon `v2.0.44` Root-Cause Fixes & Zero-Manual-Entry UI:** Fixed numeric `ClientVersion`, `DataRootDirectory`, full partner JSON key preservation, `setVpnMode(true)`, TCP-only MapDNS TUN bridging, and `onResume` callbacks; removed all end-user Sponsor ID text inputs in favor of `PsiphonPartnerConfigProvider` (`MUXVPN_PSIPHON_CONFIG_B64` / Keystore advanced fallback).
+- **Tor `0.4.9.5` ControlPort Reconstruction:** Retained C Tor over Arti (`docs/TOR_ARCHITECTURE_AND_ARTI_EVALUATION.md`), added `TorControlClient` (`GETINFO network-liveness`, `circuit-status`, `SIGNAL NEWNYM`, `SIGNAL SHUTDOWN`), RFC 1928 SOCKS5 / HTTP `CONNECT` upstream verification, explicit enable/fallback switches, and `TorExitVerificationStatus` badges.
+- **WireGuard Smart Endpoint Scanner & Categorized Clean IP Scanner:** Added `WireGuardEndpointScanner` (real IPv4/IPv6 `Noise_IKpsk2` handshake testing + safe verified-only `.conf` endpoint replacement) and separated `ScanResultCategory` & 6-stage `EndpointVerificationStage` across `CleanEndpointScanner` and `CleanIpScreen`.
+- **Cloudflare Personal Worker Full Dashboard & ZXing QR Modal:** Added REST dashboard management (plain-text vars, secret names PUT/DELETE, custom domains, zone routes, Workers Tail, `/diagnostics`, TLS WebSocket `101` probe), Basic vs Advanced least-privilege token profile guide, on-device ZXing VLESS/Trojan QR modal, 1-tap sing-box import, credential rotation, and fixed `togglePersonalWorkerTrojan` (`useTrojanClient`).
+- **Automatic Telegram Proxy Discovery Only (`Room` `MIGRATION_4_5`):** Removed manual proxy input UI; added SOCKS5 Telegram DC2 (`149.154.167.50:443`) `CONNECT` verification, MTProto secret format validation, `ipwho.is` country lookup, automatic pruning of unverified entries, and third-party privacy warning.
+- **Home Screen Expandable Engine List & Security Hardening:** Registry-backed vertical expandable engine list + Multi-Hop Chain Mode on Home; hardened `SecretRedactor` for quoted JSON secret keys (`"SponsorId"`, `"password"`, `"token"`, `"secret"`).
+- **Strict Play/Direct Key Separation in Release CI:** Upgraded `.github/workflows/android-release.yml` so Direct APKs use `CYBERMUX_KEYSTORE_*` and Google Play AAB signing requires dedicated `PLAY_UPLOAD_KEYSTORE_*` secrets (never mixing Play and Direct signing keys).
+
+---
+
 ## [2.5.0] — 2026-12-29
 
 ### خلاصه فارسی (نسخه ۲.۵.۰ — MuxVpn)

@@ -57,9 +57,9 @@ MuxVpn makes private, reliable internet access simple for everyone. Built native
 
 ---
 
-## What's New in v2.5.0 (500-char limit — 471 chars)
+## What's New in v2.6.0 (500-char limit — 456 chars)
 
-• Global user-facing brand update to MuxVpn (seamless upgrade from CyberMux — package ID and saved profiles preserved).
-• Redesigned Home screen with single-row top navigation, dual-stack IPv4/IPv6 display, 4-metric stats card, VPN vs. Proxy-only explainer, and expandable live logs.
-• Native sing-box WireGuard + WARP Pro AmneziaWG + IPv6 endpoint scanning.
-• Upgraded Psiphon (CDN fronting + JSON import), Tor (upstream proxy + verified exit), subscriptions, and Telegram Proxy Center.
+• Centralized 6-stage Engine Registry & expandable Home engine cards with verified Multi-Hop Engine Chaining (e.g. WARP → Tor, Aether → Tor).
+• Rebuilt Tor 0.4.9.5 (ControlPort health/shutdown & upstream toggles) and hardened Psiphon 2.0.44 (zero manual Sponsor ID entry).
+• Smart WireGuard Noise_IKpsk2 IPv4/IPv6 Endpoint Scanner & categorized Clean IP scanner.
+• Full Personal Cloudflare Worker dashboard + local QR codes & automatic Telegram proxy discovery.
