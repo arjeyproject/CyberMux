@@ -12,6 +12,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,11 +36,14 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -67,9 +72,12 @@ import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.CyberStrings
 import com.cybermux.core.localization.LocalCyberStrings
+import com.cybermux.core.model.AetherProtocolMode
 import com.cybermux.core.model.AppPreferences
 import com.cybermux.core.model.ConnectionMode
 import com.cybermux.core.model.CountryFlagHelper
+import com.cybermux.core.model.EngineAvailabilityStatus
+import com.cybermux.core.model.EngineDescriptor
 import com.cybermux.core.model.IpIntelligence
 import com.cybermux.core.model.PersonalWorkerConfig
 import com.cybermux.core.model.PingTestResult
@@ -77,6 +85,7 @@ import com.cybermux.core.model.PingTestStatus
 import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
+import com.cybermux.core.model.WarpTransportMode
 
 internal data class TopNavChipItem(
     val id: String,
@@ -631,24 +640,37 @@ internal fun SegmentedOptionButton(
 }
 
 /**
- * 6. Clean Active Engine Selection Panel:
- * Lists ONLY genuinely integrated and operational engines with icon, real availability status,
- * short description, selection indicator, and direct Configure button opening that engine's screen.
+ * 6. Clean Vertical Expandable Engine List + Multi-Hop Chain Mode:
+ * Lists ONLY genuinely integrated engines powered by [EngineRegistry], each with Icon, Name,
+ * real availability badge, and an Expand/Collapse chevron revealing ONLY that engine's relevant
+ * beginner-friendly settings inline (advanced details remain collapsed/in dedicated screens).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ActiveEngineSelectionPanel(
     preferences: AppPreferences,
     connectedEngine: VpnEngineType?,
     locked: Boolean,
+    engineDescriptors: List<EngineDescriptor> = emptyList(),
     activePersonalWorker: PersonalWorkerConfig?,
     activeSingBoxProfile: ProxyProfile?,
     singBoxProfileCount: Int,
     rememberedWinnerLabel: String?,
     onSelectEngine: (VpnEngineType) -> Unit,
+    onSelectAetherMode: (AetherProtocolMode) -> Unit = {},
+    onSelectWarpTransportMode: (WarpTransportMode) -> Unit = {},
+    onSelectTorCountry: (String) -> Unit = {},
+    onRediscover: () -> Unit = {},
+    onNavigateCleanIp: () -> Unit = {},
+    onToggleChainMode: (Boolean) -> Unit = {},
+    onSelectChainPair: (hop1: VpnEngineType, hop2: VpnEngineType) -> Unit = { _, _ -> },
     onOpenEngineConfig: (VpnEngineType) -> Unit
 ) {
     val strings = LocalCyberStrings.current
     val cyber = LocalCyberColors.current
+    var expandedEngine by rememberSaveable { mutableStateOf<VpnEngineType?>(null) }
+    var chainExpanded by rememberSaveable { mutableStateOf(preferences.chainEnabled) }
+    val descriptorByType = engineDescriptors.associateBy { it.engineType }
 
     data class EngineRowSpec(
         val type: VpnEngineType,
@@ -656,8 +678,26 @@ internal fun ActiveEngineSelectionPanel(
         val subtitle: String,
         val icon: ImageVector,
         val badgeText: String,
-        val badgeColor: Color
+        val badgeColor: Color,
+        val registryNote: String
     )
+
+    fun badgeFromRegistry(
+        type: VpnEngineType,
+        fallbackText: String,
+        fallbackColor: Color
+    ): Pair<String, Color> {
+        if (connectedEngine == type && !preferences.chainEnabled) return strings.statusConnected to cyber.connected
+        val desc = descriptorByType[type] ?: return fallbackText to fallbackColor
+        if (desc.isConnected && !preferences.chainEnabled) return strings.statusConnected to cyber.connected
+        return when (desc.availability) {
+            EngineAvailabilityStatus.READY -> strings.engineReadyBadge to cyber.accentPrimary
+            EngineAvailabilityStatus.NEEDS_CONFIGURATION -> strings.homeEngineNeedsSetupBadge to cyber.connecting
+            EngineAvailabilityStatus.BLOCKED_BY_PROVIDER -> "Provider Pending" to cyber.connecting
+            EngineAvailabilityStatus.NATIVE_LIB_MISSING,
+            EngineAvailabilityStatus.UNSUPPORTED -> strings.badgeUnavailable to cyber.error
+        }
+    }
 
     val engines = listOf(
         EngineRowSpec(
@@ -665,80 +705,81 @@ internal fun ActiveEngineSelectionPanel(
             name = strings.engineAutoBest,
             subtitle = rememberedWinnerLabel?.let { "${strings.homeSmartMemoryBadge}: $it" } ?: strings.engineAutoBestSub,
             icon = CyberIcons.Bolt,
-            badgeText = if (connectedEngine == VpnEngineType.AUTO_BEST) strings.statusConnected else strings.engineReadyBadge,
-            badgeColor = if (connectedEngine == VpnEngineType.AUTO_BEST) cyber.connected else cyber.accentPrimary
-        ),
-        EngineRowSpec(
-            type = VpnEngineType.SING_BOX,
-            name = strings.engineSingBox,
-            subtitle = activeSingBoxProfile?.let { "${it.name} (${it.protocol.name})" } ?: strings.engineSingBoxSub,
-            icon = CyberIcons.Layers,
-            badgeText = when {
-                connectedEngine == VpnEngineType.SING_BOX -> strings.statusConnected
-                singBoxProfileCount > 0 -> "$singBoxProfileCount"
-                else -> strings.engineNeedsProfileBadge
-            },
-            badgeColor = when {
-                connectedEngine == VpnEngineType.SING_BOX -> cyber.connected
-                singBoxProfileCount > 0 -> cyber.accentPrimary
-                else -> cyber.connecting
-            }
-        ),
-        EngineRowSpec(
-            type = VpnEngineType.AETHER_MASQUE,
-            name = strings.engineAetherMasque,
-            subtitle = "${preferences.selectedAetherMode.displayName} • ${strings.engineAetherSub}",
-            icon = CyberIcons.Hub,
-            badgeText = if (connectedEngine == VpnEngineType.AETHER_MASQUE) strings.statusConnected else strings.engineReadyBadge,
-            badgeColor = if (connectedEngine == VpnEngineType.AETHER_MASQUE) cyber.connected else cyber.accentPrimary
+            badgeText = badgeFromRegistry(VpnEngineType.AUTO_BEST, strings.engineReadyBadge, cyber.accentPrimary).first,
+            badgeColor = badgeFromRegistry(VpnEngineType.AUTO_BEST, strings.engineReadyBadge, cyber.accentPrimary).second,
+            registryNote = descriptorByType[VpnEngineType.AUTO_BEST]?.diagnosticsSummary.orEmpty()
         ),
         EngineRowSpec(
             type = VpnEngineType.WARP_WIREGUARD,
             name = strings.engineWarpWireGuard,
             subtitle = "${preferences.warpTransportMode.displayName} • ${preferences.selectedEndpointAddress.ifBlank { strings.notSelectedValue }}",
             icon = CyberIcons.Shield,
-            badgeText = if (connectedEngine == VpnEngineType.WARP_WIREGUARD) strings.statusConnected else strings.engineReadyBadge,
-            badgeColor = if (connectedEngine == VpnEngineType.WARP_WIREGUARD) cyber.connected else cyber.accentPrimary
+            badgeText = badgeFromRegistry(VpnEngineType.WARP_WIREGUARD, strings.engineReadyBadge, cyber.accentPrimary).first,
+            badgeColor = badgeFromRegistry(VpnEngineType.WARP_WIREGUARD, strings.engineReadyBadge, cyber.accentPrimary).second,
+            registryNote = descriptorByType[VpnEngineType.WARP_WIREGUARD]?.diagnosticsSummary.orEmpty()
+        ),
+        EngineRowSpec(
+            type = VpnEngineType.AETHER_MASQUE,
+            name = strings.engineAetherMasque,
+            subtitle = "${preferences.selectedAetherMode.displayName} • ${strings.engineAetherSub}",
+            icon = CyberIcons.Hub,
+            badgeText = badgeFromRegistry(VpnEngineType.AETHER_MASQUE, strings.engineReadyBadge, cyber.accentPrimary).first,
+            badgeColor = badgeFromRegistry(VpnEngineType.AETHER_MASQUE, strings.engineReadyBadge, cyber.accentPrimary).second,
+            registryNote = descriptorByType[VpnEngineType.AETHER_MASQUE]?.diagnosticsSummary.orEmpty()
         ),
         EngineRowSpec(
             type = VpnEngineType.PERSONAL_WORKER,
             name = strings.enginePersonalWorker,
             subtitle = activePersonalWorker?.displayName ?: strings.enginePersonalWorkerSub,
             icon = CyberIcons.Cloud,
-            badgeText = when {
-                connectedEngine == VpnEngineType.PERSONAL_WORKER -> strings.statusConnected
-                activePersonalWorker != null -> strings.engineReadyBadge
-                else -> strings.homeEngineNeedsSetupBadge
-            },
-            badgeColor = when {
-                connectedEngine == VpnEngineType.PERSONAL_WORKER -> cyber.connected
-                activePersonalWorker != null -> cyber.accentPrimary
-                else -> cyber.connecting
-            }
+            badgeText = badgeFromRegistry(
+                VpnEngineType.PERSONAL_WORKER,
+                if (activePersonalWorker != null) strings.engineReadyBadge else strings.homeEngineNeedsSetupBadge,
+                if (activePersonalWorker != null) cyber.accentPrimary else cyber.connecting
+            ).first,
+            badgeColor = badgeFromRegistry(
+                VpnEngineType.PERSONAL_WORKER,
+                if (activePersonalWorker != null) strings.engineReadyBadge else strings.homeEngineNeedsSetupBadge,
+                if (activePersonalWorker != null) cyber.accentPrimary else cyber.connecting
+            ).second,
+            registryNote = descriptorByType[VpnEngineType.PERSONAL_WORKER]?.diagnosticsSummary.orEmpty()
         ),
         EngineRowSpec(
-            type = VpnEngineType.PSIPHON,
-            name = strings.enginePsiphon,
-            subtitle = "${preferences.psiphonTransportStrategy.displayName} • ${preferences.psiphonEgressRegion.ifBlank { strings.notSelectedValue }}",
-            icon = CyberIcons.Shield,
-            badgeText = when {
-                connectedEngine == VpnEngineType.PSIPHON -> strings.statusConnected
-                preferences.psiphonSponsorId.isNotBlank() -> strings.engineReadyBadge
-                else -> strings.psiphonSponsorMissingBadge
-            },
-            badgeColor = when {
-                connectedEngine == VpnEngineType.PSIPHON -> cyber.connected
-                preferences.psiphonSponsorId.isNotBlank() -> cyber.accentPrimary
-                else -> cyber.connecting
-            }
+            type = VpnEngineType.SING_BOX,
+            name = strings.engineSingBox,
+            subtitle = activeSingBoxProfile?.let { "${it.name} (${it.protocol.name})" } ?: strings.engineSingBoxSub,
+            icon = CyberIcons.Layers,
+            badgeText = badgeFromRegistry(
+                VpnEngineType.SING_BOX,
+                if (singBoxProfileCount > 0) "$singBoxProfileCount" else strings.engineNeedsProfileBadge,
+                if (singBoxProfileCount > 0) cyber.accentPrimary else cyber.connecting
+            ).first,
+            badgeColor = badgeFromRegistry(
+                VpnEngineType.SING_BOX,
+                if (singBoxProfileCount > 0) "$singBoxProfileCount" else strings.engineNeedsProfileBadge,
+                if (singBoxProfileCount > 0) cyber.accentPrimary else cyber.connecting
+            ).second,
+            registryNote = descriptorByType[VpnEngineType.SING_BOX]?.diagnosticsSummary.orEmpty()
         ),
         EngineRowSpec(
             type = VpnEngineType.TOR,
             name = strings.engineTor,
-            subtitle = strings.engineTorSub,
+            subtitle = preferences.torExitCountryCode.takeIf { it.isNotBlank() }?.let {
+                "Exit pref: ${CountryFlagHelper.toFlagEmoji(it)} $it • ${strings.engineTorSub}"
+            } ?: strings.engineTorSub,
             icon = CyberIcons.Globe,
-            badgeText = if (connectedEngine == VpnEngineType.TOR) strings.statusConnected else strings.engineReadyBadge,
-            badgeColor = if (connectedEngine == VpnEngineType.TOR) cyber.connected else cyber.accentPrimary
+            badgeText = badgeFromRegistry(VpnEngineType.TOR, strings.engineReadyBadge, cyber.accentPrimary).first,
+            badgeColor = badgeFromRegistry(VpnEngineType.TOR, strings.engineReadyBadge, cyber.accentPrimary).second,
+            registryNote = descriptorByType[VpnEngineType.TOR]?.diagnosticsSummary.orEmpty()
+        ),
+        EngineRowSpec(
+            type = VpnEngineType.PSIPHON,
+            name = strings.enginePsiphon,
+            subtitle = "${preferences.psiphonTransportStrategy.displayName} • ${preferences.psiphonEgressRegion.ifBlank { "Auto" }}",
+            icon = CyberIcons.Shield,
+            badgeText = badgeFromRegistry(VpnEngineType.PSIPHON, "Provider Pending", cyber.connecting).first,
+            badgeColor = badgeFromRegistry(VpnEngineType.PSIPHON, "Provider Pending", cyber.connecting).second,
+            registryNote = descriptorByType[VpnEngineType.PSIPHON]?.diagnosticsSummary.orEmpty()
         )
     )
 
@@ -764,8 +805,9 @@ internal fun ActiveEngineSelectionPanel(
         }
 
         engines.forEach { spec ->
-            val selected = preferences.selectedEngine == spec.type
-            val running = connectedEngine == spec.type
+            val selected = !preferences.chainEnabled && preferences.selectedEngine == spec.type
+            val running = !preferences.chainEnabled && connectedEngine == spec.type
+            val isExpanded = expandedEngine == spec.type
             val border = when {
                 running -> cyber.connected
                 selected -> cyber.accentPrimary
@@ -785,82 +827,320 @@ internal fun ActiveEngineSelectionPanel(
                     .fillMaxWidth()
                     .alpha(if (locked && !selected && !running) 0.65f else 1f)
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable(enabled = !locked) { onSelectEngine(spec.type) }
                     .testTag("home_engine_card_${spec.type.name.lowercase()}")
             ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !locked) { onSelectEngine(spec.type) }
+                            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = (if (running) cyber.connected else if (selected) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                .copy(alpha = 0.14f),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = spec.icon,
+                                    contentDescription = null,
+                                    tint = if (running) cyber.connected else if (selected) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = spec.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = spec.badgeColor.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = spec.badgeText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = spec.badgeColor,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = spec.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { expandedEngine = if (isExpanded) null else spec.type },
+                            modifier = Modifier.testTag("home_engine_cfg_${spec.type.name.lowercase()}")
+                        ) {
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "${strings.homeConfigureAction} ${spec.name}",
+                                tint = if (selected || isExpanded) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = isExpanded,
+                        enter = expandVertically(),
+                        exit = shrinkVertically()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HorizontalDivider(color = cyber.cardBorder)
+                            if (spec.registryNote.isNotBlank()) {
+                                Text(
+                                    text = spec.registryNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            when (spec.type) {
+                                VpnEngineType.AUTO_BEST -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = onRediscover,
+                                            enabled = !locked,
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("Rediscover", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onOpenEngineConfig(spec.type) },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("Protocol Options", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                VpnEngineType.WARP_WIREGUARD -> {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        WarpTransportMode.entries.forEach { mode ->
+                                            FilterChip(
+                                                selected = preferences.warpTransportMode == mode,
+                                                onClick = { if (!locked) onSelectWarpTransportMode(mode) },
+                                                label = { Text(mode.displayName, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = onNavigateCleanIp,
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("Scan Clean IP", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onOpenEngineConfig(spec.type) },
+                                            modifier = Modifier.weight(1f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Text("WireGuard & WARP", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+                                VpnEngineType.AETHER_MASQUE -> {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        AetherProtocolMode.entries.forEach { mode ->
+                                            FilterChip(
+                                                selected = preferences.selectedAetherMode == mode,
+                                                onClick = { if (!locked) onSelectAetherMode(mode) },
+                                                label = { Text(mode.displayName, style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onOpenEngineConfig(spec.type) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Open Aether Settings", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                VpnEngineType.TOR -> {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf("" to "Auto", "US" to "US", "DE" to "DE", "NL" to "NL", "CH" to "CH").forEach { (cc, lbl) ->
+                                            val flag = if (cc.isNotBlank()) "${CountryFlagHelper.toFlagEmoji(cc)} " else ""
+                                            FilterChip(
+                                                selected = preferences.torExitCountryCode.equals(cc, ignoreCase = true),
+                                                onClick = { if (!locked) onSelectTorCountry(cc) },
+                                                label = { Text("$flag$lbl", style = MaterialTheme.typography.labelSmall) }
+                                            )
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onOpenEngineConfig(spec.type) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("Tor Upstream Proxy & Circuits", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                                else -> {
+                                    OutlinedButton(
+                                        onClick = { onOpenEngineConfig(spec.type) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text("${strings.homeConfigureAction} ${spec.name}", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Coordinated Multi-Hop Engine Chain Mode Card (single Android VpnService owner)
+        val chainBorder = if (preferences.chainEnabled) cyber.accentPrimary else cyber.cardBorder
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (preferences.chainEnabled) cyber.accentPrimary.copy(alpha = if (cyber.isDark) 0.14f else 0.11f) else cyber.cardSurface,
+            border = BorderStroke(if (preferences.chainEnabled) 1.5.dp else 1.dp, chainBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(if (locked && !preferences.chainEnabled) 0.65f else 1f)
+                .clip(RoundedCornerShape(14.dp))
+                .testTag("home_engine_chain_card")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
+                        .clickable { chainExpanded = !chainExpanded }
+                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = (if (running) cyber.connected else if (selected) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            .copy(alpha = 0.14f),
+                        color = (if (preferences.chainEnabled) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.14f),
                         modifier = Modifier.size(36.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = spec.icon,
+                                imageVector = CyberIcons.Hub,
                                 contentDescription = null,
-                                tint = if (running) cyber.connected else if (selected) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (preferences.chainEnabled) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
                     }
-
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = spec.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = spec.badgeColor.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = spec.badgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = spec.badgeColor,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
                         Text(
-                            text = spec.subtitle,
+                            text = "Multi-Hop Chain Mode",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (preferences.chainEnabled) FontWeight.Bold else FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${engineLabel(preferences.chainHop1, strings)} → ${engineLabel(preferences.chainHop2, strings)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Switch(
+                        checked = preferences.chainEnabled,
+                        enabled = !locked,
+                        onCheckedChange = { enabled ->
+                            onToggleChainMode(enabled)
+                            if (enabled) chainExpanded = true
+                        }
+                    )
+                }
 
-                    IconButton(
-                        onClick = { onOpenEngineConfig(spec.type) },
-                        modifier = Modifier.testTag("home_engine_cfg_${spec.type.name.lowercase()}")
+                AnimatedVisibility(visible = chainExpanded) {
+                    val verifiedPairs = listOf(
+                        VpnEngineType.WARP_WIREGUARD to VpnEngineType.TOR,
+                        VpnEngineType.AETHER_MASQUE to VpnEngineType.TOR,
+                        VpnEngineType.WARP_WIREGUARD to VpnEngineType.PERSONAL_WORKER,
+                        VpnEngineType.WARP_WIREGUARD to VpnEngineType.SING_BOX,
+                        VpnEngineType.WARP_WIREGUARD to VpnEngineType.PSIPHON,
+                        VpnEngineType.PERSONAL_WORKER to VpnEngineType.TOR,
+                        VpnEngineType.SING_BOX to VpnEngineType.TOR,
+                        VpnEngineType.PSIPHON to VpnEngineType.TOR
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(
-                            imageVector = CyberIcons.Tune,
-                            contentDescription = "${strings.homeConfigureAction} ${spec.name}",
-                            tint = if (selected) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                        HorizontalDivider(color = cyber.cardBorder)
+                        Text(
+                            text = "Verified two-hop chains under one VpnService (Hop 2 routes strictly over Hop 1's local SOCKS5; incompatible chains like Psiphon→WARP or Psiphon→Psiphon are blocked).",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            verifiedPairs.forEach { (h1, h2) ->
+                                val isSel = preferences.chainHop1 == h1 && preferences.chainHop2 == h2
+                                FilterChip(
+                                    selected = isSel,
+                                    onClick = {
+                                        if (!locked) {
+                                            onSelectChainPair(h1, h2)
+                                            if (!preferences.chainEnabled) onToggleChainMode(true)
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "${shortEngineTag(h1)} → ${shortEngineTag(h2)}",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun shortEngineTag(engine: VpnEngineType): String = when (engine) {
+    VpnEngineType.WARP_WIREGUARD -> "WARP"
+    VpnEngineType.AETHER_MASQUE -> "Aether"
+    VpnEngineType.TOR -> "Tor"
+    VpnEngineType.PSIPHON -> "Psiphon"
+    VpnEngineType.PERSONAL_WORKER -> "Worker"
+    VpnEngineType.SING_BOX -> "sing-box"
+    VpnEngineType.AUTO_BEST -> "Auto"
 }
 
 /**

@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Warning
@@ -26,9 +25,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,18 +51,23 @@ import com.cybermux.core.designsystem.StatusPill
 import com.cybermux.core.localization.AppLocaleManager
 import com.cybermux.core.localization.CyberStrings
 import com.cybermux.core.localization.LocalCyberStrings
+import com.cybermux.core.model.CountryFlagHelper
 import com.cybermux.core.model.TelegramProxyEndpoint
 import com.cybermux.core.model.TelegramProxyKind
 import java.text.DateFormat
 import java.util.Date
 
-private enum class TelegramFilterTab { ALL, MTPROTO, SOCKS5, HTTP_HTTPS, WEB }
+private enum class TelegramFilterTab { ALL, MTPROTO, SOCKS5 }
 
 /**
- * MuxVpn v2.5.0 Telegram Proxy Center:
- * Cleanly separates MTProto (standard/dd/ee Fake-TLS), SOCKS5, HTTP/HTTPS Proxy, and Telegram Web
- * with real protocol-matched probes, Auto Scan from public HTTPS feeds, Best Available ranking,
- * and direct `tg://proxy` / `tg://socks` Telegram handoff.
+ * MuxVpn Telegram Proxy — Automatic Discovery Only.
+ *
+ * Design principles:
+ * - Zero manual proxy address / port / secret entry in the user interface.
+ * - Minimal workflow: START SCAN → AUTOMATIC DISCOVERY → LIVE VERIFICATION → CONNECT TO TELEGRAM.
+ * - Only live, protocol-verified proxies (MTProto + SOCKS5) are shown in the usable list;
+ *   unavailable or untested proxies are automatically removed and never labeled as working.
+ * - Always displays a clear third-party proxy metadata/interference warning.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -71,7 +75,7 @@ fun TelegramProxyCenterScreen(
     proxies: List<TelegramProxyEndpoint>,
     isProbing: Boolean,
     feedback: String?,
-    onImportLinks: (String) -> Unit,
+    onImportLinks: (String) -> Unit = {},
     onProbeAll: () -> Unit,
     onProbeSingle: (TelegramProxyEndpoint) -> Unit,
     onToggleFavorite: (TelegramProxyEndpoint) -> Unit,
@@ -86,29 +90,30 @@ fun TelegramProxyCenterScreen(
     val strings = LocalCyberStrings.current
     val cyber = LocalCyberColors.current
     val clipboard = LocalClipboardManager.current
-    var importText by remember { mutableStateOf("") }
     var selectedTab by rememberSaveable { mutableStateOf(TelegramFilterTab.ALL) }
 
-    val filteredProxies = remember(proxies, selectedTab) {
+    // Strictly display ONLY verified, live MTProto / SOCKS5 proxies in the usable list!
+    val verifiedOnly = remember(proxies) {
+        proxies.filter {
+            it.verifiedReachable &&
+                (it.kind == TelegramProxyKind.MTPROTO || it.kind == TelegramProxyKind.SOCKS5)
+        }
+    }
+
+    val filteredProxies = remember(verifiedOnly, selectedTab) {
         val base = when (selectedTab) {
-            TelegramFilterTab.ALL -> proxies
-            TelegramFilterTab.MTPROTO -> proxies.filter { it.kind == TelegramProxyKind.MTPROTO }
-            TelegramFilterTab.SOCKS5 -> proxies.filter { it.kind == TelegramProxyKind.SOCKS5 }
-            TelegramFilterTab.HTTP_HTTPS -> proxies.filter { it.kind == TelegramProxyKind.HTTP_HTTPS }
-            TelegramFilterTab.WEB -> proxies.filter { it.kind == TelegramProxyKind.WEB }
+            TelegramFilterTab.ALL -> verifiedOnly
+            TelegramFilterTab.MTPROTO -> verifiedOnly.filter { it.kind == TelegramProxyKind.MTPROTO }
+            TelegramFilterTab.SOCKS5 -> verifiedOnly.filter { it.kind == TelegramProxyKind.SOCKS5 }
         }
         base.sortedWith(
             compareByDescending<TelegramProxyEndpoint> { it.isFavorite }
-                .thenByDescending { it.verifiedReachable }
                 .thenBy { it.latencyMs ?: Int.MAX_VALUE }
         )
     }
 
     val bestAvailableId = remember(filteredProxies) {
-        filteredProxies
-            .filter { it.verifiedReachable }
-            .minByOrNull { it.latencyMs ?: Int.MAX_VALUE }
-            ?.id
+        filteredProxies.minByOrNull { it.latencyMs ?: Int.MAX_VALUE }?.id
     }
 
     LazyColumn(
@@ -127,7 +132,7 @@ fun TelegramProxyCenterScreen(
                 Column {
                     Text(strings.telegramCenterTitle, style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        strings.telegramCenterSubtitle,
+                        text = "Automatic Proxy Discovery • Verified MTProto & SOCKS5",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -135,8 +140,9 @@ fun TelegramProxyCenterScreen(
             }
         }
 
-        item(key = "security_and_coexistence") {
-            GlassCard(accentBorder = cyber.connecting.copy(alpha = 0.45f)) {
+        // Public Third-Party Proxy Warning & Cloudflare Distinction
+        item(key = "security_warning") {
+            GlassCard(accentBorder = cyber.connecting.copy(alpha = 0.50f)) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.Top
@@ -149,11 +155,6 @@ fun TelegramProxyCenterScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = strings.telegramCoexistenceNote,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cyber.accentPrimary
-                        )
-                        Text(
                             text = strings.telegramCloudflareHonestNote,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -163,108 +164,91 @@ fun TelegramProxyCenterScreen(
             }
         }
 
-        item(key = "import_card") {
-            GlassCard {
-                Text(strings.telegramImportHeader, style = MaterialTheme.typography.titleSmall)
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = importText,
-                    onValueChange = { importText = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("telegram_import_input"),
-                    minLines = 3,
-                    maxLines = 6,
-                    placeholder = {
-                        Text(
-                            strings.telegramImportHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    shape = RoundedCornerShape(12.dp)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            if (importText.isNotBlank()) {
-                                onImportLinks(importText)
-                                importText = ""
-                            }
-                        },
-                        enabled = importText.isNotBlank(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("telegram_import_btn"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(CyberIcons.TelegramPlane, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.telegramImportBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = onAutoScanPublicSources,
-                        enabled = !isProbing,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("telegram_auto_scan_btn"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(CyberIcons.Radar, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(strings.telegramAutoScanBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                feedback?.let { fb ->
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = fb,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        item(key = "actions_and_tabs") {
-            GlassCard {
+        // Automatic Scan & Refresh Card (zero manual proxy host/port/secret entry!)
+        item(key = "auto_discovery_card") {
+            GlassCard(accentBorder = cyber.accentPrimary.copy(alpha = 0.45f)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = AppLocaleCompat.countSummary(
-                            proxies.count { it.verifiedReachable },
-                            proxies.size,
-                            strings
-                        ),
-                        style = MaterialTheme.typography.titleSmall
+                        text = "Automatic Proxy Discovery",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
                     )
-                    if (isProbing) {
-                        StatusPill(text = strings.pingTestingLabel, color = cyber.connecting)
+                    StatusPill(
+                        text = if (isProbing) strings.pingTestingLabel else "${verifiedOnly.size} ${strings.badgeVerified}",
+                        color = if (isProbing) cyber.connecting else if (verifiedOnly.isNotEmpty()) cyber.connected else cyber.accentPrimary
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Fetches public MTProto & SOCKS5 proxies, validates every secret and protocol handshake live, removes dead servers, and ranks verified proxies by latency.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (isProbing) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = cyber.accentPrimary)
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onAutoScanPublicSources,
+                        enabled = !isProbing,
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .heightIn(min = 48.dp)
+                            .testTag("telegram_auto_scan_btn"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(CyberIcons.Radar, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (verifiedOnly.isEmpty()) strings.scanStartBtn else "Refresh Scan",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onProbeAll,
+                        enabled = verifiedOnly.isNotEmpty() && !isProbing,
+                        modifier = Modifier
+                            .weight(0.75f)
+                            .heightIn(min = 48.dp)
+                            .testTag("telegram_probe_all_btn"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Re-test", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                feedback?.takeIf { it.isNotBlank() }?.let { fb ->
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = fb,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cyber.accentPrimary
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val mtCount = proxies.count { it.kind == TelegramProxyKind.MTPROTO }
-                    val socksCount = proxies.count { it.kind == TelegramProxyKind.SOCKS5 }
-                    val httpCount = proxies.count { it.kind == TelegramProxyKind.HTTP_HTTPS }
-                    val webCount = proxies.count { it.kind == TelegramProxyKind.WEB }
+                    val mtCount = verifiedOnly.count { it.kind == TelegramProxyKind.MTPROTO }
+                    val socksCount = verifiedOnly.count { it.kind == TelegramProxyKind.SOCKS5 }
                     FilterChip(
                         selected = selectedTab == TelegramFilterTab.ALL,
                         onClick = { selectedTab = TelegramFilterTab.ALL },
-                        label = { Text("${strings.profilesFilterAll} (${proxies.size})") }
+                        label = { Text("${strings.profilesFilterAll} (${verifiedOnly.size})") }
                     )
                     FilterChip(
                         selected = selectedTab == TelegramFilterTab.MTPROTO,
@@ -276,48 +260,6 @@ fun TelegramProxyCenterScreen(
                         onClick = { selectedTab = TelegramFilterTab.SOCKS5 },
                         label = { Text("${strings.telegramKindSocks5} ($socksCount)") }
                     )
-                    FilterChip(
-                        selected = selectedTab == TelegramFilterTab.HTTP_HTTPS,
-                        onClick = { selectedTab = TelegramFilterTab.HTTP_HTTPS },
-                        label = { Text("${strings.telegramKindHttp} ($httpCount)") }
-                    )
-                    FilterChip(
-                        selected = selectedTab == TelegramFilterTab.WEB,
-                        onClick = { selectedTab = TelegramFilterTab.WEB },
-                        label = { Text("${strings.telegramKindWeb} ($webCount)") }
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onProbeAll,
-                        enabled = proxies.isNotEmpty() && !isProbing,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("telegram_probe_all_btn"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.telegramProbeAllBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = onPruneDead,
-                        enabled = proxies.isNotEmpty(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("telegram_prune_btn"),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(strings.telegramPruneBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
                 }
             }
         }
@@ -326,7 +268,11 @@ fun TelegramProxyCenterScreen(
             item(key = "empty_state") {
                 GlassCard {
                     Text(
-                        text = strings.telegramEmptyState,
+                        text = if (isProbing) {
+                            "Discovering and live-testing Telegram proxies…"
+                        } else {
+                            "No verified proxies yet. Tap START SCAN to automatically discover and verify live MTProto & SOCKS5 proxies. Untested or unreachable servers are never displayed."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -334,12 +280,11 @@ fun TelegramProxyCenterScreen(
             }
         } else {
             items(filteredProxies, key = { it.id }) { proxy ->
-                ProxyCard(
+                VerifiedTelegramProxyCard(
                     proxy = proxy,
                     isBestAvailable = proxy.id == bestAvailableId,
                     onProbeSingle = onProbeSingle,
                     onToggleFavorite = onToggleFavorite,
-                    onDelete = onDelete,
                     onOpenInTelegram = onOpenInTelegram,
                     onShareLink = onShareLink,
                     clipboard = clipboard,
@@ -350,14 +295,12 @@ fun TelegramProxyCenterScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ProxyCard(
+private fun VerifiedTelegramProxyCard(
     proxy: TelegramProxyEndpoint,
     isBestAvailable: Boolean,
     onProbeSingle: (TelegramProxyEndpoint) -> Unit,
     onToggleFavorite: (TelegramProxyEndpoint) -> Unit,
-    onDelete: (TelegramProxyEndpoint) -> Unit,
     onOpenInTelegram: (String) -> Unit,
     onShareLink: (String) -> Unit,
     clipboard: androidx.compose.ui.platform.ClipboardManager,
@@ -365,150 +308,118 @@ private fun ProxyCard(
 ) {
     val strings = LocalCyberStrings.current
     val cyber = LocalCyberColors.current
-    val title = proxy.displayName.ifBlank { "${proxy.server}:${proxy.port}" }
     val kindLabel = when (proxy.kind) {
         TelegramProxyKind.MTPROTO -> strings.telegramKindMtproto
         TelegramProxyKind.SOCKS5 -> strings.telegramKindSocks5
-        TelegramProxyKind.HTTP_HTTPS -> strings.telegramKindHttp
-        TelegramProxyKind.WEB -> strings.telegramKindWeb
+        else -> proxy.kind.name
     }
-    val accent = when {
-        proxy.verifiedReachable -> cyber.connected
-        proxy.consecutiveFailures > 0 -> cyber.error
-        else -> cyber.accentPrimary
-    }
+    val flag = CountryFlagHelper.toFlagEmoji(proxy.verifiedCountryCode)
+    val countryLabel = listOfNotNull(
+        flag.takeIf { it.isNotBlank() },
+        proxy.verifiedCountryName.takeIf { it.isNotBlank() } ?: proxy.verifiedCountryCode.takeIf { it.isNotBlank() }
+    ).joinToString(" ")
 
-    GlassCard(accentBorder = accent.copy(alpha = if (isBestAvailable) 0.70f else 0.45f)) {
+    GlassCard(accentBorder = cyber.connected.copy(alpha = if (isBestAvailable) 0.70f else 0.42f)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { onToggleFavorite(proxy) }) {
+            IconButton(onClick = { onToggleFavorite(proxy) }, modifier = Modifier.size(36.dp)) {
                 Icon(
                     imageVector = if (proxy.isFavorite) Icons.Rounded.Star else CyberIcons.StarOutline,
                     contentDescription = "Favorite",
                     tint = if (proxy.isFavorite) cyber.accentPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
+            Spacer(modifier = Modifier.width(4.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = title,
+                    text = AppLocaleManager.ltrIsolate("${proxy.server}:${proxy.port}"),
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                val subtitleLine = buildString {
-                    append(proxy.sourceLabel.take(24).ifBlank { kindLabel })
+                val meta = buildString {
+                    append(kindLabel)
                     if (proxy.secretVariant.isNotBlank()) append(" • ${proxy.secretVariant}")
-                    if (proxy.fakeTlsSni.isNotBlank()) append(" (${proxy.fakeTlsSni})")
+                    if (countryLabel.isNotBlank()) append(" • $countryLabel")
                 }
                 Text(
-                    text = subtitleLine,
+                    text = meta,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (isBestAvailable) {
-                    StatusPill(text = strings.telegramBestAvailableBadge, color = cyber.connected)
-                }
-                StatusPill(text = kindLabel, color = accent)
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = AppLocaleManager.ltrIsolate("${proxy.server}:${proxy.port}"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cyber.accentPrimary
                 )
                 if (proxy.lastCheckedEpochMs > 0L) {
                     val formattedTime = remember(proxy.lastCheckedEpochMs) {
                         DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(proxy.lastCheckedEpochMs))
                     }
                     Text(
-                        text = AppLocaleManager.ltrIsolate(formattedTime),
+                        text = AppLocaleManager.ltrIsolate("Verified $formattedTime"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            when {
-                proxy.verifiedReachable -> StatusPill(
-                    text = proxy.latencyMs?.let { AppLocaleManager.ltrIsolate("${strings.badgeVerified} • ${it}ms") }
-                        ?: strings.badgeVerified,
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (isBestAvailable) {
+                    StatusPill(text = strings.telegramBestAvailableBadge, color = cyber.connected)
+                }
+                StatusPill(
+                    text = proxy.latencyMs?.let { AppLocaleManager.ltrIsolate("${it} ms") } ?: strings.badgeVerified,
                     color = cyber.connected
                 )
-                proxy.consecutiveFailures > 0 -> StatusPill(text = strings.badgeUnavailable, color = cyber.error)
-                else -> StatusPill(text = strings.badgeUntested, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        proxy.lastError?.let { err ->
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = AppLocaleManager.ltrIsolate(err.take(120)),
-                style = MaterialTheme.typography.labelSmall,
-                color = cyber.error,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val deepLink = proxy.telegramAppDeepLink()
-            if (deepLink != null) {
-                TextButton(onClick = { onOpenInTelegram(deepLink) }) {
-                    Icon(CyberIcons.TelegramPlane, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(strings.telegramOpenInTelegramBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                }
-            } else if (proxy.kind == TelegramProxyKind.WEB) {
-                TextButton(onClick = { onOpenInTelegram(proxy.shareLink()) }) {
-                    Icon(CyberIcons.OpenExternal, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(strings.aiOpenServiceBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                }
+            val deepLink = proxy.telegramAppDeepLink() ?: proxy.shareLink()
+            Button(
+                onClick = { onOpenInTelegram(deepLink) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(CyberIcons.TelegramPlane, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Connect to Telegram", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = { clipboard.setText(AnnotatedString(proxy.shareLink())) }) {
-                Icon(CyberIcons.Copy, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(copyLabel, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            OutlinedButton(
+                onClick = { clipboard.setText(AnnotatedString(proxy.shareLink())) },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Icon(CyberIcons.Copy, contentDescription = copyLabel, modifier = Modifier.size(16.dp))
             }
-            TextButton(onClick = { onProbeSingle(proxy) }) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(strings.telegramProbeBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            OutlinedButton(
+                onClick = { onProbeSingle(proxy) },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = strings.telegramProbeBtn, modifier = Modifier.size(16.dp))
             }
-            TextButton(onClick = { onShareLink(proxy.shareLink()) }) {
-                Icon(CyberIcons.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(strings.profilesShareBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-            }
-            TextButton(onClick = { onDelete(proxy) }) {
-                Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(15.dp), tint = cyber.error)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(strings.deleteAction, style = MaterialTheme.typography.labelSmall, color = cyber.error, maxLines = 1)
-            }
+        }
+        TextButton(
+            onClick = { onShareLink(proxy.shareLink()) },
+            modifier = Modifier.align(Alignment.End),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+        ) {
+            Icon(CyberIcons.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(strings.profilesShareBtn, style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
-/** Small formatting helper kept package-private so the screen stays declarative. */
+/** Small formatting helper kept for compatibility. */
 object AppLocaleCompat {
     fun countSummary(verified: Int, total: Int, strings: CyberStrings): String =
-        AppLocaleManager.ltrIsolate(
-            if (total == 0) "0 / 0 ${strings.badgeVerified}" else "$verified / $total ${strings.badgeVerified}"
-        )
+        AppLocaleManager.ltrIsolate("$verified ${strings.badgeVerified}")
 }

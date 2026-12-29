@@ -2,9 +2,11 @@ package com.cybermux.vpn.scanner
 
 import com.cybermux.core.model.EndpointScanMode
 import com.cybermux.core.model.EndpointStatus
+import com.cybermux.core.model.EndpointVerificationStage
 import com.cybermux.core.model.IpType
 import com.cybermux.core.model.ReputationGrade
 import com.cybermux.core.model.ScanProgress
+import com.cybermux.core.model.ScanResultCategory
 import com.cybermux.core.model.ScannedEndpoint
 import com.cybermux.core.model.ScoreWeights
 import com.cybermux.vpn.scanner.crypto.NoiseWireGuard
@@ -512,6 +514,8 @@ class CloudflareEdgeTlsProber(
             port = candidate.port,
             protocol = "CF-Edge-TLS",
             status = status,
+            category = ScanResultCategory.CLEAN_IP_CANDIDATE,
+            verificationStage = EndpointVerificationStage.PROTOCOL_COMPATIBLE,
             latencyMs = tcpMs,
             medianLatencyMs = totalRtt,
             jitterMs = abs((httpsMs ?: 0) - (tcpMs ?: 0)),
@@ -582,12 +586,18 @@ class CloudflareEdgeTlsProber(
         reason: String
     ): ScannedEndpoint {
         val isCf = WarpEndpointPool.isKnownCloudflareEdgeIp(candidate.ip)
+        val stage = when {
+            tcpMs != null -> EndpointVerificationStage.REACHABLE
+            else -> EndpointVerificationStage.DISCOVERED
+        }
         return ScannedEndpoint(
             id = candidate.id,
             ip = candidate.ip,
             port = candidate.port,
             protocol = "CF-Edge-TLS",
             status = EndpointStatus.UNAVAILABLE,
+            category = ScanResultCategory.CLEAN_IP_CANDIDATE,
+            verificationStage = stage,
             tcpConnectMs = tcpMs,
             tlsHandshakeMs = tlsMs,
             packetLossPercent = 100.0,
@@ -635,18 +645,20 @@ class RealWarpHandshakeProber(
         val totalAttempts = probesPerEndpoint.coerceIn(1, 8)
         val effectiveTimeout = timeoutMs.coerceIn(350, 5000)
 
+        val dnsStart = System.nanoTime()
         val inetAddr = try {
             InetAddress.getByName(candidate.ip)
         } catch (e: Exception) {
-            return@withContext unavailableEndpoint(candidate, ispFingerprint, now, "DNS error: ${e.message}")
+            return@withContext unavailableEndpoint(candidate, ispFingerprint, now, "DNS error: ${e.message}", null)
         }
+        val dnsMs = ((System.nanoTime() - dnsStart) / 1_000_000L).toInt().coerceAtLeast(0)
 
         DatagramSocket().use { socket ->
             try {
                 socket.soTimeout = effectiveTimeout
                 socket.connect(InetSocketAddress(inetAddr, candidate.port))
             } catch (e: Exception) {
-                return@withContext unavailableEndpoint(candidate, ispFingerprint, now, "Socket error: ${e.message}")
+                return@withContext unavailableEndpoint(candidate, ispFingerprint, now, "Socket error: ${e.message}", dnsMs)
             }
 
             val rxBuf = ByteArray(512)
@@ -738,6 +750,15 @@ class RealWarpHandshakeProber(
             reputationGrade = reputation,
             protocol = candidate.protocol
         )
+        val category = if (isDocumentedWarpPrefix || candidate.protocol.startsWith("WARP")) {
+            ScanResultCategory.WARP_COMPATIBLE_ENDPOINT
+        } else {
+            ScanResultCategory.WIREGUARD_SERVER_ENDPOINT
+        }
+        val stage = when {
+            succeeded > 0 -> EndpointVerificationStage.AUTHENTICATED
+            else -> EndpointVerificationStage.DISCOVERED
+        }
 
         ScannedEndpoint(
             id = candidate.id,
@@ -745,6 +766,9 @@ class RealWarpHandshakeProber(
             port = candidate.port,
             protocol = candidate.protocol,
             status = status,
+            category = category,
+            verificationStage = stage,
+            dnsLatencyMs = dnsMs,
             latencyMs = minLatency,
             medianLatencyMs = medianLatency,
             jitterMs = if (succeeded > 0) jitter else null,
@@ -772,7 +796,8 @@ class RealWarpHandshakeProber(
         candidate: EndpointCandidate,
         ispFingerprint: String,
         now: Long,
-        reason: String
+        reason: String,
+        dnsMs: Int?
     ): ScannedEndpoint {
         val isCf = WarpEndpointPool.isKnownCloudflareWarpIp(candidate.ip)
         return ScannedEndpoint(
@@ -781,6 +806,13 @@ class RealWarpHandshakeProber(
             port = candidate.port,
             protocol = candidate.protocol,
             status = EndpointStatus.UNAVAILABLE,
+            category = if (isCf || candidate.protocol.startsWith("WARP")) {
+                ScanResultCategory.WARP_COMPATIBLE_ENDPOINT
+            } else {
+                ScanResultCategory.WIREGUARD_SERVER_ENDPOINT
+            },
+            verificationStage = EndpointVerificationStage.DISCOVERED,
+            dnsLatencyMs = dnsMs,
             packetLossPercent = 100.0,
             probesSent = 1,
             probesSucceeded = 0,

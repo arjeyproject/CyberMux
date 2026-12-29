@@ -67,6 +67,11 @@ class PreferencesRepository(private val context: Context) {
         val TOR_AUTO_RETRY = booleanPreferencesKey("tor_auto_retry")
         val TOR_EXIT_COUNTRY = stringPreferencesKey("tor_exit_country_code")
         val TOR_UPSTREAM_PROXY = stringPreferencesKey("tor_upstream_proxy")
+        val TOR_UPSTREAM_PROXY_ENABLED = booleanPreferencesKey("tor_upstream_proxy_enabled")
+        val TOR_UPSTREAM_FALLBACK_DIRECT = booleanPreferencesKey("tor_upstream_fallback_direct")
+        val CHAIN_ENABLED = booleanPreferencesKey("chain_enabled")
+        val CHAIN_HOP_1 = stringPreferencesKey("chain_hop_1")
+        val CHAIN_HOP_2 = stringPreferencesKey("chain_hop_2")
         val PSIPHON_SPONSOR_ID = stringPreferencesKey("psiphon_sponsor_id")
         val PSIPHON_PROPAGATION_CHANNEL_ID = stringPreferencesKey("psiphon_propagation_channel_id")
         val PSIPHON_EGRESS_REGION = stringPreferencesKey("psiphon_egress_region")
@@ -82,6 +87,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     val preferences: Flow<AppPreferences> = context.cyberMuxDataStore.data.map { p ->
+        val rawTorProxy = p[Keys.TOR_UPSTREAM_PROXY] ?: ""
         AppPreferences(
             language = p[Keys.LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
                 ?: AppLanguage.ENGLISH,
@@ -128,7 +134,14 @@ class PreferencesRepository(private val context: Context) {
             torVpnMode = p[Keys.TOR_VPN_MODE] ?: true,
             torAutoRetry = p[Keys.TOR_AUTO_RETRY] ?: true,
             torExitCountryCode = p[Keys.TOR_EXIT_COUNTRY] ?: "",
-            torUpstreamProxy = p[Keys.TOR_UPSTREAM_PROXY] ?: "",
+            torUpstreamProxy = rawTorProxy,
+            torUpstreamProxyEnabled = p[Keys.TOR_UPSTREAM_PROXY_ENABLED] ?: rawTorProxy.isNotBlank(),
+            torUpstreamFallbackToDirect = p[Keys.TOR_UPSTREAM_FALLBACK_DIRECT] ?: true,
+            chainEnabled = p[Keys.CHAIN_ENABLED] ?: false,
+            chainHop1 = p[Keys.CHAIN_HOP_1]?.let { runCatching { VpnEngineType.valueOf(it) }.getOrNull() }
+                ?: VpnEngineType.WARP_WIREGUARD,
+            chainHop2 = p[Keys.CHAIN_HOP_2]?.let { runCatching { VpnEngineType.valueOf(it) }.getOrNull() }
+                ?: VpnEngineType.TOR,
             psiphonSponsorId = p[Keys.PSIPHON_SPONSOR_ID] ?: "",
             psiphonPropagationChannelId = p[Keys.PSIPHON_PROPAGATION_CHANNEL_ID] ?: "",
             psiphonEgressRegion = p[Keys.PSIPHON_EGRESS_REGION] ?: "",
@@ -196,7 +209,20 @@ class PreferencesRepository(private val context: Context) {
         it[Keys.TOR_EXIT_COUNTRY] = if (clean.length == 2 && clean.all { c -> c in 'A'..'Z' }) clean else ""
     }
     suspend fun setTorUpstreamProxy(proxyUrl: String) = edit {
-        it[Keys.TOR_UPSTREAM_PROXY] = proxyUrl.trim()
+        val clean = proxyUrl.trim()
+        it[Keys.TOR_UPSTREAM_PROXY] = clean
+        it[Keys.TOR_UPSTREAM_PROXY_ENABLED] = clean.isNotBlank()
+    }
+    suspend fun setTorUpstreamProxyEnabled(enabled: Boolean) = edit {
+        it[Keys.TOR_UPSTREAM_PROXY_ENABLED] = enabled
+    }
+    suspend fun setTorUpstreamFallbackToDirect(enabled: Boolean) = edit {
+        it[Keys.TOR_UPSTREAM_FALLBACK_DIRECT] = enabled
+    }
+    suspend fun setEngineChain(enabled: Boolean, hop1: VpnEngineType, hop2: VpnEngineType) = edit {
+        it[Keys.CHAIN_ENABLED] = enabled
+        it[Keys.CHAIN_HOP_1] = hop1.name
+        it[Keys.CHAIN_HOP_2] = hop2.name
     }
     suspend fun setPsiphonSponsorId(sponsorId: String) = edit {
         it[Keys.PSIPHON_SPONSOR_ID] = sponsorId.trim()

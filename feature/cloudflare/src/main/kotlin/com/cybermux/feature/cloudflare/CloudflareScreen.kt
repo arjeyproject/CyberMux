@@ -79,6 +79,12 @@ data class CloudflareUiState(
     val activeWorkerName: String = "",
     val activeWorkerUrl: String = "",
     val usageSnapshot: com.cybermux.core.model.CloudflareUsageSnapshot? = null,
+    val selectedWorkerDetails: com.cybermux.core.model.CloudflareWorkerDetails? = null,
+    val accountZones: List<com.cybermux.core.model.CloudflareZoneSummary> = emptyList(),
+    val zoneRoutes: List<com.cybermux.core.model.CloudflareWorkerRoute> = emptyList(),
+    val activeTailInfo: com.cybermux.core.model.CloudflareWorkerTailInfo? = null,
+    val diagnosticsJson: String? = null,
+    val wsProbeStatus: String? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val analyzedDiagnostic: CloudflareDiagnosticReport? = null
@@ -116,6 +122,20 @@ fun CloudflareScreen(
     onUpdatePersonalWorkerCustomDomain: (String, String) -> Unit = { _, _ -> },
     onCopyPersonalWorkerUri: (PersonalWorkerConfig, Boolean) -> String? = { _, _ -> null },
     onExportPersonalWorkerJson: (PersonalWorkerConfig) -> String = { "" },
+    onImportPersonalWorkerToSingBox: (PersonalWorkerConfig, Boolean) -> Unit = { _, _ -> },
+    onRegeneratePersonalWorkerCredentials: (PersonalWorkerConfig) -> Unit = {},
+    onOpenWorkerDashboard: (scriptName: String, workerUrl: String?, wsPath: String, cleanEdgeIp: String) -> Unit = { _, _, _, _ -> },
+    onSetWorkerPlainTextVar: (scriptName: String, key: String, value: String) -> Unit = { _, _, _ -> },
+    onSetWorkerSecret: (scriptName: String, key: String, value: String) -> Unit = { _, _, _ -> },
+    onDeleteWorkerSecret: (scriptName: String, key: String) -> Unit = { _, _ -> },
+    onAttachWorkerDomain: (scriptName: String, zoneId: String, hostname: String) -> Unit = { _, _, _ -> },
+    onDeleteWorkerDomain: (scriptName: String, domainId: String) -> Unit = { _, _ -> },
+    onLoadZoneRoutes: (zoneId: String) -> Unit = {},
+    onCreateZoneRoute: (zoneId: String, pattern: String, scriptName: String) -> Unit = { _, _, _ -> },
+    onDeleteZoneRoute: (zoneId: String, routeId: String) -> Unit = { _, _ -> },
+    onStartWorkerTail: (scriptName: String) -> Unit = {},
+    onFetchWorkerDiagnostics: (workerUrl: String) -> Unit = {},
+    onTestWorkerWebSocket101: (dialHost: String, sniHost: String, wsPath: String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -123,6 +143,9 @@ fun CloudflareScreen(
     val clipboard = LocalClipboardManager.current
 
     var tokenInput by remember { mutableStateOf("") }
+    var selectedPermissionProfile by rememberSaveable {
+        mutableStateOf(com.cybermux.core.model.CloudflarePermissionProfile.BASIC)
+    }
     var workerNameInput by rememberSaveable { mutableStateOf("") }
     var selectedTemplate by rememberSaveable { mutableStateOf(WorkerTemplateKind.PERSONAL_BPB_FULL) }
     var wsPathInput by rememberSaveable { mutableStateOf("/ws") }
@@ -139,6 +162,51 @@ fun CloudflareScreen(
     var pendingDeletePersonal by remember { mutableStateOf<PersonalWorkerConfig?>(null) }
     var deleteConfirmationText by remember { mutableStateOf("") }
     var pendingUpdateWorker by remember { mutableStateOf<CloudflareWorkerSummary?>(null) }
+    var qrPreviewTarget by remember { mutableStateOf<Triple<PersonalWorkerConfig, String, Boolean>?>(null) }
+    var managedWorkerTarget by remember { mutableStateOf<ManagedWorkerTarget?>(null) }
+
+    qrPreviewTarget?.let { (pw, uri, isTrojan) ->
+        WorkerQrModalDialog(
+            title = pw.displayName.ifBlank { pw.scriptName },
+            protocolBadge = if (isTrojan) "Trojan-WS" else "VLESS-WS",
+            uri = uri,
+            onCopyUri = { clipboard.setText(AnnotatedString(uri)) },
+            onImportToSingBox = { onImportPersonalWorkerToSingBox(pw, isTrojan) },
+            onDismiss = { qrPreviewTarget = null }
+        )
+    }
+
+    managedWorkerTarget?.let { target ->
+        WorkerDashboardManagementDialog(
+            scriptName = target.scriptName,
+            workerUrl = target.workerUrl,
+            isLoading = state.isLoading,
+            details = state.selectedWorkerDetails?.takeIf { it.scriptName == target.scriptName },
+            zones = state.accountZones,
+            routes = state.zoneRoutes,
+            tailInfo = state.activeTailInfo,
+            diagnosticsJson = state.diagnosticsJson,
+            wsProbeStatus = state.wsProbeStatus,
+            onRefreshDetails = {
+                onOpenWorkerDashboard(target.scriptName, target.workerUrl, target.wsPath, target.cleanEdgeIp)
+            },
+            onSetPlainTextVar = { k, v -> onSetWorkerPlainTextVar(target.scriptName, k, v) },
+            onSetSecret = { k, v -> onSetWorkerSecret(target.scriptName, k, v) },
+            onDeleteSecret = { k -> onDeleteWorkerSecret(target.scriptName, k) },
+            onAttachDomain = { z, h -> onAttachWorkerDomain(target.scriptName, z, h) },
+            onDeleteDomain = { d -> onDeleteWorkerDomain(target.scriptName, d) },
+            onLoadZoneRoutes = onLoadZoneRoutes,
+            onCreateZoneRoute = { z, p -> onCreateZoneRoute(z, p, target.scriptName) },
+            onDeleteZoneRoute = onDeleteZoneRoute,
+            onStartTail = { onStartWorkerTail(target.scriptName) },
+            onFetchDiagnostics = { target.workerUrl?.let(onFetchWorkerDiagnostics) },
+            onTestWebSocket101 = {
+                val host = target.workerUrl?.removePrefix("https://")?.substringBefore('/') ?: return@WorkerDashboardManagementDialog
+                onTestWorkerWebSocket101(target.cleanEdgeIp.ifBlank { host }, host, target.wsPath)
+            },
+            onDismiss = { managedWorkerTarget = null }
+        )
+    }
 
     if (showConnectExistingDialog) {
         AlertDialog(
@@ -461,6 +529,71 @@ fun CloudflareScreen(
                             Text("JSON", style = MaterialTheme.typography.labelSmall)
                         }
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (pw.isTunnelCapable) {
+                            OutlinedButton(
+                                onClick = {
+                                    val uri = onCopyPersonalWorkerUri(pw, pw.useTrojanClient)
+                                    if (!uri.isNullOrBlank()) {
+                                        qrPreviewTarget = Triple(pw, uri, pw.useTrojanClient)
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("QR Code", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(
+                                onClick = { onImportPersonalWorkerToSingBox(pw, pw.useTrojanClient) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Import sing-box", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onTestWorkerWebSocket101(
+                                        pw.cleanEdgeIp.ifBlank { pw.effectiveServerName },
+                                        pw.effectiveServerName,
+                                        pw.wsPath
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Test WS 101", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                        if (state.account != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    managedWorkerTarget = ManagedWorkerTarget(
+                                        scriptName = pw.scriptName,
+                                        workerUrl = pw.workerUrl,
+                                        wsPath = pw.wsPath,
+                                        cleanEdgeIp = pw.cleanEdgeIp
+                                    )
+                                    onOpenWorkerDashboard(pw.scriptName, pw.workerUrl, pw.wsPath, pw.cleanEdgeIp)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Dashboard", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(
+                                onClick = { onRegeneratePersonalWorkerCredentials(pw) },
+                                enabled = !state.isLoading,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Rotate Keys", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     if (pw.templateKind == WorkerTemplateKind.PERSONAL_BPB_FULL) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
@@ -491,7 +624,7 @@ fun CloudflareScreen(
             }
         }
 
-        // Section A: Account Connection & Guided Token Setup
+        // Section A: Account Connection & Guided Least-Privilege Token Setup
         item(key = "account_card") {
             GlassCard(accentBorder = cyber.accentPrimary.copy(alpha = 0.45f)) {
                 if (state.account == null) {
@@ -506,19 +639,10 @@ fun CloudflareScreen(
                     Text(strings.cfTokenGuideStep3, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = cyber.cardSecondary,
-                        border = BorderStroke(1.dp, cyber.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = strings.cfRequiredPermsLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = cyber.accentPrimary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                        )
-                    }
+                    CloudflarePermissionProfileGuide(
+                        selectedProfile = selectedPermissionProfile,
+                        onSelectProfile = { selectedPermissionProfile = it }
+                    )
 
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
@@ -875,14 +999,33 @@ fun CloudflareScreen(
                                 }
                             }
                         }
-                        if (!isSelected && !worker.subdomainUrl.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             OutlinedButton(
-                                onClick = { onConnectExistingWorker(worker.name, worker.subdomainUrl!!) },
+                                onClick = {
+                                    managedWorkerTarget = ManagedWorkerTarget(
+                                        scriptName = worker.name,
+                                        workerUrl = worker.subdomainUrl,
+                                        wsPath = "/ws",
+                                        cleanEdgeIp = ""
+                                    )
+                                    onOpenWorkerDashboard(worker.name, worker.subdomainUrl, "/ws", "")
+                                },
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                             ) {
-                                Text(strings.singboxSetActiveBtn, style = MaterialTheme.typography.labelMedium)
+                                Text("Manage", style = MaterialTheme.typography.labelMedium)
+                            }
+                            if (!isSelected && !worker.subdomainUrl.isNullOrBlank()) {
+                                OutlinedButton(
+                                    onClick = { onConnectExistingWorker(worker.name, worker.subdomainUrl!!) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Text(strings.singboxSetActiveBtn, style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
@@ -1008,6 +1151,13 @@ fun CloudflareScreen(
         }
     }
 }
+
+private data class ManagedWorkerTarget(
+    val scriptName: String,
+    val workerUrl: String?,
+    val wsPath: String,
+    val cleanEdgeIp: String
+)
 
 private fun formatDeployTime(epochMs: Long): String {
     val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)

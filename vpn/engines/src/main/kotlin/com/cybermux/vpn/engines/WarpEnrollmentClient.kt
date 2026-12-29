@@ -34,6 +34,8 @@ data class WarpAccountCredentials(
     val authToken: String = "",
     val warpEnabled: Boolean = false,
     val defaultEndpointV4: String = "162.159.192.1:2408",
+    val defaultEndpointV6: String = "[2606:4700:d0::a29f:c001]:2408",
+    val accountType: String = "free",
     val source: String = "cloudflare-api",
     val enrolledAtEpochMs: Long = System.currentTimeMillis()
 ) {
@@ -47,7 +49,7 @@ data class WarpAccountCredentials(
         reservedBytesOrNull()?.map { it.toInt() and 0xFF }.orEmpty()
 
     override fun toString(): String =
-        "WarpAccountCredentials(ipv4=$clientIpv4, warpEnabled=$warpEnabled, source=$source, enrolledAt=$enrolledAtEpochMs)"
+        "WarpAccountCredentials(ipv4=$clientIpv4, ipv6=${clientIpv6.isNotBlank()}, warpEnabled=$warpEnabled, type=$accountType, source=$source)"
 }
 
 /**
@@ -156,6 +158,8 @@ class WarpEnrollmentClient(
             val deviceId = root["id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val authToken = root["token"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val warpEnabled = root["warp_enabled"]?.jsonPrimitive?.booleanOrNull == true
+            val accountType = root["account"]?.let { runCatching { it.jsonObject["account_type"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
+                ?.takeIf { it.isNotBlank() } ?: "free"
             val cfg = root["config"]?.jsonObject ?: error("Missing config object")
             val iface = cfg["interface"]?.jsonObject
             val addrs = iface?.get("addresses")?.jsonObject
@@ -168,10 +172,15 @@ class WarpEnrollmentClient(
             val parsedPeerPub = firstPeer?.get("public_key")?.jsonPrimitive?.contentOrNull
                 ?.takeIf { isKeyValid(it) }
                 ?: NoiseWireGuard.CLOUDFLARE_WARP_PUBLIC_KEY
-            val rawEndpointV4 = firstPeer?.get("endpoint")?.let { runCatching { it.jsonObject }.getOrNull() }
-                ?.get("v4")?.jsonPrimitive?.contentOrNull.orEmpty()
-            val normalizedEp = rawEndpointV4.substringBefore(':').takeIf { it.isNotBlank() }?.let { "$it:2408" }
+            val endpointObj = firstPeer?.get("endpoint")?.let { runCatching { it.jsonObject }.getOrNull() }
+            val rawEndpointV4 = endpointObj?.get("v4")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val normalizedEpV4 = rawEndpointV4.substringBefore(':').takeIf { it.isNotBlank() }?.let { "$it:2408" }
                 ?: "162.159.192.1:2408"
+            val rawEndpointV6 = endpointObj?.get("v6")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val normalizedEpV6 = rawEndpointV6.trim().takeIf { it.contains(':') }?.let { raw ->
+                val bare = raw.removePrefix("[").substringBefore("]")
+                if (bare.contains(':')) "[$bare]:2408" else "[2606:4700:d0::a29f:c001]:2408"
+            } ?: "[2606:4700:d0::a29f:c001]:2408"
 
             WarpAccountCredentials(
                 privateKeyBase64 = kp.privateBase64,
@@ -183,7 +192,9 @@ class WarpEnrollmentClient(
                 deviceId = deviceId,
                 authToken = authToken,
                 warpEnabled = warpEnabled,
-                defaultEndpointV4 = normalizedEp,
+                defaultEndpointV4 = normalizedEpV4,
+                defaultEndpointV6 = normalizedEpV6,
+                accountType = accountType,
                 source = endpointUrl,
                 enrolledAtEpochMs = System.currentTimeMillis()
             )

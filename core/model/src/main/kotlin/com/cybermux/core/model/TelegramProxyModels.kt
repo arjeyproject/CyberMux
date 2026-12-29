@@ -41,6 +41,8 @@ data class TelegramProxyEndpoint(
     val displayName: String = "",
     val verifiedReachable: Boolean = false,
     val latencyMs: Int? = null,
+    val verifiedCountryCode: String = "",
+    val verifiedCountryName: String = "",
     val consecutiveFailures: Int = 0,
     val lastCheckedEpochMs: Long = 0L,
     val lastError: String? = null,
@@ -90,5 +92,6 @@ data class TelegramProxySource(
 data class TelegramProxyProbeResult(
     val reachable: Boolean,
     val latencyMs: Int? = null,
+    val verifiedTelegramConnect: Boolean = false,
     val error: String? = null
 )

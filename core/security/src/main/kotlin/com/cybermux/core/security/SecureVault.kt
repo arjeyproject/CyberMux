@@ -127,7 +127,10 @@ class KeystoreSecureVault(
         const val KEY_ADMIN_SESSION_TOKEN = "admin_session_token"
         const val KEY_ADMIN_SESSION_EXPIRES = "admin_session_expires"
         const val KEY_ADMIN_OWNER_LABEL = "admin_owner_label"
+        const val KEY_PSIPHON_AUTHORIZED_CONFIG_JSON = "psiphon_authorized_config_json"
+        const val KEY_PSIPHON_EMBEDDED_SERVERS = "psiphon_embedded_servers"
 
         fun workerUuidKey(workerId: String): String = "cf_worker_uuid_${workerId.trim()}"
+        fun workerTrojanPasswordKey(workerId: String): String = "cf_worker_trojan_pw_${workerId.trim()}"
     }
 }

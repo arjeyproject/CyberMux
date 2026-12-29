@@ -1043,7 +1043,7 @@ class CloudflareApiClient(
             return@withContext CloudflareApiResult.Failure("Pre-deploy validation failed: ${scriptValidation.errors.joinToString(" ")}")
         }
 
-        val metadata = """{"main_module":"worker.mjs","compatibility_date":"2026-01-01"}"""
+        val metadata = """{"main_module":"worker.mjs","compatibility_date":"2026-04-07"}"""
         val multipart = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("metadata", null, metadata.toRequestBody(jsonMediaType))
@@ -1154,6 +1154,546 @@ class CloudflareApiClient(
         CloudflareApiResult.Success(Unit)
     }
 
+    // -------------------------------------------------------------------------
+    // Full Cloudflare Worker Dashboard APIs (Details, Env Vars, Secrets, Custom Domains, Routes, Tail)
+    // -------------------------------------------------------------------------
+
+    suspend fun getWorkerDetails(
+        token: String,
+        accountId: String,
+        scriptName: String
+    ): CloudflareApiResult<com.cybermux.core.model.CloudflareWorkerDetails> = withContext(ioDispatcher) {
+        val cleanName = scriptName.trim().lowercase()
+        if (!InputSanitizer.isSafeWorkerScriptName(cleanName)) {
+            return@withContext CloudflareApiResult.Failure("Invalid Worker script name.")
+        }
+        val trimmedToken = token.trim()
+
+        val settingsResp = executeGet("$apiBaseUrl/accounts/$accountId/workers/scripts/$cleanName/settings", trimmedToken)
+            ?: return@withContext CloudflareApiResult.Failure("Unable to reach Cloudflare Workers Settings API.")
+        if (settingsResp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(settingsResp.second, "Failed to load Worker settings (HTTP ${settingsResp.first})."),
+                httpStatus = settingsResp.first
+            )
+        }
+
+        val resultObj = parseJsonObject(settingsResp.second)?.get("result")?.let { runCatching { it.jsonObject }.getOrNull() }
+        val compatDate = resultObj?.get("compatibility_date")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val usageModel = resultObj?.get("usage_model")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val logpush = resultObj?.get("logpush")?.jsonPrimitive?.booleanOrNull == true
+        val rawBindings = resultObj?.get("bindings")?.let { runCatching { it.jsonArray }.getOrNull() } ?: JsonArray(emptyList())
+
+        val plainTextVars = mutableListOf<com.cybermux.core.model.CloudflareWorkerBinding>()
+        val otherBindings = mutableListOf<com.cybermux.core.model.CloudflareWorkerBinding>()
+        val secretNames = linkedSetOf<String>()
+        rawBindings.forEach { el ->
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: return@forEach
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val type = obj["type"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (name.isBlank()) return@forEach
+            when (type) {
+                "secret_text" -> secretNames += name
+                "plain_text" -> {
+                    val value = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    plainTextVars += com.cybermux.core.model.CloudflareWorkerBinding(
+                        name = name,
+                        type = type,
+                        textValue = value
+                    )
+                }
+                else -> {
+                    val preview = obj["namespace_id"]?.jsonPrimitive?.contentOrNull
+                        ?: obj["bucket_name"]?.jsonPrimitive?.contentOrNull
+                        ?: obj["service"]?.jsonPrimitive?.contentOrNull
+                        ?: obj["text"]?.jsonPrimitive?.contentOrNull
+                        ?: ""
+                    otherBindings += com.cybermux.core.model.CloudflareWorkerBinding(
+                        name = name,
+                        type = type,
+                        textValue = preview
+                    )
+                }
+            }
+        }
+
+        // Also query /secrets endpoint (returns ONLY names, never values!)
+        val secretsResp = executeGet("$apiBaseUrl/accounts/$accountId/workers/scripts/$cleanName/secrets", trimmedToken)
+        if (secretsResp != null && secretsResp.first in 200..299) {
+            val arr = parseJsonObject(secretsResp.second)?.get("result")?.let { runCatching { it.jsonArray }.getOrNull() }
+            arr?.forEach { el ->
+                val name = runCatching { el.jsonObject["name"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+                if (!name.isNullOrBlank()) secretNames += name
+            }
+        }
+
+        // Query custom domains attached to this Worker (gracefully skipped if token lacks Custom Domains scope)
+        val domains = when (val domRes = listWorkerDomains(trimmedToken, accountId, scriptNameFilter = cleanName)) {
+            is CloudflareApiResult.Success -> domRes.data
+            is CloudflareApiResult.Failure -> emptyList()
+        }
+
+        CloudflareApiResult.Success(
+            com.cybermux.core.model.CloudflareWorkerDetails(
+                scriptName = cleanName,
+                compatibilityDate = compatDate,
+                usageModel = usageModel,
+                plainTextVars = plainTextVars,
+                secretNames = secretNames.toList(),
+                otherBindings = otherBindings,
+                customDomains = domains,
+                fetchedAtEpochMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun putWorkerSecret(
+        token: String,
+        accountId: String,
+        scriptName: String,
+        secretName: String,
+        secretValue: String
+    ): CloudflareApiResult<Unit> = withContext(ioDispatcher) {
+        val cleanScript = scriptName.trim().lowercase()
+        val cleanKey = secretName.trim()
+        if (!InputSanitizer.isSafeWorkerScriptName(cleanScript)) {
+            return@withContext CloudflareApiResult.Failure("Invalid Worker name.")
+        }
+        if (!Regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$").matches(cleanKey)) {
+            return@withContext CloudflareApiResult.Failure("Secret name must start with a letter/underscore and use A-Z, 0-9, or _.")
+        }
+        if (secretValue.isBlank()) {
+            return@withContext CloudflareApiResult.Failure("Secret value cannot be empty.")
+        }
+        val payload = """{"name":${jsonString(cleanKey)},"text":${jsonString(secretValue)},"type":"secret_text"}"""
+        val req = Request.Builder()
+            .url("$apiBaseUrl/accounts/$accountId/workers/scripts/$cleanScript/secrets")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .put(payload.toRequestBody(jsonMediaType))
+            .build()
+        val resp = runCatching {
+            httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
+        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error updating Worker secret.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to set secret '$cleanKey' (HTTP ${resp.first})."),
+                httpStatus = resp.first
+            )
+        }
+        CloudflareApiResult.Success(Unit)
+    }
+
+    suspend fun deleteWorkerSecret(
+        token: String,
+        accountId: String,
+        scriptName: String,
+        secretName: String
+    ): CloudflareApiResult<Unit> = withContext(ioDispatcher) {
+        val cleanScript = scriptName.trim().lowercase()
+        val cleanKey = secretName.trim()
+        if (!InputSanitizer.isSafeWorkerScriptName(cleanScript) || cleanKey.isBlank()) {
+            return@withContext CloudflareApiResult.Failure("Invalid Worker or secret name.")
+        }
+        val req = Request.Builder()
+            .url("$apiBaseUrl/accounts/$accountId/workers/scripts/$cleanScript/secrets/$cleanKey")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .delete()
+            .build()
+        val resp = runCatching {
+            httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
+        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error deleting Worker secret.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to delete secret '$cleanKey' (HTTP ${resp.first})."),
+                httpStatus = resp.first
+            )
+        }
+        CloudflareApiResult.Success(Unit)
+    }
+
+    suspend fun updateWorkerPlainTextVar(
+        token: String,
+        accountId: String,
+        scriptName: String,
+        varName: String,
+        varValue: String
+    ): CloudflareApiResult<Unit> = withContext(ioDispatcher) {
+        val cleanScript = scriptName.trim().lowercase()
+        val cleanKey = varName.trim()
+        if (!InputSanitizer.isSafeWorkerScriptName(cleanScript)) {
+            return@withContext CloudflareApiResult.Failure("Invalid Worker name.")
+        }
+        if (!Regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$").matches(cleanKey)) {
+            return@withContext CloudflareApiResult.Failure("Environment variable name must use A-Z, 0-9, or _.")
+        }
+        val settingsJson = """{"bindings":[{"name":${jsonString(cleanKey)},"text":${jsonString(varValue)},"type":"plain_text"}]}"""
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("settings", null, settingsJson.toRequestBody(jsonMediaType))
+            .build()
+        val req = Request.Builder()
+            .url("$apiBaseUrl/accounts/$accountId/workers/scripts/$cleanScript/settings")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .patch(multipart)
+            .build()
+        val resp = runCatching {
+            httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
+        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error updating Worker variable.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to update env var '$cleanKey' (HTTP ${resp.first})."),
+                httpStatus = resp.first
+            )
+        }
+        CloudflareApiResult.Success(Unit)
+    }
+
+    suspend fun listWorkerDomains(
+        token: String,
+        accountId: String,
+        scriptNameFilter: String? = null
+    ): CloudflareApiResult<List<com.cybermux.core.model.CloudflareWorkerDomain>> = withContext(ioDispatcher) {
+        val resp = executeGet("$apiBaseUrl/accounts/$accountId/workers/domains", token.trim())
+            ?: return@withContext CloudflareApiResult.Failure("Unable to reach Cloudflare Workers Domains API.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to list custom domains (HTTP ${resp.first})."),
+                httpStatus = resp.first
+            )
+        }
+        val arr = parseJsonObject(resp.second)?.get("result")?.let { runCatching { it.jsonArray }.getOrNull() }
+            ?: JsonArray(emptyList())
+        val domains = arr.mapNotNull { el ->
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val hostname = obj["hostname"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val service = obj["service"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (hostname.isBlank()) return@mapNotNull null
+            if (!scriptNameFilter.isNullOrBlank() && !service.equals(scriptNameFilter, ignoreCase = true)) {
+                return@mapNotNull null
+            }
+            com.cybermux.core.model.CloudflareWorkerDomain(
+                id = id,
+                hostname = hostname,
+                service = service,
+                zoneId = obj["zone_id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                zoneName = obj["zone_name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                environment = obj["environment"]?.jsonPrimitive?.contentOrNull ?: "production"
+            )
+        }
+        CloudflareApiResult.Success(domains)
+    }
+
+    suspend fun attachWorkerDomain(
+        token: String,
+        accountId: String,
+        zoneId: String,
+        hostname: String,
+        scriptName: String,
+        environment: String = "production"
+    ): CloudflareApiResult<com.cybermux.core.model.CloudflareWorkerDomain> = withContext(ioDispatcher) {
+        val cleanHost = hostname.trim().lowercase()
+        val cleanScript = scriptName.trim().lowercase()
+        if (!InputSanitizer.isSafeWorkerScriptName(cleanScript) || cleanHost.isBlank() || zoneId.isBlank()) {
+            return@withContext CloudflareApiResult.Failure("Zone ID, hostname, and Worker name are required.")
+        }
+        val payload = """{"zone_id":${jsonString(zoneId.trim())},"hostname":${jsonString(cleanHost)},"service":${jsonString(cleanScript)},"environment":${jsonString(environment)}}"""
+        val req = Request.Builder()
+            .url("$apiBaseUrl/accounts/$accountId/workers/domains")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .put(payload.toRequestBody(jsonMediaType))
+            .build()
+        val resp = runCatching {
+            httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
+        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error attaching custom domain.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to attach domain '$cleanHost' (HTTP ${resp.first}). Check Advanced Token permissions."),
+                httpStatus = resp.first
+            )
+        }
+        val obj = parseJsonObject(resp.second)?.get("result")?.let { runCatching { it.jsonObject }.getOrNull() }
+        CloudflareApiResult.Success(
+            com.cybermux.core.model.CloudflareWorkerDomain(
+                id = obj?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                hostname = obj?.get("hostname")?.jsonPrimitive?.contentOrNull ?: cleanHost,
+                service = obj?.get("service")?.jsonPrimitive?.contentOrNull ?: cleanScript,
+                zoneId = obj?.get("zone_id")?.jsonPrimitive?.contentOrNull ?: zoneId,
+                zoneName = obj?.get("zone_name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                environment = obj?.get("environment")?.jsonPrimitive?.contentOrNull ?: environment
+            )
+        )
+    }
+
+    suspend fun deleteWorkerDomain(
+        token: String,
+        accountId: String,
+        domainId: String
+    ): CloudflareApiResult<Unit> = withContext(ioDispatcher) {
+        val req = Request.Builder()
+            .url("$apiBaseUrl/accounts/$accountId/workers/domains/${domainId.trim()}")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .delete()
+            .build()
+        val resp = runCatching {
+            httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
+        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error removing custom domain.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to detach custom domain (HTTP ${resp.first})."),
+                httpStatus = resp.first
+            )
+        }
+        CloudflareApiResult.Success(Unit)
+    }
+
+    suspend fun listZones(
+        token: String,
+        accountId: String
+    ): CloudflareApiResult<List<com.cybermux.core.model.CloudflareZoneSummary>> = withContext(ioDispatcher) {
+        val resp = executeGet("$apiBaseUrl/zones?account.id=$accountId&per_page=25", token.trim())
+            ?: return@withContext CloudflareApiResult.Failure("Unable to reach Cloudflare Zones API.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Token lacks Zone:Read permission (HTTP ${resp.first}). Use the Advanced permission profile for custom domains & routes."),
+                httpStatus = resp.first
+            )
+        }
+        val arr = parseJsonObject(resp.second)?.get("result")?.let { runCatching { it.jsonArray }.getOrNull() }
+            ?: JsonArray(emptyList())
+        val zones = arr.mapNotNull { el ->
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val name = obj["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (id.isBlank() || name.isBlank()) return@mapNotNull null
+            com.cybermux.core.model.CloudflareZoneSummary(
+                id = id,
+                name = name,
+                status = obj["status"]?.jsonPrimitive?.contentOrNull ?: "active"
+            )
+        }
+        CloudflareApiResult.Success(zones)
+    }
+
+    suspend fun listZoneRoutes(
+        token: String,
+        zoneId: String
+    ): CloudflareApiResult<List<com.cybermux.core.model.CloudflareWorkerRoute>> = withContext(ioDispatcher) {
+        val resp = executeGet("$apiBaseUrl/zones/${zoneId.trim()}/workers/routes", token.trim())
+            ?: return@withContext CloudflareApiResult.Failure("Unable to reach Cloudflare Zone Routes API.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to list Zone routes (HTTP ${resp.first}). Check Workers Routes:Read permission."),
+                httpStatus = resp.first
+            )
+        }
+        val arr = parseJsonObject(resp.second)?.get("result")?.let { runCatching { it.jsonArray }.getOrNull() }
+            ?: JsonArray(emptyList())
+        val routes = arr.mapNotNull { el ->
+            val obj = runCatching { el.jsonObject }.getOrNull() ?: return@mapNotNull null
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val pattern = obj["pattern"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (id.isBlank() || pattern.isBlank()) return@mapNotNull null
+            com.cybermux.core.model.CloudflareWorkerRoute(
+                id = id,
+                pattern = pattern,
+                script = obj["script"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                zoneId = zoneId
+            )
+        }
+        CloudflareApiResult.Success(routes)
+    }
+
+    suspend fun createZoneRoute(
+        token: String,
+        zoneId: String,
+        pattern: String,
+        scriptName: String
+    ): CloudflareApiResult<com.cybermux.core.model.CloudflareWorkerRoute> = withContext(ioDispatcher) {
+        val cleanPattern = pattern.trim()
+        val cleanScript = scriptName.trim().lowercase()
+        if (cleanPattern.isBlank() || !InputSanitizer.isSafeWorkerScriptName(cleanScript)) {
+            return@withContext CloudflareApiResult.Failure("Route pattern and valid Worker name are required.")
+        }
+        val payload = """{"pattern":${jsonString(cleanPattern)},"script":${jsonString(cleanScript)}}"""
+        val req = Request.Builder()
+            .url("$apiBaseUrl/zones/${zoneId.trim()}/workers/routes")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .post(payload.toRequestBody(jsonMediaType))
+            .build()
+        val resp = runCatching {
+            httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
+        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error creating Worker route.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to create route '$cleanPattern' (HTTP ${resp.first})."),
+                httpStatus = resp.first
+            )
+        }
+        val obj = parseJsonObject(resp.second)?.get("result")?.let { runCatching { it.jsonObject }.getOrNull() }
+        CloudflareApiResult.Success(
+            com.cybermux.core.model.CloudflareWorkerRoute(
+                id = obj?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                pattern = cleanPattern,
+                script = cleanScript,
+                zoneId = zoneId
+            )
+        )
+    }
+
+    suspend fun deleteZoneRoute(
+        token: String,
+        zoneId: String,
+        routeId: String
+    ): CloudflareApiResult<Unit> = withContext(ioDispatcher) {
+        val req = Request.Builder()
+            .url("$apiBaseUrl/zones/${zoneId.trim()}/workers/routes/${routeId.trim()}")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .delete()
+            .build()
+        val resp = runCatching {
+            httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
+        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error deleting Worker route.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to delete route (HTTP ${resp.first})."),
+                httpStatus = resp.first
+            )
+        }
+        CloudflareApiResult.Success(Unit)
+    }
+
+    suspend fun createWorkerTail(
+        token: String,
+        accountId: String,
+        scriptName: String
+    ): CloudflareApiResult<com.cybermux.core.model.CloudflareWorkerTailInfo> = withContext(ioDispatcher) {
+        val cleanScript = scriptName.trim().lowercase()
+        if (!InputSanitizer.isSafeWorkerScriptName(cleanScript)) {
+            return@withContext CloudflareApiResult.Failure("Invalid Worker script name.")
+        }
+        val req = Request.Builder()
+            .url("$apiBaseUrl/accounts/$accountId/workers/scripts/$cleanScript/tails")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .post("{}".toRequestBody(jsonMediaType))
+            .build()
+        val resp = runCatching {
+            httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
+        }.getOrNull() ?: return@withContext CloudflareApiResult.Failure("Network error starting Workers Tail.")
+        if (resp.first !in 200..299) {
+            return@withContext CloudflareApiResult.Failure(
+                extractCfError(resp.second, "Failed to open Worker tail (HTTP ${resp.first}). Check Workers Tail:Read permission."),
+                httpStatus = resp.first
+            )
+        }
+        val obj = parseJsonObject(resp.second)?.get("result")?.let { runCatching { it.jsonObject }.getOrNull() }
+        val tailId = obj?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty()
+        CloudflareApiResult.Success(
+            com.cybermux.core.model.CloudflareWorkerTailInfo(
+                id = tailId,
+                url = obj?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                expiresAt = obj?.get("expires_at")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                available = tailId.isNotBlank()
+            )
+        )
+    }
+
+    suspend fun fetchWorkerDiagnostics(workerUrl: String): CloudflareApiResult<String> = withContext(ioDispatcher) {
+        val cleanUrl = workerUrl.trim().trimEnd('/')
+        val allowLoopbackTest = apiBaseUrl.startsWith("http://") &&
+            (cleanUrl.startsWith("http://localhost:") || cleanUrl.startsWith("http://127.0.0.1:"))
+        if (!cleanUrl.startsWith("https://") && !allowLoopbackTest) {
+            return@withContext CloudflareApiResult.Failure("Worker URL must start with https://")
+        }
+        try {
+            val req = Request.Builder()
+                .url("$cleanUrl/diagnostics")
+                .header("User-Agent", "MuxVpn-Diagnostics/2.6")
+                .get()
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty().take(2048)
+                if (resp.isSuccessful) {
+                    CloudflareApiResult.Success(body)
+                } else {
+                    CloudflareApiResult.Failure(
+                        "Diagnostics endpoint returned HTTP ${resp.code}",
+                        httpStatus = resp.code,
+                        diagnostic = CloudflareErrorDiagnostics.diagnose(resp.code.toString(), resp.code, body)
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            CloudflareApiResult.Failure("Diagnostics request failed: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Performs a genuine TLS + RFC 6455 HTTP/1.1 WebSocket Upgrade probe (`101 Switching Protocols`)
+     * directly against [dialHost]:443 using SNI=[sniHost] and path=[wsPath]. Verifies that the
+     * Worker's VLESS/Trojan WebSocket tunnel handler is actually reachable and accepting upgrades.
+     */
+    suspend fun testWorkerWebSocketHandshake(
+        dialHost: String,
+        sniHost: String,
+        wsPath: String,
+        port: Int = 443,
+        timeoutMs: Int = 4_500
+    ): CloudflareApiResult<Int> = withContext(ioDispatcher) {
+        val cleanDial = dialHost.trim().removeSurrounding("[", "]")
+        val cleanSni = sniHost.trim().ifBlank { cleanDial }
+        val cleanPath = wsPath.trim().let { if (it.startsWith("/")) it else "/$it" }
+        val started = System.nanoTime()
+        try {
+            java.net.Socket().use { raw ->
+                raw.soTimeout = timeoutMs
+                raw.connect(java.net.InetSocketAddress(cleanDial, port), timeoutMs)
+                val factory = javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory
+                val tls = factory.createSocket(raw, cleanSni, port, true) as javax.net.ssl.SSLSocket
+                tls.use { sock ->
+                    sock.soTimeout = timeoutMs
+                    val params = sock.sslParameters
+                    params.serverNames = listOf(javax.net.ssl.SNIHostName(cleanSni))
+                    params.endpointIdentificationAlgorithm = "HTTPS"
+                    sock.sslParameters = params
+                    sock.startHandshake()
+
+                    val wsKeyBytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+                    val wsKey = java.util.Base64.getEncoder().encodeToString(wsKeyBytes)
+                    val httpReq = "GET $cleanPath HTTP/1.1\r\n" +
+                        "Host: $cleanSni\r\n" +
+                        "Upgrade: websocket\r\n" +
+                        "Connection: Upgrade\r\n" +
+                        "Sec-WebSocket-Key: $wsKey\r\n" +
+                        "Sec-WebSocket-Version: 13\r\n" +
+                        "User-Agent: MuxVpn-WsProbe/2.6\r\n\r\n"
+                    sock.outputStream.write(httpReq.toByteArray(Charsets.US_ASCII))
+                    sock.outputStream.flush()
+
+                    val buf = ByteArray(1024)
+                    val n = sock.inputStream.read(buf)
+                    val elapsedMs = ((System.nanoTime() - started) / 1_000_000L).toInt().coerceAtLeast(1)
+                    if (n <= 0) {
+                        return@withContext CloudflareApiResult.Failure("Worker closed connection before WebSocket upgrade response.")
+                    }
+                    val statusLine = String(buf, 0, n, Charsets.US_ASCII).lineSequence().firstOrNull().orEmpty()
+                    if (statusLine.contains(" 101 ")) {
+                        CloudflareApiResult.Success(elapsedMs)
+                    } else {
+                        val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull()
+                        CloudflareApiResult.Failure(
+                            "WebSocket upgrade rejected ($statusLine).",
+                            httpStatus = code,
+                            diagnostic = code?.let { CloudflareErrorDiagnostics.diagnose(it.toString(), it, statusLine) }
+                        )
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            CloudflareApiResult.Failure("WebSocket TLS probe failed: ${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
     suspend fun probeWorkerHealthDetailed(workerUrl: String): CloudflareApiResult<WorkerHealthCheckResult> =
         withContext(ioDispatcher) {
             val cleanUrl = workerUrl.trim().trimEnd('/')
@@ -1165,7 +1705,7 @@ class CloudflareApiClient(
             try {
                 val req = Request.Builder()
                     .url(target)
-                    .header("User-Agent", "MuxVpn-HealthCheck/2.5")
+                    .header("User-Agent", "MuxVpn-HealthCheck/2.6")
                     .get()
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
@@ -1222,6 +1762,24 @@ class CloudflareApiClient(
             .build()
         httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
     }.getOrNull()
+
+    private fun jsonString(raw: String): String {
+        val escaped = buildString(raw.length + 2) {
+            append('"')
+            for (ch in raw) {
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> append(ch)
+                }
+            }
+            append('"')
+        }
+        return escaped
+    }
 
     private fun parseJsonObject(raw: String): JsonObject? =
         runCatching { CyberHttpFactory.json.parseToJsonElement(raw).jsonObject }.getOrNull()

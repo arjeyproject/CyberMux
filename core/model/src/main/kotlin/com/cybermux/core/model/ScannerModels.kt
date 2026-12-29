@@ -10,6 +10,33 @@ enum class EndpointStatus {
     UNTESTED
 }
 
+/**
+ * Explicit 6-stage endpoint verification ladder so MuxVpn never conflates raw discovery
+ * or TCP reachability with protocol authentication or verified tunnel traffic.
+ */
+@Serializable
+enum class EndpointVerificationStage(val displayName: String, val rank: Int) {
+    DISCOVERED("Discovered", 0),
+    REACHABLE("Reachable", 1),
+    PROTOCOL_COMPATIBLE("Protocol Compatible", 2),
+    AUTHENTICATED("Authenticated", 3),
+    CONNECTED("Connected", 4),
+    TRAFFIC_VERIFIED("Traffic Verified", 5)
+}
+
+/**
+ * Strict result separation across scanner engines. A Cloudflare Clean IP is NOT automatically
+ * a WARP endpoint, a custom WireGuard server, a SOCKS proxy, or a Telegram MTProto server.
+ */
+@Serializable
+enum class ScanResultCategory(val displayName: String) {
+    CLEAN_IP_CANDIDATE("Clean IP Candidate"),
+    WARP_COMPATIBLE_ENDPOINT("WARP-Compatible Endpoint"),
+    WIREGUARD_SERVER_ENDPOINT("WireGuard Server Endpoint"),
+    PROXY_ENDPOINT("Proxy Endpoint"),
+    TELEGRAM_PROXY_SERVER("Telegram Proxy Server")
+}
+
 @Serializable
 enum class EndpointScanMode(val displayName: String) {
     WARP_UDP("WARP / WG UDP"),
@@ -72,6 +99,9 @@ data class ScannedEndpoint(
     val port: Int,
     val protocol: String = "WARP-WG",
     val status: EndpointStatus = EndpointStatus.UNTESTED,
+    val category: ScanResultCategory = ScanResultCategory.WARP_COMPATIBLE_ENDPOINT,
+    val verificationStage: EndpointVerificationStage = EndpointVerificationStage.DISCOVERED,
+    val dnsLatencyMs: Int? = null,
     val latencyMs: Int? = null,
     val medianLatencyMs: Int? = null,
     val jitterMs: Int? = null,
@@ -101,6 +131,47 @@ data class ScannedEndpoint(
     val address: String
         get() = if (ip.contains(':')) "[$ip]:$port" else "$ip:$port"
 }
+
+/**
+ * Result of testing an authorized WireGuard endpoint using the imported profile's actual
+ * static Curve25519 keys, PSK, and Noise_IKpsk2 handshake responder verification.
+ */
+@Serializable
+data class WireGuardEndpointTestResult(
+    val endpointHost: String,
+    val resolvedIp: String = "",
+    val port: Int,
+    val isIpv6: Boolean = false,
+    val isOriginalConfigEndpoint: Boolean = false,
+    val category: ScanResultCategory = ScanResultCategory.WIREGUARD_SERVER_ENDPOINT,
+    val verificationStage: EndpointVerificationStage = EndpointVerificationStage.DISCOVERED,
+    val dnsLatencyMs: Int? = null,
+    val medianLatencyMs: Int? = null,
+    val jitterMs: Int? = null,
+    val packetLossPercent: Double = 100.0,
+    val probesSent: Int = 0,
+    val probesSucceeded: Int = 0,
+    val handshakeVerified: Boolean = false,
+    val cookieChallengePassed: Boolean = false,
+    val qualityScore: Double = 0.0,
+    val testedAtEpochMs: Long = 0L,
+    val detail: String = ""
+) {
+    val address: String
+        get() = if (endpointHost.contains(':') && !endpointHost.startsWith("[")) "[$endpointHost]:$port" else "$endpointHost:$port"
+}
+
+@Serializable
+data class WireGuardSmartScanReport(
+    val isScanning: Boolean = false,
+    val profileId: String = "",
+    val profileName: String = "",
+    val networkKey: String = "",
+    val results: List<WireGuardEndpointTestResult> = emptyList(),
+    val bestVerified: WireGuardEndpointTestResult? = null,
+    val scannedAtEpochMs: Long = 0L,
+    val errorMessage: String? = null
+)
 
 /**
  * Validated free / user-provided public proxy endpoint with explicit untrusted-proxy warnings,

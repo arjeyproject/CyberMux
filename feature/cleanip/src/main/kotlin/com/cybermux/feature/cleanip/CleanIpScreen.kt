@@ -35,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,6 +88,16 @@ fun CleanIpScreen(
     val cyber = LocalCyberColors.current
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
     var selectedScanMode by rememberSaveable { mutableStateOf(EndpointScanMode.COMBINED) }
+    var selectedCategoryFilter by rememberSaveable { mutableStateOf<com.cybermux.core.model.ScanResultCategory?>(null) }
+
+    val filteredAllEndpoints = remember(allEndpoints, selectedCategoryFilter) {
+        if (selectedCategoryFilter == null) allEndpoints
+        else allEndpoints.filter { it.category == selectedCategoryFilter }
+    }
+    val filteredRecommended = remember(recommendedForIsp, selectedCategoryFilter) {
+        if (selectedCategoryFilter == null) recommendedForIsp
+        else recommendedForIsp.filter { it.category == selectedCategoryFilter }
+    }
 
     val sections = listOf(
         strings.tabBestEndpoint,
@@ -97,9 +108,9 @@ fun CleanIpScreen(
         strings.tabScanHistory
     )
 
-    val bestEndpoint = recommendedForIsp.firstOrNull()
-        ?: allEndpoints.firstOrNull { it.status == EndpointStatus.VERIFIED }
-    val recentResults = allEndpoints.sortedByDescending { it.lastTestedEpochMs }.take(30)
+    val bestEndpoint = filteredRecommended.firstOrNull()
+        ?: filteredAllEndpoints.firstOrNull { it.status == EndpointStatus.VERIFIED }
+    val recentResults = filteredAllEndpoints.sortedByDescending { it.lastTestedEpochMs }.take(30)
     val latestTimestamp = scanHistory.firstOrNull()?.completedAtEpochMs
         ?: recentResults.firstOrNull()?.lastTestedEpochMs
 
@@ -213,6 +224,12 @@ fun CleanIpScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Categories are strictly separated: Clean IP Candidates (TLS+HTTPS) ≠ WARP-Compatible Endpoints (Noise_IKpsk2 UDP) ≠ WireGuard Servers ≠ Telegram Proxies.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cyber.connecting
+                )
                 Spacer(modifier = Modifier.height(12.dp))
 
                 if (scanProgress.isScanning) {
@@ -266,6 +283,32 @@ fun CleanIpScreen(
             }
         }
 
+        // Strict Category Separation Filter Row
+        item(key = "category_tabs") {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    FilterChip(
+                        selected = selectedCategoryFilter == null,
+                        onClick = { selectedCategoryFilter = null },
+                        label = { Text("All Categories") }
+                    )
+                }
+                items(
+                    listOf(
+                        com.cybermux.core.model.ScanResultCategory.CLEAN_IP_CANDIDATE,
+                        com.cybermux.core.model.ScanResultCategory.WARP_COMPATIBLE_ENDPOINT,
+                        com.cybermux.core.model.ScanResultCategory.WIREGUARD_SERVER_ENDPOINT
+                    )
+                ) { cat ->
+                    FilterChip(
+                        selected = selectedCategoryFilter == cat,
+                        onClick = { selectedCategoryFilter = cat },
+                        label = { Text(cat.displayName) }
+                    )
+                }
+            }
+        }
+
         // Best Endpoint Highlight
         if (bestEndpoint != null) {
             item(key = "best_highlight") {
@@ -302,7 +345,7 @@ fun CleanIpScreen(
 
         when (selectedSection) {
             0 -> {
-                val topList = allEndpoints
+                val topList = filteredAllEndpoints
                     .filter { it.status == EndpointStatus.VERIFIED || it.status == EndpointStatus.DEGRADED }
                     .take(25)
                 if (topList.isEmpty()) {
@@ -321,10 +364,10 @@ fun CleanIpScreen(
                 }
             }
             1 -> {
-                if (recommendedForIsp.isEmpty()) {
+                if (filteredRecommended.isEmpty()) {
                     item(key = "empty_isp") { EmptyScannerCard(strings.noEndpointsYet) }
                 } else {
-                    items(recommendedForIsp, key = { "isp_${it.id}" }) { ep ->
+                    items(filteredRecommended, key = { "isp_${it.id}" }) { ep ->
                         EndpointRowCard(
                             endpoint = ep,
                             isSelected = ep.address == selectedEndpointAddress,
@@ -337,10 +380,10 @@ fun CleanIpScreen(
                 }
             }
             2 -> {
-                if (allEndpoints.isEmpty()) {
+                if (filteredAllEndpoints.isEmpty()) {
                     item(key = "empty_all") { EmptyScannerCard(strings.noEndpointsYet) }
                 } else {
-                    items(allEndpoints, key = { "all_${it.id}" }) { ep ->
+                    items(filteredAllEndpoints, key = { "all_${it.id}" }) { ep ->
                         EndpointRowCard(
                             endpoint = ep,
                             isSelected = ep.address == selectedEndpointAddress,
@@ -437,9 +480,9 @@ private fun EndpointRowCard(
                 Text(
                     text = AppLocaleManager.ltrIsolate(
                         buildString {
-                            append("${endpoint.protocol} • ${endpoint.asn}")
+                            append("${endpoint.category.displayName} • ${endpoint.asn}")
                             if (endpoint.colo.isNotBlank()) append(" • ${endpoint.colo}")
-                            append(" • ${endpoint.reputationGrade.name}")
+                            append(" • ${endpoint.verificationStage.displayName}")
                         }
                     ),
                     style = MaterialTheme.typography.labelSmall,

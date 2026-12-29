@@ -42,8 +42,8 @@ object CloudflareTokenValidator {
 
 object SecretRedactor {
     private val bearerRegex = Regex("(?i)(Bearer\\s+)[A-Za-z0-9_\\-.=+/]{8,}")
-    private val headerSecretRegex = Regex("(?i)(X-Auth-Key|X-Admin-Bootstrap|Authorization|PrivateKey|PresharedKey|password|secret|token|uuid|pbk|sid|private_key)\\s*[:=]\\s*[^\\s,;\"'\\]}&]+")
-    private val proxyUriCredsRegex = Regex("(?i)((?:vless|trojan|hysteria2|hy2|tuic|socks5|socks|ss)://)([^@\\s/]+)@")
+    private val headerSecretRegex = Regex("(?i)(X-Auth-Key|X-Admin-Bootstrap|Authorization|PrivateKey|PresharedKey|password|secret|token|uuid|pbk|sid|private_key|SponsorId|PropagationChannelId|Socks5ProxyPassword|HTTPSProxyAuthenticator)\"?\\s*[:=]\\s*\"?[^\\s,;\"'\\]}&]+\"?")
+    private val proxyUriCredsRegex = Regex("(?i)((?:vless|trojan|hysteria2|hy2|tuic|socks5|socks4a|socks|ss|http|https)://)([^@\\s/]+)@")
     private val vmessPayloadRegex = Regex("(?i)(vmess://)[A-Za-z0-9_+\\-/=]{12,}")
     private val uuidRegex = Regex("(?i)\\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\b")
     private val base64KeyRegex = Regex("\\b[A-Za-z0-9+/]{42,44}=\\b")

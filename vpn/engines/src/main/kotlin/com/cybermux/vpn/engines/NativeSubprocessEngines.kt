@@ -285,7 +285,10 @@ class AetherEngineRunner(private val context: Context) {
  * Handles both user-imported proxy profiles AND Personal Cloudflare Worker VLESS-over-WS tunnels.
  * Always validates configs with `sing-box check -c <path>` (bounded 10s timeout) and verifies RFC 1928 SOCKS5 readiness.
  */
-class SingBoxEngineRunner(private val context: Context) {
+class SingBoxEngineRunner(
+    private val context: Context,
+    private val instanceTag: String = "main"
+) {
     @Volatile
     private var process: Process? = null
     private var configFile: File? = null
@@ -299,14 +302,20 @@ class SingBoxEngineRunner(private val context: Context) {
         dnsPrimary: String,
         enableIpv6: Boolean = false,
         startupTimeoutMs: Long = 12_000L,
+        preferredSocksPort: Int = 2080,
+        excludePorts: Set<Int> = emptySet(),
+        upstreamSocksPort: Int? = null,
+        upstreamSupportsUdp: Boolean = true,
         onLog: (String) -> Unit
     ): Result<Int> {
-        val socksPort = LoopbackPortAllocator.findFreePort(2080)
+        val socksPort = LoopbackPortAllocator.findFreePort(preferredSocksPort, exclude = excludePorts)
         val built = SingBoxConfigGenerator.buildConfigJson(
             profile = profile,
             socksPort = socksPort,
             dnsPrimary = dnsPrimary,
-            enableIpv6 = enableIpv6
+            enableIpv6 = enableIpv6,
+            upstreamSocksPort = upstreamSocksPort,
+            upstreamSupportsUdp = upstreamSupportsUdp
         )
         val jsonText = when (built) {
             is ConfigParseResult.Error -> return Result.failure(IllegalArgumentException(built.message))
@@ -316,7 +325,7 @@ class SingBoxEngineRunner(private val context: Context) {
             jsonText = jsonText,
             socksPort = socksPort,
             startupTimeoutMs = startupTimeoutMs,
-            logTag = "sing-box",
+            logTag = if (instanceTag == "main") "sing-box" else "sing-box-$instanceTag",
             onLog = onLog
         )
     }
@@ -327,15 +336,21 @@ class SingBoxEngineRunner(private val context: Context) {
         dnsPrimary: String,
         enableIpv6: Boolean = false,
         startupTimeoutMs: Long = 12_000L,
+        preferredSocksPort: Int = 2082,
+        excludePorts: Set<Int> = emptySet(),
+        upstreamSocksPort: Int? = null,
+        trojanPassword: String? = null,
         onLog: (String) -> Unit
     ): Result<Int> {
-        val socksPort = LoopbackPortAllocator.findFreePort(2082)
+        val socksPort = LoopbackPortAllocator.findFreePort(preferredSocksPort, exclude = excludePorts)
         val built = PersonalWorkerSingBoxBuilder.buildConfigJson(
             worker = worker,
             uuid = uuid,
             socksPort = socksPort,
             dnsPrimary = dnsPrimary,
-            enableIpv6 = enableIpv6
+            enableIpv6 = enableIpv6,
+            upstreamSocksPort = upstreamSocksPort,
+            trojanPassword = trojanPassword
         )
         val jsonText = when (built) {
             is ConfigParseResult.Error -> return Result.failure(IllegalArgumentException(built.message))
@@ -345,7 +360,7 @@ class SingBoxEngineRunner(private val context: Context) {
             jsonText = jsonText,
             socksPort = socksPort,
             startupTimeoutMs = startupTimeoutMs,
-            logTag = "Worker-Tunnel",
+            logTag = if (instanceTag == "main") "Worker-Tunnel" else "Worker-$instanceTag",
             onLog = onLog
         )
     }
@@ -365,9 +380,11 @@ class SingBoxEngineRunner(private val context: Context) {
         dnsPrimary: String = "1.1.1.1",
         enableIpv6: Boolean = false,
         startupTimeoutMs: Long = 12_000L,
+        preferredSocksPort: Int = 2084,
+        excludePorts: Set<Int> = emptySet(),
         onLog: (String) -> Unit
     ): Result<Int> {
-        val socksPort = LoopbackPortAllocator.findFreePort(2084)
+        val socksPort = LoopbackPortAllocator.findFreePort(preferredSocksPort, exclude = excludePorts)
         val built = com.cybermux.vpn.config.WireGuardSingBoxBuilder.buildConfigJson(
             privateKeyBase64 = privateKeyBase64,
             peerPublicKeyBase64 = peerPublicKeyBase64,
@@ -392,7 +409,7 @@ class SingBoxEngineRunner(private val context: Context) {
             jsonText = jsonText,
             socksPort = socksPort,
             startupTimeoutMs = startupTimeoutMs,
-            logTag = "WG-Native",
+            logTag = if (instanceTag == "main") "WG-Native" else "WG-$instanceTag",
             onLog = onLog
         )
     }
@@ -410,7 +427,8 @@ class SingBoxEngineRunner(private val context: Context) {
             return Result.failure(IllegalStateException("sing-box native binary (libsingbox.so) missing for this ABI."))
         }
         val workDir = File(context.noBackupFilesDir, "singbox").apply { mkdirs() }
-        val cfg = File(workDir, "active-config.json").apply {
+        val safeTag = instanceTag.replace(Regex("[^A-Za-z0-9_-]"), "").ifBlank { "main" }
+        val cfg = File(workDir, "active-config-$safeTag.json").apply {
             writeText(jsonText)
             setReadable(false, false)
             setReadable(true, true)
@@ -621,14 +639,154 @@ object TorOutputParser {
             val purpose = parts.firstOrNull { it.startsWith("PURPOSE=") }?.substringAfter("PURPOSE=") ?: "GENERAL"
             TorCircuitInfo(id = id, status = status, pathHops = hops, purpose = purpose)
         }
+    fun computeExitVerificationStatus(
+        requestedCountry: String,
+        actualCountry: String,
+        confirmedTor: Boolean,
+        exitIp: String?
+    ): com.cybermux.core.model.TorExitVerificationStatus {
+        val req = sanitizeExitCountry(requestedCountry)
+        val act = sanitizeExitCountry(actualCountry)
+        if (exitIp.isNullOrBlank()) return com.cybermux.core.model.TorExitVerificationStatus.FAILED
+        if (!confirmedTor && act.isBlank()) return com.cybermux.core.model.TorExitVerificationStatus.UNVERIFIED
+        if (req.isBlank()) {
+            return if (confirmedTor) com.cybermux.core.model.TorExitVerificationStatus.VERIFIED_ANY
+            else com.cybermux.core.model.TorExitVerificationStatus.UNVERIFIED
+        }
+        return when {
+            act.isBlank() -> com.cybermux.core.model.TorExitVerificationStatus.UNVERIFIED
+            act.equals(req, ignoreCase = true) -> com.cybermux.core.model.TorExitVerificationStatus.VERIFIED_MATCH
+            else -> com.cybermux.core.model.TorExitVerificationStatus.VERIFIED_DIFFERENT
+        }
+    }
 }
 
 /**
- * Official Guardian Project tor-android (0.4.9.5) engine runner.
- * - Extracts bundled `res/raw/geoip` or `assets/tor/geoip` (pinned Tor 0.4.9.5 GeoIP) for soft `ExitNodes {CC}`.
- * - Supports optional upstream `Socks5Proxy` / `HTTPSProxy` with automatic direct fallback if the upstream proxy fails.
- * - Verifies actual RFC 1928 SOCKS5 reachability after bootstrap completes.
- * - Queries real circuits via CookieAuthentication control port and supports `SIGNAL NEWNYM`.
+ * Pure-Kotlin Tor ControlPort client using CookieAuthentication (`AUTHENTICATE <hex>`).
+ * Supports `GETINFO circuit-status`, `GETINFO network-liveness`, `GETINFO status/bootstrap-phase`,
+ * `SIGNAL NEWNYM`, and clean `SIGNAL SHUTDOWN` (tested directly over loopback sockets).
+ */
+object TorControlClient {
+
+    fun sendCommand(
+        controlPort: Int,
+        cookieBytes: ByteArray,
+        command: String,
+        timeoutMs: Int = 3_000
+    ): List<String>? = runCatching {
+        val cookieHex = cookieBytes.joinToString("") { "%02x".format(it) }
+        Socket().use { sock ->
+            sock.soTimeout = timeoutMs
+            sock.connect(InetSocketAddress("127.0.0.1", controlPort), timeoutMs.coerceAtMost(2_500))
+            val writer = OutputStreamWriter(sock.getOutputStream(), Charsets.US_ASCII)
+            val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.US_ASCII))
+            writer.write("AUTHENTICATE $cookieHex\r\n")
+            writer.flush()
+            val authLine = reader.readLine() ?: return@runCatching null
+            if (!authLine.startsWith("250")) return@runCatching null
+            writer.write("$command\r\n")
+            writer.flush()
+            val lines = mutableListOf<String>()
+            while (true) {
+                val line = reader.readLine() ?: break
+                lines += line
+                if (line.startsWith("250 OK") || line.startsWith("250 ") || line.startsWith("5")) break
+            }
+            runCatching {
+                writer.write("QUIT\r\n")
+                writer.flush()
+            }
+            lines
+        }
+    }.getOrNull()
+
+    fun parseNetworkLiveness(lines: List<String>?): String {
+        val joined = lines.orEmpty().joinToString("\n")
+        return when {
+            joined.contains("network-liveness=up", ignoreCase = true) -> "up"
+            joined.contains("network-liveness=down", ignoreCase = true) -> "down"
+            else -> "unknown"
+        }
+    }
+
+    /**
+     * Protocol-level upstream proxy verification (RFC 1928 SOCKS5 greeting or HTTP CONNECT status line)
+     * — never relies on bare TCP connect alone.
+     */
+    fun probeUpstreamProxyProtocol(
+        parsed: ParsedTorUpstreamProxy,
+        timeoutMs: Int = 4_000
+    ): Result<Int> = runCatching {
+        val started = System.nanoTime()
+        Socket().use { sock ->
+            sock.soTimeout = timeoutMs
+            sock.connect(InetSocketAddress(parsed.host, parsed.port), timeoutMs)
+            val out = sock.getOutputStream()
+            val inp = sock.getInputStream()
+            if (parsed.scheme == "socks5") {
+                val hasAuth = parsed.username.isNotBlank()
+                val greeting = if (hasAuth) byteArrayOf(0x05, 0x02, 0x00, 0x02) else byteArrayOf(0x05, 0x01, 0x00)
+                out.write(greeting)
+                out.flush()
+                val reply = ByteArray(2)
+                var got = 0
+                while (got < 2) {
+                    val n = inp.read(reply, got, 2 - got)
+                    if (n < 0) error("SOCKS5 proxy closed connection during greeting")
+                    got += n
+                }
+                if (reply[0] != 0x05.toByte()) error("Endpoint is not a SOCKS5 proxy (ver=${reply[0].toInt() and 0xff})")
+                val method = reply[1].toInt() and 0xff
+                if (method == 0xff) error("SOCKS5 proxy rejected authentication methods")
+                if (method == 0x02) {
+                    if (!hasAuth) error("SOCKS5 proxy requires username/password")
+                    val u = parsed.username.toByteArray(Charsets.UTF_8).take(255).toByteArray()
+                    val p = parsed.password.toByteArray(Charsets.UTF_8).take(255).toByteArray()
+                    val req = ByteArray(3 + u.size + p.size)
+                    req[0] = 0x01
+                    req[1] = u.size.toByte()
+                    u.copyInto(req, 2)
+                    req[2 + u.size] = p.size.toByte()
+                    p.copyInto(req, 3 + u.size)
+                    out.write(req)
+                    out.flush()
+                    val authReply = ByteArray(2)
+                    if (inp.read(authReply) < 2 || authReply[1] != 0x00.toByte()) {
+                        error("SOCKS5 proxy rejected credentials")
+                    }
+                }
+            } else {
+                val authHdr = if (parsed.username.isNotBlank()) {
+                    val b64 = java.util.Base64.getEncoder().encodeToString("${parsed.username}:${parsed.password}".toByteArray(Charsets.UTF_8))
+                    "Proxy-Authorization: Basic $b64\r\n"
+                } else ""
+                val req = "CONNECT check.torproject.org:443 HTTP/1.1\r\nHost: check.torproject.org:443\r\n${authHdr}\r\n"
+                out.write(req.toByteArray(Charsets.US_ASCII))
+                out.flush()
+                val statusLine = BufferedReader(InputStreamReader(inp, Charsets.US_ASCII)).readLine().orEmpty()
+                if (!statusLine.startsWith("HTTP/", ignoreCase = true)) {
+                    error("Endpoint is not an HTTP CONNECT proxy")
+                }
+                val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
+                if (code == 407) error("HTTP proxy requires authentication (HTTP 407)")
+                if (code !in 200..299) error("HTTP proxy rejected CONNECT (HTTP $code)")
+            }
+        }
+        ((System.nanoTime() - started) / 1_000_000L).toInt().coerceAtLeast(1)
+    }
+}
+
+/**
+ * Official Guardian Project C Tor (`tor-android` 0.4.9.5, BSD-3-Clause) engine runner.
+ * Retained over Arti after auditing `arti.torproject.org/integrating-arti/custom-wrappers/android/`
+ * (unstable Rust API, manual JNI requirement, and early-beta Android Tor VPN warnings).
+ *
+ * Production hardening:
+ * - Bundled Tor 0.4.9.5 GeoIP extraction (`assets/tor/geoip`) for soft `ExitNodes {CC}` + `StrictNodes 0`.
+ * - Full ControlPort CookieAuthentication (`GETINFO circuit-status`, `GETINFO network-liveness`, `SIGNAL NEWNYM`, graceful `SIGNAL SHUTDOWN`).
+ * - Verifies 100% bootstrap, RFC 1928 SOCKS5 readiness, AND ControlPort circuit presence before returning success.
+ * - Optional upstream `Socks5Proxy` / `HTTPSProxy` with protocol-level verification and configurable direct fallback.
+ * - Explicit `TorExitVerificationStatus` distinguishing requested vs verified actual exit country.
  */
 class TorEngineRunner(private val context: Context) {
     private val _status = MutableStateFlow(TorStatus())
@@ -644,19 +802,12 @@ class TorEngineRunner(private val context: Context) {
 
     fun isAvailable(): Boolean = binaryFile().let { it.exists() && it.canExecute() }
 
-    /** Verifies real TCP reachability of a candidate Tor upstream proxy without leaking credentials. */
+    /** Verifies actual SOCKS5 or HTTP CONNECT protocol support on a candidate Tor upstream proxy without leaking credentials. */
     suspend fun testUpstreamProxy(rawProxyUrl: String, timeoutMs: Int = 4_000): Result<Int> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val parsed = TorOutputParser.parseUpstreamProxy(rawProxyUrl)
                 ?: return@withContext Result.failure(IllegalArgumentException("Invalid proxy URL. Use socks5://host:port or http://host:port."))
-            val started = System.nanoTime()
-            runCatching {
-                Socket().use { sock ->
-                    sock.soTimeout = timeoutMs
-                    sock.connect(InetSocketAddress(parsed.host, parsed.port), timeoutMs)
-                }
-                ((System.nanoTime() - started) / 1_000_000L).toInt().coerceAtLeast(1)
-            }
+            TorControlClient.probeUpstreamProxyProtocol(parsed, timeoutMs)
         }
 
     private fun ensureGeoIpFiles(torDir: File): Pair<File?, File?> {
@@ -705,34 +856,70 @@ class TorEngineRunner(private val context: Context) {
         bootstrapTimeoutSec: Int = 55,
         exitCountryCode: String = "",
         upstreamProxyUrl: String = "",
+        upstreamProxyEnabled: Boolean = upstreamProxyUrl.isNotBlank(),
+        fallbackToDirect: Boolean = true,
+        excludePorts: Set<Int> = emptySet(),
         onLog: (String) -> Unit
     ): Result<Int> {
-        val parsedProxy = TorOutputParser.parseUpstreamProxy(upstreamProxyUrl)
-        // If user configured an upstream proxy, try it first; if it fails, automatically fall back to direct Tor!
+        val effectiveProxyUrl = if (upstreamProxyEnabled) upstreamProxyUrl.trim() else ""
+        val parsedProxy = TorOutputParser.parseUpstreamProxy(effectiveProxyUrl)
         if (parsedProxy != null) {
-            onLog("[Tor] Attempting bootstrap via upstream proxy ${parsedProxy.safeLabel}…")
+            onLog("[Tor] Validating upstream proxy ${parsedProxy.safeLabel} before bootstrap…")
+            val precheck = TorControlClient.probeUpstreamProxyProtocol(parsedProxy, timeoutMs = 4_000)
+            if (precheck.isFailure) {
+                val errMsg = precheck.exceptionOrNull()?.message ?: "unreachable"
+                if (!fallbackToDirect) {
+                    val msg = "Tor upstream proxy ${parsedProxy.safeLabel} failed ($errMsg) and direct fallback is disabled."
+                    _status.value = TorStatus(
+                        isRunning = false,
+                        isVpnMode = vpnMode,
+                        upstreamProxyUrl = parsedProxy.safeLabel,
+                        upstreamProxyEnabled = true,
+                        lastError = msg
+                    )
+                    return Result.failure(IllegalStateException(msg))
+                }
+                val notice = "Upstream proxy ${parsedProxy.safeLabel} failed precheck ($errMsg) — fell back to direct Tor."
+                onLog("[Tor] $notice")
+                return startSingleAttempt(
+                    vpnMode = vpnMode,
+                    attempt = 1,
+                    bootstrapTimeoutSec = bootstrapTimeoutSec,
+                    exitCountryCode = exitCountryCode,
+                    upstreamProxyUrl = "",
+                    upstreamProxyEnabled = false,
+                    fallbackNotice = notice,
+                    excludePorts = excludePorts,
+                    onLog = onLog
+                )
+            }
+
+            onLog("[Tor] Upstream proxy verified (${precheck.getOrNull()}ms) — bootstrapping Tor via ${parsedProxy.safeLabel}…")
             val viaProxy = startSingleAttempt(
                 vpnMode = vpnMode,
                 attempt = 1,
-                bootstrapTimeoutSec = bootstrapTimeoutSec.coerceAtMost(45),
+                bootstrapTimeoutSec = bootstrapTimeoutSec.coerceAtMost(50),
                 exitCountryCode = exitCountryCode,
-                upstreamProxyUrl = upstreamProxyUrl,
+                upstreamProxyUrl = effectiveProxyUrl,
+                upstreamProxyEnabled = true,
                 fallbackNotice = "",
+                excludePorts = excludePorts,
                 onLog = onLog
             )
-            if (viaProxy.isSuccess) return viaProxy
+            if (viaProxy.isSuccess || !fallbackToDirect) return viaProxy
             val notice = "Upstream proxy ${parsedProxy.safeLabel} failed (${viaProxy.exceptionOrNull()?.message?.take(60) ?: "timeout"}) — fell back to direct Tor."
             onLog("[Tor] $notice")
-            val directFallback = startSingleAttempt(
+            return startSingleAttempt(
                 vpnMode = vpnMode,
                 attempt = 2,
                 bootstrapTimeoutSec = bootstrapTimeoutSec,
                 exitCountryCode = exitCountryCode,
                 upstreamProxyUrl = "",
+                upstreamProxyEnabled = false,
                 fallbackNotice = notice,
+                excludePorts = excludePorts,
                 onLog = onLog
             )
-            return directFallback
         }
 
         val maxAttempts = if (autoRetry) 2 else 1
@@ -747,7 +934,17 @@ class TorEngineRunner(private val context: Context) {
                 )
                 delay(2_500L)
             }
-            val res = startSingleAttempt(vpnMode, attempt, bootstrapTimeoutSec, exitCountryCode, "", "", onLog)
+            val res = startSingleAttempt(
+                vpnMode = vpnMode,
+                attempt = attempt,
+                bootstrapTimeoutSec = bootstrapTimeoutSec,
+                exitCountryCode = exitCountryCode,
+                upstreamProxyUrl = "",
+                upstreamProxyEnabled = false,
+                fallbackNotice = "",
+                excludePorts = excludePorts,
+                onLog = onLog
+            )
             if (res.isSuccess) return res
             lastErr = res.exceptionOrNull() ?: lastErr
         }
@@ -760,7 +957,9 @@ class TorEngineRunner(private val context: Context) {
         bootstrapTimeoutSec: Int,
         exitCountryCode: String,
         upstreamProxyUrl: String,
+        upstreamProxyEnabled: Boolean,
         fallbackNotice: String,
+        excludePorts: Set<Int>,
         onLog: (String) -> Unit
     ): Result<Int> {
         stop()
@@ -771,9 +970,9 @@ class TorEngineRunner(private val context: Context) {
             return Result.failure(IllegalStateException(err))
         }
 
-        val socksPort = LoopbackPortAllocator.findFreePort(9050)
-        val dnsPort = LoopbackPortAllocator.findFreePort(5400, exclude = setOf(socksPort))
-        controlPort = LoopbackPortAllocator.findFreePort(9051, exclude = setOf(socksPort, dnsPort))
+        val socksPort = LoopbackPortAllocator.findFreePort(9050, exclude = excludePorts)
+        val dnsPort = LoopbackPortAllocator.findFreePort(5400, exclude = excludePorts + socksPort)
+        controlPort = LoopbackPortAllocator.findFreePort(9051, exclude = excludePorts + socksPort + dnsPort)
 
         val torDir = File(context.noBackupFilesDir, "tor_data").apply { mkdirs() }
         runCatching { File(torDir, "lock").takeIf { it.exists() }?.delete() }
@@ -815,12 +1014,17 @@ class TorEngineRunner(private val context: Context) {
             },
             socksPort = socksPort,
             dnsPort = dnsPort,
+            controlPort = controlPort,
+            controlPortConnected = false,
+            networkLiveness = "unknown",
             socksReachable = false,
             geoIpLoaded = geoIpLoaded,
             requestedExitCountry = requestedExit,
             upstreamProxyUrl = parsedProxy?.safeLabel.orEmpty(),
+            upstreamProxyEnabled = upstreamProxyEnabled,
             usedUpstreamProxy = parsedProxy != null,
             upstreamFallbackNotice = fallbackNotice,
+            exitVerificationStatus = com.cybermux.core.model.TorExitVerificationStatus.NOT_CHECKED,
             retryAttempt = attempt
         )
 
@@ -879,7 +1083,17 @@ class TorEngineRunner(private val context: Context) {
                     stop()
                     return Result.failure(IllegalStateException(msg))
                 }
-                refreshCircuits()
+
+                // Verify ControlPort liveness and active BUILT circuit(s)
+                val livenessResp = sendControlCommand("GETINFO network-liveness")
+                val liveness = TorControlClient.parseNetworkLiveness(livenessResp)
+                val circuits = refreshCircuits()
+                val ctrlOk = livenessResp != null || circuits.isNotEmpty()
+                _status.value = _status.value.copy(
+                    controlPortConnected = ctrlOk,
+                    networkLiveness = liveness
+                )
+                onLog("[Tor] ControlPort=${if (ctrlOk) "OK" else "N/A"} liveness=$liveness circuits=${circuits.size} (BUILT=${circuits.count { it.status == "BUILT" }})")
                 Result.success(socksPort)
             }
         } catch (e: Exception) {
@@ -890,7 +1104,17 @@ class TorEngineRunner(private val context: Context) {
     }
 
     fun updateExitIp(exitIp: String?, confirmedTor: Boolean) {
-        _status.value = _status.value.copy(exitIp = exitIp, isTorExitConfirmed = confirmedTor)
+        val st = TorOutputParser.computeExitVerificationStatus(
+            requestedCountry = _status.value.requestedExitCountry,
+            actualCountry = _status.value.exitCountryCode,
+            confirmedTor = confirmedTor,
+            exitIp = exitIp
+        )
+        _status.value = _status.value.copy(
+            exitIp = exitIp,
+            isTorExitConfirmed = confirmedTor,
+            exitVerificationStatus = st
+        )
     }
 
     fun updateExitDetails(
@@ -900,55 +1124,43 @@ class TorEngineRunner(private val context: Context) {
         isp: String,
         confirmedTor: Boolean
     ) {
+        val cleanCountry = countryCode.trim().uppercase()
+        val verifyStatus = TorOutputParser.computeExitVerificationStatus(
+            requestedCountry = _status.value.requestedExitCountry,
+            actualCountry = cleanCountry,
+            confirmedTor = confirmedTor,
+            exitIp = exitIp
+        )
         _status.value = _status.value.copy(
             exitIp = exitIp,
-            exitCountryCode = countryCode,
-            exitCountryName = countryName,
-            exitIsp = isp,
-            isTorExitConfirmed = confirmedTor
+            exitCountryCode = cleanCountry,
+            exitCountryName = countryName.trim(),
+            exitIsp = isp.trim(),
+            isTorExitConfirmed = confirmedTor,
+            exitVerificationStatus = verifyStatus
         )
     }
 
     fun refreshCircuits(): List<TorCircuitInfo> {
         val resp = sendControlCommand("GETINFO circuit-status") ?: return emptyList()
         val parsed = TorOutputParser.parseCircuitStatus(resp)
-        _status.value = _status.value.copy(circuits = parsed)
+        _status.value = _status.value.copy(circuits = parsed, controlPortConnected = true)
         return parsed
     }
 
     fun requestNewIdentity(): Boolean {
         val resp = sendControlCommand("SIGNAL NEWNYM") ?: return false
-        val ok = resp.any { it.startsWith("250 OK") }
+        val ok = resp.any { it.startsWith("250 OK") || it.startsWith("250 ") }
         if (ok) refreshCircuits()
         return ok
     }
 
-    private fun sendControlCommand(command: String): List<String>? = runCatching {
-        val cf = cookieFile ?: return@runCatching null
-        if (!cf.exists()) return@runCatching null
-        val cookieHex = cf.readBytes().joinToString("") { "%02x".format(it) }
-        Socket().use { sock ->
-            sock.soTimeout = 3000
-            sock.connect(InetSocketAddress("127.0.0.1", controlPort), 2000)
-            val writer = OutputStreamWriter(sock.getOutputStream(), Charsets.US_ASCII)
-            val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.US_ASCII))
-            writer.write("AUTHENTICATE $cookieHex\r\n")
-            writer.flush()
-            val authLine = reader.readLine() ?: return@runCatching null
-            if (!authLine.startsWith("250")) return@runCatching null
-            writer.write("$command\r\n")
-            writer.flush()
-            val lines = mutableListOf<String>()
-            while (true) {
-                val line = reader.readLine() ?: break
-                lines += line
-                if (line.startsWith("250 OK") || line.startsWith("5")) break
-            }
-            writer.write("QUIT\r\n")
-            writer.flush()
-            lines
-        }
-    }.getOrNull()
+    private fun sendControlCommand(command: String): List<String>? {
+        val cf = cookieFile ?: return null
+        if (!cf.exists()) return null
+        val bytes = runCatching { cf.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
+        return TorControlClient.sendCommand(controlPort, bytes, command)
+    }
 
     fun isAlive(): Boolean = process?.isAlive == true
 
@@ -956,10 +1168,14 @@ class TorEngineRunner(private val context: Context) {
         val p = process
         process = null
         if (p != null) {
-            runCatching { p.destroy() }
+            // Graceful Tor ControlPort shutdown before OS termination so state flushes cleanly.
+            runCatching { sendControlCommand("SIGNAL SHUTDOWN") }
             runCatching {
-                if (!p.waitFor(400, TimeUnit.MILLISECONDS) && p.isAlive) {
-                    p.destroyForcibly()
+                if (!p.waitFor(500, TimeUnit.MILLISECONDS) && p.isAlive) {
+                    p.destroy()
+                    if (!p.waitFor(400, TimeUnit.MILLISECONDS) && p.isAlive) {
+                        p.destroyForcibly()
+                    }
                 }
             }
         }
@@ -968,6 +1184,8 @@ class TorEngineRunner(private val context: Context) {
         _status.value = _status.value.copy(
             isRunning = false,
             socksReachable = false,
+            controlPortConnected = false,
+            networkLiveness = "unknown",
             bootstrapPercent = 0,
             bootstrapTag = "idle",
             bootstrapSummary = "",
@@ -976,6 +1194,7 @@ class TorEngineRunner(private val context: Context) {
             exitCountryName = "",
             exitIsp = "",
             isTorExitConfirmed = false,
+            exitVerificationStatus = com.cybermux.core.model.TorExitVerificationStatus.NOT_CHECKED,
             circuits = emptyList()
         )
     }

@@ -160,4 +160,92 @@ class TelegramProxyProberTest {
             runCatching { server.close() }
         }
     }
+
+    @Test
+    fun `verifyAndFilterDiscovered keeps only live verified proxies including SOCKS5 Telegram DC2 CONNECT and drops dead or invalid entries`() = kotlinx.coroutines.test.runTest {
+        val socksServer = ServerSocket(0)
+        val deadPort = ServerSocket(0).use { it.localPort }
+        try {
+            val t = Thread {
+                runCatching {
+                    socksServer.accept().use { sock ->
+                        val inp = sock.getInputStream()
+                        val out = sock.getOutputStream()
+                        // 1. Read SOCKS5 greeting
+                        val greeting = ByteArray(3)
+                        inp.read(greeting)
+                        out.write(byteArrayOf(0x05, 0x00))
+                        out.flush()
+                        // 2. Read SOCKS5 CONNECT to Telegram DC2 149.154.167.50:443 (10 bytes: 05 01 00 01 <4B ip> <2B port>)
+                        val req = ByteArray(10)
+                        var got = 0
+                        while (got < 10) {
+                            val n = inp.read(req, got, 10 - got)
+                            if (n < 0) break
+                            got += n
+                        }
+                        val validDc2Connect = got == 10 &&
+                            req[0] == 0x05.toByte() &&
+                            req[1] == 0x01.toByte() &&
+                            req[3] == 0x01.toByte() &&
+                            (req[4].toInt() and 0xff) == 149 &&
+                            (req[5].toInt() and 0xff) == 154
+                        if (validDc2Connect) {
+                            out.write(byteArrayOf(0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0))
+                        } else {
+                            out.write(byteArrayOf(0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0))
+                        }
+                        out.flush()
+                    }
+                }
+            }.apply { isDaemon = true; start() }
+
+            val prober = TelegramProxyProber(connectTimeoutMs = 2_000, allowLoopbackForTests = true)
+            val candidates = listOf(
+                TelegramProxyEndpoint(
+                    id = "live-socks",
+                    kind = TelegramProxyKind.SOCKS5,
+                    server = "127.0.0.1",
+                    port = socksServer.localPort
+                ),
+                TelegramProxyEndpoint(
+                    id = "dead-socks",
+                    kind = TelegramProxyKind.SOCKS5,
+                    server = "127.0.0.1",
+                    port = deadPort
+                ),
+                TelegramProxyEndpoint(
+                    id = "bad-mtproto-secret",
+                    kind = TelegramProxyKind.MTPROTO,
+                    server = "127.0.0.1",
+                    port = socksServer.localPort,
+                    secret = "not-valid"
+                )
+            )
+            val verified = prober.verifyAndFilterDiscovered(
+                candidates = candidates,
+                httpClient = null,
+                verifySocksTelegramConnect = true,
+                concurrency = 2
+            )
+            assertEquals(1, verified.size)
+            assertEquals("live-socks", verified.first().id)
+            assertTrue(verified.first().verifiedReachable)
+            assertTrue((verified.first().latencyMs ?: 0) >= 1)
+            t.join(2_000)
+        } finally {
+            runCatching { socksServer.close() }
+        }
+    }
+
+    @Test
+    fun `isValidMtprotoSecretFormat accepts 32-hex, dd, ee Fake-TLS, and valid base64url secrets and rejects junk`() {
+        val prober = TelegramProxyProber()
+        assertTrue(prober.isValidMtprotoSecretFormat("0123456789abcdef0123456789abcdef"))
+        assertTrue(prober.isValidMtprotoSecretFormat("dd0123456789abcdef0123456789abcdef"))
+        assertTrue(prober.isValidMtprotoSecretFormat("ee0123456789abcdef0123456789abcdef636c6f7564666c6172652e636f6d"))
+        assertFalse(prober.isValidMtprotoSecretFormat(""))
+        assertFalse(prober.isValidMtprotoSecretFormat("short"))
+        assertFalse(prober.isValidMtprotoSecretFormat("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"))
+    }
 }

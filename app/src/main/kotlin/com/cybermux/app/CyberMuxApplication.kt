@@ -43,6 +43,7 @@ class CyberMuxContainer(app: Application) {
     val adminApi: AdminApiClient = AdminApiClient(httpClient)
     val updateController: AppUpdateController = ChannelUpdateFactory.create(app, httpClient)
     val scanner: CleanEndpointScanner = CleanEndpointScanner()
+    val wireGuardScanner: com.cybermux.vpn.scanner.WireGuardEndpointScanner = com.cybermux.vpn.scanner.WireGuardEndpointScanner()
     val warpEnrollment: WarpEnrollmentClient = WarpEnrollmentClient(httpClient, vault)
     val warpDiagnosticsRunner: WarpDiagnosticsRunner = WarpDiagnosticsRunner(warpEnrollment, httpClient)
     val torRunner: TorEngineRunner = CyberMuxVpnRuntime.ensureTorRunner(app)

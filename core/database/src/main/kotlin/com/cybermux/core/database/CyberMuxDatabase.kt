@@ -179,38 +179,57 @@ data class PublicProxyEntity(
     val lastError: String?
 )
 
-fun ScannedEndpointEntity.toDomain(): ScannedEndpoint = ScannedEndpoint(
-    id = id,
-    ip = ip,
-    port = port,
-    protocol = protocol,
-    status = runCatching { EndpointStatus.valueOf(status) }.getOrDefault(EndpointStatus.UNTESTED),
-    latencyMs = latencyMs,
-    medianLatencyMs = medianLatencyMs,
-    jitterMs = jitterMs,
-    tcpConnectMs = tcpConnectMs,
-    tlsHandshakeMs = tlsHandshakeMs,
-    httpsLatencyMs = httpsLatencyMs,
-    downloadKbps = downloadKbps,
-    packetLossPercent = packetLossPercent,
-    probesSent = probesSent,
-    probesSucceeded = probesSucceeded,
-    qualityScore = qualityScore,
-    ispFingerprint = ispFingerprint,
-    asn = asn,
-    isp = isp,
-    countryCode = countryCode,
-    region = region,
-    colo = colo,
-    ipType = runCatching { IpType.valueOf(ipType) }.getOrDefault(IpType.UNKNOWN),
-    reputationGrade = runCatching { ReputationGrade.valueOf(reputationGrade) }.getOrDefault(ReputationGrade.UNKNOWN),
-    compatibleProtocols = compatibleProtocolsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-    qualityBadges = qualityBadgesCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
-    aiReachable = aiReachable,
-    isFavorite = isFavorite,
-    lastTestedEpochMs = lastTestedEpochMs,
-    errorReason = errorReason
-)
+fun ScannedEndpointEntity.toDomain(): ScannedEndpoint {
+    val domainStatus = runCatching { EndpointStatus.valueOf(status) }.getOrDefault(EndpointStatus.UNTESTED)
+    val derivedCategory = when {
+        protocol == "CF-Edge-TLS" -> com.cybermux.core.model.ScanResultCategory.CLEAN_IP_CANDIDATE
+        protocol.startsWith("WG-Custom") -> com.cybermux.core.model.ScanResultCategory.WIREGUARD_SERVER_ENDPOINT
+        else -> com.cybermux.core.model.ScanResultCategory.WARP_COMPATIBLE_ENDPOINT
+    }
+    val derivedStage = when {
+        protocol == "CF-Edge-TLS" && (domainStatus == EndpointStatus.VERIFIED || domainStatus == EndpointStatus.DEGRADED) ->
+            com.cybermux.core.model.EndpointVerificationStage.PROTOCOL_COMPATIBLE
+        protocol == "CF-Edge-TLS" && tcpConnectMs != null ->
+            com.cybermux.core.model.EndpointVerificationStage.REACHABLE
+        probesSucceeded > 0 && domainStatus != EndpointStatus.UNAVAILABLE ->
+            com.cybermux.core.model.EndpointVerificationStage.AUTHENTICATED
+        else -> com.cybermux.core.model.EndpointVerificationStage.DISCOVERED
+    }
+    return ScannedEndpoint(
+        id = id,
+        ip = ip,
+        port = port,
+        protocol = protocol,
+        status = domainStatus,
+        category = derivedCategory,
+        verificationStage = derivedStage,
+        latencyMs = latencyMs,
+        medianLatencyMs = medianLatencyMs,
+        jitterMs = jitterMs,
+        tcpConnectMs = tcpConnectMs,
+        tlsHandshakeMs = tlsHandshakeMs,
+        httpsLatencyMs = httpsLatencyMs,
+        downloadKbps = downloadKbps,
+        packetLossPercent = packetLossPercent,
+        probesSent = probesSent,
+        probesSucceeded = probesSucceeded,
+        qualityScore = qualityScore,
+        ispFingerprint = ispFingerprint,
+        asn = asn,
+        isp = isp,
+        countryCode = countryCode,
+        region = region,
+        colo = colo,
+        ipType = runCatching { IpType.valueOf(ipType) }.getOrDefault(IpType.UNKNOWN),
+        reputationGrade = runCatching { ReputationGrade.valueOf(reputationGrade) }.getOrDefault(ReputationGrade.UNKNOWN),
+        compatibleProtocols = compatibleProtocolsCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+        qualityBadges = qualityBadgesCsv.split(',').map { it.trim() }.filter { it.isNotEmpty() },
+        aiReachable = aiReachable,
+        isFavorite = isFavorite,
+        lastTestedEpochMs = lastTestedEpochMs,
+        errorReason = errorReason
+    )
+}
 
 fun ScannedEndpoint.toEntity(): ScannedEndpointEntity = ScannedEndpointEntity(
     id = id,
@@ -373,6 +392,8 @@ data class TelegramProxyEntity(
     val displayName: String,
     val verifiedReachable: Boolean,
     val latencyMs: Int?,
+    val verifiedCountryCode: String = "",
+    val verifiedCountryName: String = "",
     val consecutiveFailures: Int,
     val lastCheckedEpochMs: Long,
     val lastError: String?,
@@ -485,6 +506,8 @@ fun TelegramProxyEntity.toDomain(): TelegramProxyEndpoint = TelegramProxyEndpoin
     displayName = displayName,
     verifiedReachable = verifiedReachable,
     latencyMs = latencyMs,
+    verifiedCountryCode = verifiedCountryCode,
+    verifiedCountryName = verifiedCountryName,
     consecutiveFailures = consecutiveFailures,
     lastCheckedEpochMs = lastCheckedEpochMs,
     lastError = lastError,
@@ -507,6 +530,8 @@ fun TelegramProxyEndpoint.toEntity(): TelegramProxyEntity = TelegramProxyEntity(
     displayName = displayName,
     verifiedReachable = verifiedReachable,
     latencyMs = latencyMs,
+    verifiedCountryCode = verifiedCountryCode,
+    verifiedCountryName = verifiedCountryName,
     consecutiveFailures = consecutiveFailures,
     lastCheckedEpochMs = lastCheckedEpochMs,
     lastError = lastError,
@@ -678,6 +703,9 @@ interface TelegramProxyDao {
     @Query("DELETE FROM telegram_proxies WHERE isFavorite = 0 AND consecutiveFailures >= :maxFailures")
     suspend fun pruneDead(maxFailures: Int = 3)
 
+    @Query("DELETE FROM telegram_proxies WHERE verifiedReachable = 0")
+    suspend fun deleteUnverified()
+
     @Query("DELETE FROM telegram_proxies")
     suspend fun clearAll()
 }
@@ -692,7 +720,7 @@ interface TelegramProxyDao {
         PublicProxyEntity::class,
         TelegramProxyEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class CyberMuxDatabase : RoomDatabase() {
@@ -714,7 +742,6 @@ abstract class CyberMuxDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE scanned_endpoints ADD COLUMN compatibleProtocolsCsv TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE scanned_endpoints ADD COLUMN qualityBadgesCsv TEXT NOT NULL DEFAULT ''")
                 db.execSQL("ALTER TABLE scanned_endpoints ADD COLUMN aiReachable INTEGER")
-
                 db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS connection_memory (
@@ -834,6 +861,13 @@ abstract class CyberMuxDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE telegram_proxies ADD COLUMN verifiedCountryCode TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE telegram_proxies ADD COLUMN verifiedCountryName TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: CyberMuxDatabase? = null
 
@@ -844,7 +878,7 @@ abstract class CyberMuxDatabase : RoomDatabase() {
                     CyberMuxDatabase::class.java,
                     "cybermux_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

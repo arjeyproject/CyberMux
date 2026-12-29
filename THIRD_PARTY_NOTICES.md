@@ -38,7 +38,7 @@ Guardian Project, CluvexStudio, Psiphon Inc., or BPB-Worker-Panel.
 ## 6. ZXing Core (`com.google.zxing:core`)
 - **Source:** https://github.com/zxing/zxing
 - **License:** Apache License 2.0
-- **Usage:** On-device QR code image decoding for importing sing-box configurations from gallery screenshots without requiring camera permission.
+- **Usage:** On-device QR code image decoding (importing sing-box configurations from gallery screenshots without camera permission) and on-device QR code bitmap generation for sharing Personal Cloudflare Worker VLESS/Trojan client profiles.
 
 ## 7. BouncyCastle Crypto APIs (`org.bouncycastle:bcprov-jdk18on`)
 - **Source:** https://www.bouncycastle.org/
@@ -57,12 +57,12 @@ Guardian Project, CluvexStudio, Psiphon Inc., or BPB-Worker-Panel.
 - **Source:** https://github.com/bia-pain-bache/BPB-Worker-Panel
 - **License:** GNU General Public License v3.0 (GPL-3.0)
 - **Relationship:** **Architecture study reference only — no source code copied.** The
-  v2.2.0 `PERSONAL_BPB_FULL` Personal Edge Worker template was implemented clean-room for
-  CyberMux after studying BPB's publicly documented feature set (VLESS + Trojan over
+  `PERSONAL_BPB_FULL` Personal Edge Worker template was implemented clean-room for
+  MuxVpn after studying BPB's publicly documented feature set (VLESS + Trojan over
   WebSocket, multi proxyIP fallback, NAT64 prefix dialing, authenticated subscription
   endpoint, health/diagnostics endpoints, ad-block routing). The VLESS and Trojan wire
   formats implemented are open protocols independently specified and implemented by
-  XTLS/Xray-core, trojan-gfw/trojan-go, and SagerNet/sing-box. CyberMux is licensed under
+  XTLS/Xray-core, trojan-gfw/trojan-go, and SagerNet/sing-box. MuxVpn is licensed under
   AGPL-3.0, which satisfies GPL-3.0 copyleft (GPL-3.0 → AGPL-3.0 is the permitted
   compatibility direction). Full analysis: `docs/WORKER_LICENSE_COMPLIANCE.md`.
 
@@ -72,7 +72,7 @@ Guardian Project, CluvexStudio, Psiphon Inc., or BPB-Worker-Panel.
 - **License:** GNU General Public License v3.0 (GPL-3.0)
 - **Usage:** Official pinned prebuilt Android library (`psiphontunnel.aar`, 44,959,457 bytes,
   SHA-256 `aad970e0…471e93`, fetched unmodified by `scripts/fetch-native-engines.sh`) providing
-  the local Psiphon SOCKS5 engine behind the `PSIPHON` VPN engine. CyberMux is licensed under
-  AGPL-3.0, which satisfies GPL-3.0 copyleft. CyberMux is an independent project and is not
-  affiliated with or endorsed by Psiphon Inc.; Psiphon's Sponsor-ID client terms apply to the
-  embedded client identity, which CyberMux leaves to the user (no bundled sponsor identity).
+  the local Psiphon SOCKS5 engine behind the `PSIPHON` VPN engine. MuxVpn is licensed under
+  AGPL-3.0, which satisfies GPL-3.0 copyleft. MuxVpn is an independent project and is not
+  affiliated with or endorsed by Psiphon Inc.; Psiphon Forge partner provisioning terms apply
+  to embedded client credentials, which are never fabricated or committed to source control.

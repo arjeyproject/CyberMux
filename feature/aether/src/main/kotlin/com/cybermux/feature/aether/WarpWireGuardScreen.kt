@@ -57,12 +57,14 @@ import com.cybermux.core.model.ProxyProtocol
 import com.cybermux.core.model.WarpDiagnosticStatus
 import com.cybermux.core.model.WarpDiagnosticsReport
 import com.cybermux.core.model.WarpTransportMode
+import com.cybermux.core.model.WireGuardEndpointTestResult
+import com.cybermux.core.model.WireGuardSmartScanReport
 import kotlin.math.roundToInt
 
 /**
  * Dedicated Settings > VPN Engines > WARP & WireGuard screen.
  * Clearly separates Cloudflare WARP (auto-enrolled + activated + Native WG / WARP Pro AmneziaWG / Direct TUN + .conf export)
- * from Custom WireGuard (`.conf`) profiles.
+ * from Custom WireGuard (`.conf`) profiles and Smart WireGuard Endpoint Scanner.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -89,6 +91,9 @@ fun WarpWireGuardScreen(
     onSelectWarpTransportMode: (WarpTransportMode) -> Unit = {},
     onUpdateAmneziaParams: (jc: Int, jmin: Int, jmax: Int) -> Unit = { _, _, _ -> },
     onExportWarpConf: ((String) -> Unit) -> Unit = {},
+    wireGuardScanReport: WireGuardSmartScanReport? = null,
+    onSmartScanWireGuardProfile: (ProxyProfile, alternateEndpointsRaw: String) -> Unit = { _, _ -> },
+    onApplyVerifiedWireGuardEndpoint: (ProxyProfile, WireGuardEndpointTestResult) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -96,6 +101,8 @@ fun WarpWireGuardScreen(
     val clipboard = LocalClipboardManager.current
 
     var showAddDialog by remember { mutableStateOf(false) }
+    var smartScanTargetProfile by remember { mutableStateOf<ProxyProfile?>(null) }
+    var alternateEndpointsInput by remember { mutableStateOf("") }
 
     if (showAddDialog) {
         var nameInput by remember { mutableStateOf("") }
@@ -133,6 +140,46 @@ fun WarpWireGuardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) { Text(strings.cancelAction) }
+            }
+        )
+    }
+
+    smartScanTargetProfile?.let { scanProfile ->
+        AlertDialog(
+            onDismissRequest = { smartScanTargetProfile = null },
+            title = { Text("Smart WireGuard Endpoint Scan") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Tests ${scanProfile.host}:${scanProfile.port} (IPv4 & IPv6 DNS records) using this profile's real Curve25519 keys via cryptographic Noise_IKpsk2 handshake.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Note: A random Cloudflare Clean IP is NOT a WireGuard server. Only enter authorized alternate endpoints belonging to this same WireGuard peer.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cyber.connecting
+                    )
+                    OutlinedTextField(
+                        value = alternateEndpointsInput,
+                        onValueChange = { alternateEndpointsInput = it },
+                        minLines = 2,
+                        maxLines = 4,
+                        label = { Text("Optional alternate endpoints (host:port, comma/newline)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSmartScanWireGuardProfile(scanProfile, alternateEndpointsInput)
+                        smartScanTargetProfile = null
+                    }
+                ) { Text(strings.scanStartBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { smartScanTargetProfile = null }) { Text(strings.cancelAction) }
             }
         )
     }
@@ -292,7 +339,7 @@ fun WarpWireGuardScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Verifies activated WARP identity, real Noise_IKpsk2 handshake response, Cloudflare edge trace (warp=), and DoH reachability.",
+                    text = "Distinguishes: (1) Cloudflare IP candidates → (2) Reachable edge → (3) Noise_IKpsk2 WARP-compatible endpoint → (4) Established WARP tunnel with verified traffic.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -336,7 +383,7 @@ fun WarpWireGuardScreen(
             }
         }
 
-        // Section 3: Custom WireGuard / AmneziaWG .conf Profiles (clearly separated from Cloudflare WARP)
+        // Section 3: Custom WireGuard / AmneziaWG .conf Profiles + Smart Endpoint Scanner
         item(key = "wg_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -348,6 +395,93 @@ fun WarpWireGuardScreen(
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(strings.aetherImportProfileBtn)
+                }
+            }
+        }
+
+        // Smart WireGuard Endpoint Scan Report (when active or recently completed)
+        wireGuardScanReport?.let { report ->
+            item(key = "wg_smart_scan_report") {
+                val targetProfile = wireGuardProfiles.firstOrNull { it.id == report.profileId }
+                GlassCard(
+                    accentBorder = when {
+                        report.isScanning -> cyber.connecting.copy(alpha = 0.5f)
+                        report.bestVerified != null -> cyber.connected.copy(alpha = 0.55f)
+                        else -> cyber.error.copy(alpha = 0.45f)
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "WireGuard Smart Scan • ${report.profileName}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        StatusPill(
+                            text = when {
+                                report.isScanning -> "Scanning"
+                                report.bestVerified != null -> "Authenticated"
+                                else -> "No Handshake"
+                            },
+                            color = when {
+                                report.isScanning -> cyber.connecting
+                                report.bestVerified != null -> cyber.connected
+                                else -> cyber.error
+                            }
+                        )
+                    }
+                    if (report.isScanning) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = cyber.accentPrimary)
+                    }
+                    report.errorMessage?.takeIf { it.isNotBlank() }?.let { err ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(err, style = MaterialTheme.typography.labelSmall, color = cyber.error)
+                    }
+                    report.results.forEach { res ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = cyber.cardBorder)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = AppLocaleManager.ltrIsolate(
+                                        "${res.address} (${if (res.isIpv6) "IPv6" else "IPv4"})"
+                                    ),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = AppLocaleManager.ltrIsolate(
+                                        "${res.verificationStage.displayName} • ${res.medianLatencyMs?.let { "${it}ms" } ?: "—"} • Loss ${res.packetLossPercent.toInt()}% • DNS ${res.dnsLatencyMs ?: 0}ms"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (res.handshakeVerified) cyber.connected else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = res.detail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (res.handshakeVerified && targetProfile != null) {
+                                OutlinedButton(
+                                    onClick = { onApplyVerifiedWireGuardEndpoint(targetProfile, res) },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Use", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -391,14 +525,31 @@ fun WarpWireGuardScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
-                    Button(
-                        onClick = { onConnectWireGuardProfile(profile) },
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(strings.connectAction)
+                        OutlinedButton(
+                            onClick = {
+                                alternateEndpointsInput = ""
+                                smartScanTargetProfile = profile
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(CyberIcons.Radar, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Smart Scan", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = { onConnectWireGuardProfile(profile) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(strings.connectAction, maxLines = 1)
+                        }
                     }
                 }
             }

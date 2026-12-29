@@ -83,6 +83,7 @@ import com.cybermux.feature.settings.HelpGuideScreen
 import com.cybermux.feature.settings.SettingsScreen
 import com.cybermux.feature.telegram.TelegramProxyCenterScreen
 import com.cybermux.feature.tor.TorScreen
+import com.cybermux.vpn.engines.CyberMuxVpnRuntime
 import com.cybermux.vpn.engines.VpnStartRequest
 import kotlinx.coroutines.launch
 
@@ -134,6 +135,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.onHostResume(playUpdateLauncher)
+        CyberMuxVpnRuntime.psiphonRunner?.notifyAppResumed()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -342,6 +344,9 @@ private fun CyberMuxAppShell(
     val aiResults by viewModel.aiResults.collectAsStateWithLifecycle()
     val testingAllAi by viewModel.isTestingAllAi.collectAsStateWithLifecycle()
     val adminState by viewModel.adminState.collectAsStateWithLifecycle()
+    val engineDescriptors by viewModel.engineDescriptors.collectAsStateWithLifecycle()
+    val psiphonConfigSource by viewModel.psiphonConfigSource.collectAsStateWithLifecycle()
+    val wireGuardScanReport by viewModel.wireGuardScanReport.collectAsStateWithLifecycle()
 
     if (showUpdateDialog && (updateSnapshot.isUpdateAvailable ||
             updateSnapshot.phase == com.cybermux.core.model.UpdateInstallPhase.READY_TO_INSTALL ||
@@ -502,7 +507,7 @@ private fun CyberMuxAppShell(
                     id = "telegram_proxies",
                     label = strings.telegramCenterTitle,
                     icon = Icons.AutoMirrored.Rounded.Send,
-                    badge = if (telegramProxies.isNotEmpty()) "${telegramProxies.size}" else null,
+                    badge = telegramProxies.count { it.verifiedReachable }.takeIf { it > 0 }?.toString(),
                     selected = currentRoute == CyberRoutes.TELEGRAM,
                     onClick = { navigateSubpage(CyberRoutes.TELEGRAM) }
                 ),
@@ -665,7 +670,11 @@ private fun CyberMuxAppShell(
                                             forceRediscover = true
                                         )
                                     )
-                                }
+                                },
+                                engineDescriptors = engineDescriptors,
+                                onToggleChainMode = { viewModel.setChainEnabled(it) },
+                                onSelectChainPair = { hop1, hop2 -> viewModel.setChainHops(hop1, hop2) },
+                                onSelectWarpTransportMode = { viewModel.setWarpTransportMode(it) }
                             )
                         }
 
@@ -726,8 +735,8 @@ private fun CyberMuxAppShell(
                                 distributionChannel = viewModel.distributionChannel,
                                 singBoxProfileCount = singBoxProfiles.size,
                                 wireGuardProfileCount = wireGuardProfiles.size,
-                                psiphonSponsorConfigured = preferences.psiphonSponsorId.isNotBlank(),
-                                telegramProxyCount = telegramProxies.size,
+                                psiphonSponsorConfigured = psiphonConfigSource != com.cybermux.core.model.PsiphonConfigSource.UNCONFIGURED,
+                                telegramProxyCount = telegramProxies.count { it.verifiedReachable },
                                 updateStatusMessage = updateStatus,
                                 updateAvailableTag = if (updateSnapshot.isUpdateAvailable) {
                                     updateSnapshot.releaseTag.ifBlank { updateSnapshot.availableVersionName }
@@ -934,7 +943,14 @@ private fun CyberMuxAppShell(
                                 amneziaJmax = preferences.warpAmneziaJmax,
                                 onSelectWarpTransportMode = { viewModel.setWarpTransportMode(it) },
                                 onUpdateAmneziaParams = { jc, jmin, jmax -> viewModel.setWarpAmneziaParams(jc, jmin, jmax) },
-                                onExportWarpConf = { onReady -> viewModel.exportWarpConf(onReady) }
+                                onExportWarpConf = { onReady -> viewModel.exportWarpConf(onReady) },
+                                wireGuardScanReport = wireGuardScanReport,
+                                onSmartScanWireGuardProfile = { profile, altRaw ->
+                                    viewModel.smartScanWireGuardProfile(profile, altRaw)
+                                },
+                                onApplyVerifiedWireGuardEndpoint = { profile, result ->
+                                    viewModel.applyVerifiedWireGuardEndpoint(profile, result)
+                                }
                             )
                         }
 
@@ -964,20 +980,22 @@ private fun CyberMuxAppShell(
                                 onTestAiViaTor = { viewModel.testAiServicesViaTor() },
                                 onBack = { navController.popBackStack() },
                                 upstreamProxyUrl = preferences.torUpstreamProxy,
+                                upstreamProxyEnabled = preferences.torUpstreamProxyEnabled,
+                                upstreamFallbackToDirect = preferences.torUpstreamFallbackToDirect,
                                 upstreamProxyFeedback = torUpstreamFeedback,
                                 onSaveUpstreamProxy = { viewModel.setTorUpstreamProxy(it) },
+                                onToggleUpstreamProxyEnabled = { viewModel.setTorUpstreamProxyEnabled(it) },
+                                onToggleUpstreamFallback = { viewModel.setTorUpstreamFallbackToDirect(it) },
                                 onTestUpstreamProxy = { viewModel.testTorUpstreamProxy(it) }
                             )
                         }
 
-                        // SUBPAGE: PSIPHON NETWORK (psiphon-tunnel-core v2.0.44)
+                        // SUBPAGE: PSIPHON NETWORK (psiphon-tunnel-core v2.0.44 — zero manual Sponsor ID inputs)
                         composable(CyberRoutes.PSIPHON) {
                             PsiphonScreen(
                                 psiphonStatus = psiphonStatus,
-                                sponsorId = preferences.psiphonSponsorId,
                                 egressRegion = preferences.psiphonEgressRegion,
                                 tunnelState = tunnelState,
-                                onSponsorIdChange = { viewModel.setPsiphonSponsorId(it) },
                                 onSelectEgressRegion = { viewModel.setPsiphonEgressRegion(it) },
                                 onConnectPsiphon = {
                                     viewModel.setSelectedEngine(VpnEngineType.PSIPHON)
@@ -985,24 +1003,24 @@ private fun CyberMuxAppShell(
                                 },
                                 onDisconnect = { viewModel.disconnectVpn() },
                                 onBack = { navController.popBackStack() },
-                                propagationChannelId = preferences.psiphonPropagationChannelId,
+                                configSource = psiphonConfigSource,
+                                hasAuthorizedPartnerConfig = psiphonConfigSource != com.cybermux.core.model.PsiphonConfigSource.UNCONFIGURED,
                                 transportStrategy = preferences.psiphonTransportStrategy,
                                 upstreamProxyUrl = preferences.psiphonUpstreamProxy,
                                 recentLogs = engineLogs,
-                                onPropagationChannelIdChange = { viewModel.setPsiphonPropagationChannelId(it) },
                                 onSelectTransportStrategy = { viewModel.setPsiphonTransportStrategy(it) },
                                 onUpstreamProxyChange = { viewModel.setPsiphonUpstreamProxy(it) },
-                                onImportOfficialConfigJson = { viewModel.importPsiphonConfigJson(it) }
+                                onImportOfficialConfigJson = { viewModel.importPsiphonConfigJson(it) },
+                                onClearImportedConfig = { viewModel.clearImportedPsiphonConfig() }
                             )
                         }
 
-                        // SUBPAGE: TELEGRAM PROXY CENTER (MTProto, SOCKS5, HTTP & Telegram Web)
+                        // SUBPAGE: TELEGRAM PROXY — AUTOMATIC DISCOVERY ONLY (MTProto + SOCKS5)
                         composable(CyberRoutes.TELEGRAM) {
                             TelegramProxyCenterScreen(
                                 proxies = telegramProxies,
                                 isProbing = isProbingTelegram,
                                 feedback = profileFeedback,
-                                onImportLinks = { raw -> viewModel.importTelegramProxies(raw, "manual") },
                                 onProbeAll = { viewModel.probeAllTelegramProxies() },
                                 onProbeSingle = { viewModel.probeTelegramProxy(it) },
                                 onToggleFavorite = { viewModel.toggleTelegramProxyFavorite(it) },
@@ -1068,6 +1086,48 @@ private fun CyberMuxAppShell(
                                 },
                                 onExportPersonalWorkerJson = { pw ->
                                     viewModel.exportPersonalWorkerJson(pw)
+                                },
+                                onImportPersonalWorkerToSingBox = { pw, useTrojan ->
+                                    viewModel.importPersonalWorkerToSingBox(pw, useTrojan)
+                                },
+                                onRegeneratePersonalWorkerCredentials = { pw ->
+                                    viewModel.regeneratePersonalWorkerCredentials(pw)
+                                },
+                                onOpenWorkerDashboard = { scriptName, workerUrl, wsPath, cleanEdgeIp ->
+                                    viewModel.openCloudflareWorkerDashboard(scriptName, workerUrl, wsPath, cleanEdgeIp)
+                                },
+                                onSetWorkerPlainTextVar = { scriptName, key, value ->
+                                    viewModel.setCloudflareWorkerPlainTextVar(scriptName, key, value)
+                                },
+                                onSetWorkerSecret = { scriptName, key, value ->
+                                    viewModel.setCloudflareWorkerSecret(scriptName, key, value)
+                                },
+                                onDeleteWorkerSecret = { scriptName, key ->
+                                    viewModel.deleteCloudflareWorkerSecret(scriptName, key)
+                                },
+                                onAttachWorkerDomain = { scriptName, zoneId, hostname ->
+                                    viewModel.attachCloudflareWorkerDomain(scriptName, zoneId, hostname)
+                                },
+                                onDeleteWorkerDomain = { scriptName, domainId ->
+                                    viewModel.deleteCloudflareWorkerDomain(scriptName, domainId)
+                                },
+                                onLoadZoneRoutes = { zoneId ->
+                                    viewModel.loadCloudflareZoneRoutes(zoneId)
+                                },
+                                onCreateZoneRoute = { zoneId, pattern, scriptName ->
+                                    viewModel.createCloudflareZoneRoute(zoneId, pattern, scriptName)
+                                },
+                                onDeleteZoneRoute = { zoneId, routeId ->
+                                    viewModel.deleteCloudflareZoneRoute(zoneId, routeId)
+                                },
+                                onStartWorkerTail = { scriptName ->
+                                    viewModel.startCloudflareWorkerTail(scriptName)
+                                },
+                                onFetchWorkerDiagnostics = { workerUrl ->
+                                    viewModel.fetchCloudflareWorkerDiagnostics(workerUrl)
+                                },
+                                onTestWorkerWebSocket101 = { dialHost, sniHost, wsPath ->
+                                    viewModel.testCloudflareWorkerWebSocket101(dialHost, sniHost, wsPath)
                                 }
                             )
                         }

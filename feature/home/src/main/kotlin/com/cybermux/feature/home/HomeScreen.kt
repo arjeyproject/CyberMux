@@ -103,6 +103,10 @@ fun HomeScreen(
     onNavigateTelegram: () -> Unit = {},
     onNavigateAbout: () -> Unit = {},
     onNavigateWarp: () -> Unit = onNavigateCleanIp,
+    engineDescriptors: List<com.cybermux.core.model.EngineDescriptor> = emptyList(),
+    onToggleChainMode: (Boolean) -> Unit = {},
+    onSelectChainPair: (hop1: VpnEngineType, hop2: VpnEngineType) -> Unit = { _, _ -> },
+    onSelectWarpTransportMode: (com.cybermux.core.model.WarpTransportMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -316,8 +320,13 @@ fun HomeScreen(
                         }
                     }
                     TunnelState.Disconnected -> {
+                        val subtitle = if (preferences.chainEnabled) {
+                            "Chain: ${engineLabel(preferences.chainHop1, strings)} → ${engineLabel(preferences.chainHop2, strings)}"
+                        } else {
+                            engineLabel(preferences.selectedEngine, strings)
+                        }
                         Text(
-                            text = engineLabel(preferences.selectedEngine, strings),
+                            text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -356,17 +365,28 @@ fun HomeScreen(
             )
         }
 
-        // 6. Active Engine Selection (genuinely integrated engines only)
+        // 6. Clean Vertical Expandable Engine List + Multi-Hop Chain Mode (powered by EngineRegistry)
         item(key = "engine_selection") {
             ActiveEngineSelectionPanel(
                 preferences = preferences,
                 connectedEngine = connected?.engine,
                 locked = isTunnelActive,
+                engineDescriptors = engineDescriptors,
                 activePersonalWorker = activePersonalWorker,
                 activeSingBoxProfile = activeSingBoxProfile,
                 singBoxProfileCount = singBoxProfileCount,
                 rememberedWinnerLabel = rememberedWinnerLabel,
-                onSelectEngine = onSelectEngine,
+                onSelectEngine = { engine ->
+                    if (preferences.chainEnabled) onToggleChainMode(false)
+                    onSelectEngine(engine)
+                },
+                onSelectAetherMode = onSelectAetherMode,
+                onSelectWarpTransportMode = onSelectWarpTransportMode,
+                onSelectTorCountry = onSelectTorCountry,
+                onRediscover = onRediscover,
+                onNavigateCleanIp = onNavigateCleanIp,
+                onToggleChainMode = onToggleChainMode,
+                onSelectChainPair = onSelectChainPair,
                 onOpenEngineConfig = { engine ->
                     when (engine) {
                         VpnEngineType.AUTO_BEST -> onNavigateAether()

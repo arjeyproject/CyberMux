@@ -674,7 +674,9 @@ object PersonalWorkerSingBoxBuilder {
         uuid: String,
         socksPort: Int = 2080,
         dnsPrimary: String = "1.1.1.1",
-        enableIpv6: Boolean = false
+        enableIpv6: Boolean = false,
+        upstreamSocksPort: Int? = null,
+        trojanPassword: String? = null
     ): ConfigParseResult<String> {
         val cleanHost = worker.effectiveServerName.removePrefix("https://").removePrefix("http://").substringBefore('/')
         if (cleanHost.isBlank() || cleanHost.contains(' ')) {
@@ -689,10 +691,12 @@ object PersonalWorkerSingBoxBuilder {
         val useTrojan = worker.useTrojanClient &&
             worker.enableTrojan &&
             worker.templateKind == com.cybermux.core.model.WorkerTemplateKind.PERSONAL_BPB_FULL
+        val effectiveTrojanPass = trojanPassword?.trim()?.takeIf { it.isNotBlank() } ?: cleanUuid
         val effectiveWsPath = if (useTrojan) "$basePath/trojan" else basePath.ifBlank { "/ws" }
         val cleanDns = dnsPrimary.trim().ifBlank { "1.1.1.1" }
         val directBootstrapIp = if (SingBoxConfigGenerator.isIpLiteral(cleanDns)) cleanDns else "1.1.1.1"
         val dnsStrategy = if (enableIpv6) "prefer_ipv4" else "ipv4_only"
+        val validUpstream = upstreamSocksPort?.takeIf { it in 1..65535 && it != socksPort }
 
         val doc = buildJsonObject {
             put("log", buildJsonObject {
@@ -734,7 +738,7 @@ object PersonalWorkerSingBoxBuilder {
                         put("tag", "proxy")
                         put("server", dialServer)
                         put("server_port", 443)
-                        put("password", cleanUuid)
+                        put("password", effectiveTrojanPass)
                     } else {
                         put("type", "vless")
                         put("tag", "proxy")
@@ -742,6 +746,9 @@ object PersonalWorkerSingBoxBuilder {
                         put("server_port", 443)
                         put("uuid", cleanUuid)
                         put("packet_encoding", "xudp")
+                    }
+                    if (validUpstream != null) {
+                        put("detour", "chain-hop1")
                     }
                     put("tls", buildJsonObject {
                         put("enabled", true)
@@ -766,6 +773,15 @@ object PersonalWorkerSingBoxBuilder {
                         put("early_data_header_name", "Sec-WebSocket-Protocol")
                     })
                 })
+                if (validUpstream != null) {
+                    add(buildJsonObject {
+                        put("type", "socks")
+                        put("tag", "chain-hop1")
+                        put("server", "127.0.0.1")
+                        put("server_port", validUpstream)
+                        put("version", "5")
+                    })
+                }
                 add(buildJsonObject {
                     put("type", "direct")
                     put("tag", "direct")
@@ -796,13 +812,14 @@ object PersonalWorkerSingBoxBuilder {
     }
 
     /** Generates a standard importable Trojan-over-WS URI for a BPB-inspired Personal Worker (never logged). */
-    fun buildShareableTrojanUri(worker: PersonalWorkerConfig, uuid: String): String {
+    fun buildShareableTrojanUri(worker: PersonalWorkerConfig, uuid: String, trojanPassword: String? = null): String {
         val sniHost = worker.effectiveServerName
         val dialHost = worker.cleanEdgeIp.trim().ifBlank { sniHost }
         val basePath = worker.wsPath.trim().let { if (it.startsWith("/")) it else "/$it" }.removeSuffix("/")
         val encodedPath = java.net.URLEncoder.encode("$basePath/trojan?ed=2048", "UTF-8")
         val encodedName = java.net.URLEncoder.encode("${worker.displayName.ifBlank { worker.scriptName }} Trojan", "UTF-8")
-        return "trojan://${uuid.trim()}@$dialHost:443?security=tls&sni=$sniHost&fp=chrome&alpn=http/1.1&type=ws&host=$sniHost&path=$encodedPath#$encodedName"
+        val secret = trojanPassword?.trim()?.takeIf { it.isNotBlank() } ?: uuid.trim()
+        return "trojan://${java.net.URLEncoder.encode(secret, "UTF-8")}@$dialHost:443?security=tls&sni=$sniHost&fp=chrome&alpn=http/1.1&type=ws&host=$sniHost&path=$encodedPath#$encodedName"
     }
 
     /** Exports non-secret PersonalWorkerConfig JSON for backup/restore (never contains API token or UUID). */
@@ -824,6 +841,7 @@ object SingBoxConfigGenerator {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true; isLenient = true }
     private val ipv4LiteralRegex = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
     private val ipv6LiteralRegex = Regex("^[0-9a-fA-F:]+$")
+    private val udpOnlyProtocols = setOf(ProxyProtocol.HYSTERIA2, ProxyProtocol.TUIC, ProxyProtocol.WIREGUARD)
 
     fun isIpLiteral(host: String): Boolean {
         val h = host.trim().removePrefix("[").removeSuffix("]")
@@ -833,15 +851,26 @@ object SingBoxConfigGenerator {
     /**
      * Generates a hardened, zero-DNS-leak sing-box v1.14.11 JSON configuration.
      * Supports VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, OpenVPN (.ovpn), WireGuard (.conf),
-     * SOCKS5, HTTP CONNECT, and raw sing-box JSON profiles.
+     * SOCKS5, HTTP CONNECT, raw sing-box JSON profiles, and optional upstream SOCKS5 detour chaining.
      */
     fun buildConfigJson(
         profile: ProxyProfile,
         socksPort: Int = 2080,
         dnsPrimary: String = "1.1.1.1",
-        enableIpv6: Boolean = false
+        enableIpv6: Boolean = false,
+        upstreamSocksPort: Int? = null,
+        upstreamSupportsUdp: Boolean = true
     ): ConfigParseResult<String> {
+        val validUpstream = upstreamSocksPort?.takeIf { it in 1..65535 && it != socksPort }
+        if (validUpstream != null && !upstreamSupportsUdp && profile.protocol in udpOnlyProtocols) {
+            return ConfigParseResult.Error(
+                "${profile.protocol.name} requires UDP transport, which is incompatible with a TCP-only upstream proxy."
+            )
+        }
         if (profile.protocol == ProxyProtocol.OPENVPN) {
+            if (validUpstream != null) {
+                return ConfigParseResult.Error("Chaining OpenVPN profiles through an upstream SOCKS5 detour is not supported by sing-box openvpn-client.")
+            }
             return when (val ovpn = OpenVpnConfigParser.parse(profile.rawConfig)) {
                 is ConfigParseResult.Error -> ovpn
                 is ConfigParseResult.Ok -> OpenVpnSingBoxBuilder.buildConfigJson(
@@ -853,6 +882,9 @@ object SingBoxConfigGenerator {
             }
         }
         if (profile.protocol == ProxyProtocol.WIREGUARD) {
+            if (validUpstream != null) {
+                return ConfigParseResult.Error("WireGuard uses UDP and cannot be chained behind a local SOCKS5 proxy without a UDP-capable relay. Put WireGuard as Hop 1 instead.")
+            }
             return when (val wg = WireGuardConfigParser.parse(profile.rawConfig)) {
                 is ConfigParseResult.Error -> wg
                 is ConfigParseResult.Ok -> WireGuardSingBoxBuilder.buildConfigJson(
@@ -898,7 +930,7 @@ object SingBoxConfigGenerator {
             return ConfigParseResult.Ok(json.encodeToString(JsonObject.serializer(), runtimeDoc))
         }
 
-        val outbound = when (profile.protocol) {
+        val rawOutbound = when (profile.protocol) {
             ProxyProtocol.VLESS -> buildVlessOutbound(profile.rawConfig)
             ProxyProtocol.TROJAN -> buildTrojanOutbound(profile.rawConfig)
             ProxyProtocol.VMESS -> buildVmessOutbound(profile.rawConfig)
@@ -909,6 +941,15 @@ object SingBoxConfigGenerator {
             ProxyProtocol.HTTP -> buildHttpOutbound(profile.rawConfig)
             else -> return ConfigParseResult.Error("Protocol ${profile.protocol} is not handled by sing-box.")
         } ?: return ConfigParseResult.Error("Failed to synthesize valid sing-box outbound for ${profile.protocol}.")
+
+        val outbound = if (validUpstream != null) {
+            buildJsonObject {
+                rawOutbound.forEach { (k, v) -> put(k, v) }
+                put("detour", "chain-hop1")
+            }
+        } else {
+            rawOutbound
+        }
 
         val cleanDns = dnsPrimary.trim().ifBlank { "1.1.1.1" }
         val directBootstrapIp = if (isIpLiteral(cleanDns)) cleanDns else "1.1.1.1"
@@ -942,6 +983,15 @@ object SingBoxConfigGenerator {
             put("inbounds", buildSocksInbound(socksPort))
             put("outbounds", buildJsonArray {
                 add(outbound)
+                if (validUpstream != null) {
+                    add(buildJsonObject {
+                        put("type", "socks")
+                        put("tag", "chain-hop1")
+                        put("server", "127.0.0.1")
+                        put("server_port", validUpstream)
+                        put("version", "5")
+                    })
+                }
                 add(buildJsonObject {
                     put("type", "direct")
                     put("tag", "direct")

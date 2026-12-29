@@ -85,6 +85,14 @@ data class VpnStartRequest(
     val personalWorkerId: String = "",
     val torExitCountryCode: String = "",
     val torUpstreamProxy: String = "",
+    val torUpstreamProxyEnabled: Boolean = false,
+    val torUpstreamFallbackToDirect: Boolean = true,
+    val chainEnabled: Boolean = false,
+    val chainHop1: VpnEngineType = VpnEngineType.WARP_WIREGUARD,
+    val chainHop2: VpnEngineType = VpnEngineType.TOR,
+    val psiphonPartnerConfigJson: String = "",
+    val psiphonConfigSource: com.cybermux.core.model.PsiphonConfigSource = com.cybermux.core.model.PsiphonConfigSource.UNCONFIGURED,
+    val psiphonClientVersion: String = PsiphonConfigBuilder.DEFAULT_CLIENT_VERSION,
     val psiphonSponsorId: String = "",
     val psiphonPropagationChannelId: String = "",
     val psiphonEgressRegion: String = "",
@@ -111,10 +119,15 @@ data class VpnStartRequest(
 )
 
 /**
- * Shared singleton runtime coordinator linking CyberMuxVpnService, TorEngineRunner, PsiphonEngineRunner, and UI ViewModels.
+ * Shared singleton runtime coordinator linking CyberMuxVpnService, TorEngineRunner, PsiphonEngineRunner,
+ * EngineChainManager, and UI ViewModels.
  */
 object CyberMuxVpnRuntime {
     val stateMachine = VpnStateMachine()
+    val chainManager = EngineChainManager()
+
+    @Volatile
+    var activeUnderlyingEngine: VpnEngineType? = null
 
     @Volatile
     var torRunner: TorEngineRunner? = null
@@ -136,14 +149,15 @@ object CyberMuxVpnRuntime {
 }
 
 /**
- * Production Android VpnService unifying all verified CyberMux engines with strict mutual exclusion:
+ * Production Android VpnService unifying all verified MuxVpn engines and multi-hop chains with strict mutual exclusion:
  * - AUTO_BEST: Persistent Network-Aware Smart Connect (warm-path winner reuse -> automatic discovery & fallback)
- * - WARP_WIREGUARD: Pure-Kotlin Noise_IKpsk2 DirectWarpDataPlane (pre-TUN DNS, RFC 6479 replay window, PSK & client_id)
+ * - WARP_WIREGUARD: Native sing-box v1.14.11 WireGuard + Pure-Kotlin Noise_IKpsk2/AmneziaWG DirectWarpDataPlane
  * - AETHER_MASQUE: Official CluvexStudio/Aether v2.5.0 (persistent identity + RFC 1928 SOCKS5 + hev-socks5-tunnel)
- * - PERSONAL_WORKER: User-owned Cloudflare Worker VLESS-over-WS (TCP + DoH) via sing-box v1.14.11 + hev-socks5-tunnel
+ * - PERSONAL_WORKER: User-owned Cloudflare Worker VLESS/Trojan-over-WS (TCP + DoH) via sing-box v1.14.11 + hev-socks5-tunnel
  * - SING_BOX: Official SagerNet/sing-box v1.14.11 with zero-DNS-leak DoH bridged via hev-socks5-tunnel
- * - TOR: Official Guardian Project tor-android 0.4.9.18.1 with GeoIP ExitNodes + hev-socks5-tunnel MapDNS
- * - PSIPHON: Official Psiphon-Labs psiphon-tunnel-core v2.0.44 (pinned AAR) local SOCKS5 engine + hev-socks5-tunnel
+ * - TOR: Official Guardian Project C Tor 0.4.9.5 with ControlPort CookieAuth + GeoIP ExitNodes + MapDNS
+ * - PSIPHON: Official Psiphon-Labs psiphon-tunnel-core v2.0.44 with setVpnMode + MapDNS (TCP-only SOCKS5 safe)
+ * - CHAIN MODE: Coordinated two-hop EngineChainManager under ONE Android VpnService owner
  */
 class CyberMuxVpnService : VpnService() {
 
@@ -157,6 +171,7 @@ class CyberMuxVpnService : VpnService() {
     private lateinit var hevBridge: HevTunBridge
     private lateinit var aetherRunner: AetherEngineRunner
     private lateinit var singBoxRunner: SingBoxEngineRunner
+    private lateinit var hop2SingBoxRunner: SingBoxEngineRunner
     private lateinit var torRunner: TorEngineRunner
     private lateinit var psiphonRunner: PsiphonEngineRunner
     private lateinit var ipDetector: PublicIpDetector
@@ -185,7 +200,8 @@ class CyberMuxVpnService : VpnService() {
         super.onCreate()
         hevBridge = HevTunBridge(this)
         aetherRunner = AetherEngineRunner(this)
-        singBoxRunner = SingBoxEngineRunner(this)
+        singBoxRunner = SingBoxEngineRunner(this, instanceTag = "main")
+        hop2SingBoxRunner = SingBoxEngineRunner(this, instanceTag = "hop2")
         torRunner = CyberMuxVpnRuntime.ensureTorRunner(this)
         psiphonRunner = CyberMuxVpnRuntime.ensurePsiphonRunner(this)
         val http = CyberHttpFactory.createBaseClient()
@@ -214,7 +230,8 @@ class CyberMuxVpnService : VpnService() {
                 }
                 reconnectAttempts.set(0)
                 lastRequest = req
-                startForegroundCompat("Connecting ${req.engine.name}…")
+                val title = if (req.chainEnabled) "Connecting ${req.chainHop1.name} → ${req.chainHop2.name}…" else "Connecting ${req.engine.name}…"
+                startForegroundCompat(title)
                 launchTunnel(req, resetReconnectCounter = true)
             }
         }
@@ -262,13 +279,18 @@ class CyberMuxVpnService : VpnService() {
         activeJob = serviceScope.launch {
             val sm = CyberMuxVpnRuntime.stateMachine
             val modeTag = if (request.proxyOnly) "Proxy Only" else "VPN"
-            sm.beginConnecting(request.engine, ConnectionStage.PREPARING, "Checking active network…")
-            logSafe("Engine initialized (${request.engine.name} • $modeTag)", always = true)
+            val effectiveLabel = if (request.chainEnabled) "${request.chainHop1.name}→${request.chainHop2.name}" else request.engine.name
+            sm.beginConnecting(
+                if (request.chainEnabled) request.chainHop2 else request.engine,
+                ConnectionStage.PREPARING,
+                "Checking active network…"
+            )
+            logSafe("Engine initialized ($effectiveLabel • $modeTag)", always = true)
 
             if (!hasPhysicalInternet()) {
                 logSafe("Connection failed: Device offline", always = true)
                 sm.markError(
-                    engine = request.engine,
+                    engine = if (request.chainEnabled) request.chainHop2 else request.engine,
                     code = "NETWORK_OFFLINE",
                     title = "No Internet Connection",
                     message = "Your device appears to be offline (no Wi-Fi or mobile data detected).",
@@ -279,14 +301,18 @@ class CyberMuxVpnService : VpnService() {
             }
 
             try {
-                val ok = when (request.engine) {
-                    VpnEngineType.AUTO_BEST -> startAutoBest(request)
-                    VpnEngineType.WARP_WIREGUARD -> startWarpWireGuard(request, failToStateMachine = true)
-                    VpnEngineType.AETHER_MASQUE -> startAether(request, failToStateMachine = true)
-                    VpnEngineType.PERSONAL_WORKER -> startPersonalWorker(request, failToStateMachine = true)
-                    VpnEngineType.SING_BOX -> startSingBox(request, failToStateMachine = true)
-                    VpnEngineType.TOR -> startTorVpn(request)
-                    VpnEngineType.PSIPHON -> startPsiphonVpn(request, failToStateMachine = true)
+                val ok = if (request.chainEnabled) {
+                    startEngineChain(request)
+                } else {
+                    when (request.engine) {
+                        VpnEngineType.AUTO_BEST -> startAutoBest(request)
+                        VpnEngineType.WARP_WIREGUARD -> startWarpWireGuard(request, failToStateMachine = true)
+                        VpnEngineType.AETHER_MASQUE -> startAether(request, failToStateMachine = true)
+                        VpnEngineType.PERSONAL_WORKER -> startPersonalWorker(request, failToStateMachine = true)
+                        VpnEngineType.SING_BOX -> startSingBox(request, failToStateMachine = true)
+                        VpnEngineType.TOR -> startTorVpn(request)
+                        VpnEngineType.PSIPHON -> startPsiphonVpn(request, failToStateMachine = true)
+                    }
                 }
                 if (ok) {
                     reconnectAttempts.set(0)
@@ -508,8 +534,8 @@ class CyberMuxVpnService : VpnService() {
             )
         }
 
-        // 5. Psiphon tunnel-core (only when the user has configured a real Sponsor ID)
-        if (request.psiphonSponsorId.isNotBlank()) {
+        // 5. Psiphon tunnel-core (only when an authorized partner bundle or Sponsor ID is configured)
+        if (request.psiphonPartnerConfigJson.isNotBlank() || request.psiphonSponsorId.isNotBlank()) {
             candidates += DiscoveryCandidate(
                 id = "psiphon_core",
                 engine = VpnEngineType.PSIPHON,
@@ -682,7 +708,7 @@ class CyberMuxVpnService : VpnService() {
                 failToStateMachine = false
             )
             VpnEngineType.SING_BOX -> startSingBox(request, failToStateMachine = false)
-            VpnEngineType.PSIPHON -> if (request.psiphonSponsorId.isNotBlank()) {
+            VpnEngineType.PSIPHON -> if (request.psiphonPartnerConfigJson.isNotBlank() || request.psiphonSponsorId.isNotBlank()) {
                 startPsiphonVpn(request, failToStateMachine = false)
             } else {
                 false
@@ -717,6 +743,7 @@ class CyberMuxVpnService : VpnService() {
         }
 
         val uuid = vault.getSecret(KeystoreSecureVault.workerUuidKey(worker.id)).orEmpty()
+        val trojanPassword = vault.getSecret(KeystoreSecureVault.workerTrojanPasswordKey(worker.id))
         if (uuid.isBlank()) {
             if (failToStateMachine) {
                 sm.markError(
@@ -752,6 +779,7 @@ class CyberMuxVpnService : VpnService() {
             dnsPrimary = request.dnsPrimary,
             enableIpv6 = request.enableIpv6,
             startupTimeoutMs = (request.connectionTimeoutSec.coerceIn(10, 45) * 1_000L),
+            trojanPassword = trojanPassword,
             onLog = { logSafe(it) }
         ).getOrElse { err ->
             if (failToStateMachine) {
@@ -767,6 +795,7 @@ class CyberMuxVpnService : VpnService() {
         }
 
         activeUnderlyingEngine = VpnEngineType.PERSONAL_WORKER
+        CyberMuxVpnRuntime.activeUnderlyingEngine = VpnEngineType.PERSONAL_WORKER
         val dialTarget = effectiveWorker.cleanEdgeIp.ifBlank { effectiveWorker.effectiveServerName }
         val isTrojan = effectiveWorker.useTrojanClient && effectiveWorker.templateKind == com.cybermux.core.model.WorkerTemplateKind.PERSONAL_BPB_FULL
         val protoLabel = if (isTrojan) "Personal Worker • Trojan-WS (TCP+DoH)" else "Personal Worker • VLESS-WS (TCP+DoH)"
@@ -955,6 +984,7 @@ class CyberMuxVpnService : VpnService() {
                 }
 
                 activeUnderlyingEngine = VpnEngineType.WARP_WIREGUARD
+                CyberMuxVpnRuntime.activeUnderlyingEngine = VpnEngineType.WARP_WIREGUARD
                 val protoLabel = if (importedWg != null) {
                     "WireGuard (${importedProfile?.name ?: "Custom"})"
                 } else {
@@ -1070,6 +1100,7 @@ class CyberMuxVpnService : VpnService() {
             )
             warpDataPlane = dp
             activeUnderlyingEngine = VpnEngineType.WARP_WIREGUARD
+            CyberMuxVpnRuntime.activeUnderlyingEngine = VpnEngineType.WARP_WIREGUARD
 
             val handshakeLatency = dp.startAndAwaitHandshake()
             if (handshakeLatency < 0) {
@@ -1175,6 +1206,7 @@ class CyberMuxVpnService : VpnService() {
         }
 
         activeUnderlyingEngine = VpnEngineType.AETHER_MASQUE
+        CyberMuxVpnRuntime.activeUnderlyingEngine = VpnEngineType.AETHER_MASQUE
         return attachHevTunAndVerify(
             request = request,
             actualEngine = VpnEngineType.AETHER_MASQUE,
@@ -1230,6 +1262,7 @@ class CyberMuxVpnService : VpnService() {
         }
 
         activeUnderlyingEngine = VpnEngineType.SING_BOX
+        CyberMuxVpnRuntime.activeUnderlyingEngine = VpnEngineType.SING_BOX
         return attachHevTunAndVerify(
             request = request,
             actualEngine = VpnEngineType.SING_BOX,
@@ -1267,6 +1300,8 @@ class CyberMuxVpnService : VpnService() {
             bootstrapTimeoutSec = request.connectionTimeoutSec.coerceAtLeast(45),
             exitCountryCode = request.torExitCountryCode,
             upstreamProxyUrl = request.torUpstreamProxy,
+            upstreamProxyEnabled = request.torUpstreamProxyEnabled && request.torUpstreamProxy.isNotBlank(),
+            fallbackToDirect = request.torUpstreamFallbackToDirect,
             onLog = { logSafe(it) }
         ).getOrElse { err ->
             monitorJob.cancel()
@@ -1275,13 +1310,14 @@ class CyberMuxVpnService : VpnService() {
                 code = "TOR_BOOTSTRAP_FAILED",
                 title = "Tor Bootstrap Failed",
                 message = err.message ?: "Tor could not complete circuit bootstrap.",
-                remediation = "Configure an upstream SOCKS5/HTTP proxy in Tor settings or try Aether MASQUE (HTTP/2)."
+                remediation = "Enable an upstream SOCKS5/HTTP proxy in Tor settings or chain WARP → Tor."
             )
             return false
         }
         monitorJob.cancel()
 
         activeUnderlyingEngine = VpnEngineType.TOR
+        CyberMuxVpnRuntime.activeUnderlyingEngine = VpnEngineType.TOR
         val ok = attachHevTunAndVerify(
             request = request,
             actualEngine = VpnEngineType.TOR,
@@ -1307,6 +1343,7 @@ class CyberMuxVpnService : VpnService() {
                 isp = geo.isp,
                 confirmedTor = isTor
             )
+            torRunner.refreshCircuits()
             if (!resolvedIp.isNullOrBlank()) {
                 val cur = sm.state.value as? TunnelState.Connected
                 if (cur != null) sm.updateMetrics(cur.metrics, exitIp = resolvedIp)
@@ -1320,15 +1357,25 @@ class CyberMuxVpnService : VpnService() {
         failToStateMachine: Boolean = true
     ): Boolean {
         val sm = CyberMuxVpnRuntime.stateMachine
-        if (request.psiphonSponsorId.isBlank()) {
+        val vaultPartnerJson = vault.getSecret(KeystoreSecureVault.KEY_PSIPHON_AUTHORIZED_CONFIG_JSON).orEmpty()
+        val vaultEmbedded = vault.getSecret(KeystoreSecureVault.KEY_PSIPHON_EMBEDDED_SERVERS).orEmpty()
+        val effectivePartnerJson = request.psiphonPartnerConfigJson.ifBlank { vaultPartnerJson }
+        val effectiveEmbedded = request.psiphonEmbeddedServers.ifBlank { vaultEmbedded }
+        val effectiveSource = when {
+            request.psiphonPartnerConfigJson.isNotBlank() -> request.psiphonConfigSource
+            vaultPartnerJson.isNotBlank() -> com.cybermux.core.model.PsiphonConfigSource.IMPORTED_PARTNER_JSON
+            else -> com.cybermux.core.model.PsiphonConfigSource.UNCONFIGURED
+        }
+
+        if (effectivePartnerJson.isBlank() && request.psiphonSponsorId.isBlank()) {
             if (failToStateMachine) {
-                logSafe("Connection failed: Psiphon Sponsor ID missing", always = true)
+                logSafe("Connection blocked: Psiphon Forge partner credentials not yet provisioned in this build.", always = true)
                 sm.markError(
                     engine = VpnEngineType.PSIPHON,
-                    code = "PSIPHON_NO_SPONSOR",
-                    title = "Psiphon Not Configured",
-                    message = "psiphon-tunnel-core requires an authorized Sponsor ID. MuxVpn never fabricates sponsor credentials.",
-                    remediation = "Open the Psiphon configuration screen, enter your Sponsor ID (or import psiphon_config.json), then connect."
+                    code = "PSIPHON_PROVIDER_BLOCKED",
+                    title = "Psiphon Partner Authorization Pending",
+                    message = "Official Psiphon network access requires Psiphon Forge partner credentials embedded at build time. MuxVpn never fabricates Sponsor IDs.",
+                    remediation = "Use Smart Connect, WARP, Aether MASQUE, Tor, or My Worker — or load an authorized partner config under Psiphon → Advanced Diagnostics."
                 )
             }
             return false
@@ -1342,12 +1389,16 @@ class CyberMuxVpnService : VpnService() {
             "Starting Psiphon (${request.psiphonTransportStrategy.displayName})…"
         )
         val socksPort = psiphonRunner.start(
+            partnerConfigJson = effectivePartnerJson,
+            configSource = effectiveSource,
             sponsorId = request.psiphonSponsorId,
             propagationChannelId = request.psiphonPropagationChannelId,
             egressRegion = request.psiphonEgressRegion,
             transportStrategy = request.psiphonTransportStrategy,
             upstreamProxyUrl = request.psiphonUpstreamProxy,
-            embeddedServerEntries = request.psiphonEmbeddedServers,
+            embeddedServerEntries = effectiveEmbedded,
+            vpnMode = !request.proxyOnly,
+            clientVersion = request.psiphonClientVersion,
             timeoutSec = request.connectionTimeoutSec.coerceAtLeast(60),
             onLog = { logSafe(it) }
         ).getOrElse { err ->
@@ -1358,28 +1409,30 @@ class CyberMuxVpnService : VpnService() {
                     code = "PSIPHON_START_FAILED",
                     title = "Psiphon Start Failed",
                     message = err.message ?: "psiphon-tunnel-core could not establish a tunnel.",
-                    remediation = "Verify your Sponsor ID / Propagation Channel ID, try another transport strategy (CDN Fronting / Auto), or switch engine."
+                    remediation = "Try Automatic or CDN Domain Fronting transport, or switch engine."
                 )
             }
             return false
         }
 
         activeUnderlyingEngine = VpnEngineType.PSIPHON
+        CyberMuxVpnRuntime.activeUnderlyingEngine = VpnEngineType.PSIPHON
         val regionTag = psiphonRunner.status.value.connectedRegion.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        // CRITICAL root-cause fix: Psiphon's goptlib SOCKS5 server is TCP-only (no SOCKS5 UDP ASSOCIATE).
+        // Enabling MapDNS (`useMapDns = true, udpOverUdp = false`) routes all TUN DNS cleanly over TCP SOCKS5 without leaks!
         val ok = attachHevTunAndVerify(
             request = request,
             actualEngine = VpnEngineType.PSIPHON,
             socksPort = socksPort,
             endpointLabel = "Psiphon Network$regionTag",
-            protocolLabel = "Psiphon • ${request.psiphonTransportStrategy.displayName}",
+            protocolLabel = "Psiphon • ${request.psiphonTransportStrategy.displayName} (MapDNS)",
             activeProfileName = "Psiphon",
-            udpOverUdp = true,
-            useMapDns = false,
+            udpOverUdp = false,
+            useMapDns = true,
             failToStateMachine = failToStateMachine
         )
         if (!ok) return false
 
-        // Resolve genuine Psiphon exit IP and detected country/ISP from actual tunnel traffic
         serviceScope.launch {
             val geo = ipDetector.detectCurrentIp(socksPort)
             val resolvedIp = geo.ip.takeIf { it.isNotBlank() }
@@ -1395,6 +1448,309 @@ class CyberMuxVpnService : VpnService() {
             }
         }
         return true
+    }
+
+    /**
+     * Coordinated multi-hop engine chaining via [EngineChainManager] under ONE single Android VpnService owner:
+     * Hop 1 starts & exposes verified local SOCKS5 -> Hop 2 dials strictly through Hop 1's loopback SOCKS5
+     * -> End-to-end traffic + exit IP verified through Hop 2 -> Single TUN (or Proxy-only) attached.
+     */
+    private suspend fun startEngineChain(request: VpnStartRequest): Boolean {
+        val sm = CyberMuxVpnRuntime.stateMachine
+        val hop1 = request.chainHop1
+        val hop2 = request.chainHop2
+        val spec = EngineChainCompatibilityMatrix.evaluate(hop1, hop2)
+
+        if (spec.compatibility == com.cybermux.core.model.ChainCompatibility.NOT_TECHNICALLY_SUPPORTED) {
+            sm.markError(
+                engine = hop2,
+                code = "CHAIN_UNSUPPORTED",
+                title = "Incompatible Engine Chain",
+                message = "${spec.displayName}: ${spec.reason}",
+                remediation = "Choose a verified compatible chain such as WARP → Tor, WARP → Psiphon, Aether → Tor, or Psiphon → Tor."
+            )
+            return false
+        }
+
+        sm.updateStage(hop2, ConnectionStage.HANDSHAKING, 22, "Starting Chain Hop 1 (${hop1.name})…")
+
+        val hop1SupportsUdp = hop1 in setOf(VpnEngineType.WARP_WIREGUARD, VpnEngineType.AETHER_MASQUE, VpnEngineType.SING_BOX)
+
+        val chainResult = CyberMuxVpnRuntime.chainManager.startChain(
+            hop1 = hop1,
+            hop2 = hop2,
+            startHop1 = { startChainHop1(request, hop1) },
+            isHop1Alive = { isSingleRunnerAlive(hop1, isHop2 = false) },
+            stopHop1 = { stopSingleRunner(hop1, isHop2 = false) },
+            startHop2 = { upstreamPort ->
+                sm.updateStage(hop2, ConnectionStage.HANDSHAKING, 55, "Starting Chain Hop 2 (${hop2.name}) via :$upstreamPort…")
+                startChainHop2(request, hop2, upstreamPort, hop1SupportsUdp)
+            },
+            isHop2Alive = { isSingleRunnerAlive(hop2, isHop2 = true) },
+            stopHop2 = { stopSingleRunner(hop2, isHop2 = true) },
+            onLog = { logSafe(it, always = true) }
+        )
+
+        val session = chainResult.getOrElse { err ->
+            sm.markError(
+                engine = hop2,
+                code = "CHAIN_FAILED",
+                title = "Engine Chain Failed",
+                message = err.message ?: "Could not establish ${spec.displayName}.",
+                remediation = "Verify each engine individually or switch to another verified chain."
+            )
+            return false
+        }
+
+        activeUnderlyingEngine = hop2
+        CyberMuxVpnRuntime.activeUnderlyingEngine = hop2
+        val ok = attachHevTunAndVerify(
+            request = request,
+            actualEngine = hop2,
+            socksPort = session.exitSocksPort,
+            endpointLabel = session.endpointLabel,
+            protocolLabel = session.protocolLabel,
+            activeProfileName = spec.displayName,
+            udpOverUdp = spec.supportsUdpExit,
+            useMapDns = spec.requiresMapDns,
+            failToStateMachine = true
+        )
+        if (!ok) {
+            CyberMuxVpnRuntime.chainManager.stopChain()
+            return false
+        }
+
+        if (hop2 == VpnEngineType.TOR) {
+            serviceScope.launch {
+                val (exitIp, isTor) = ipDetector.verifyTorExit(session.exitSocksPort)
+                val geo = ipDetector.detectCurrentIp(session.exitSocksPort)
+                val resolvedIp = exitIp?.takeIf { it.isNotBlank() } ?: geo.ip.takeIf { it.isNotBlank() }
+                torRunner.updateExitDetails(resolvedIp, geo.countryCode, geo.countryName, geo.isp, isTor)
+                torRunner.refreshCircuits()
+            }
+        }
+        return true
+    }
+
+    private suspend fun startChainHop1(request: VpnStartRequest, hop1: VpnEngineType): Result<Int> {
+        return when (hop1) {
+            VpnEngineType.WARP_WIREGUARD -> startWarpNativeSocksForChain(request, preferredPort = 2180)
+            VpnEngineType.AETHER_MASQUE -> aetherRunner.start(
+                mode = request.aetherMode,
+                endpointOverride = request.endpointAddress,
+                nat64Country = request.nat64Country,
+                exitLocationFilter = request.exitLocationFilter,
+                enableIpv6 = request.enableIpv6,
+                scanMode = request.aetherScanMode,
+                dnsPrimary = request.dnsPrimary,
+                dnsSecondary = request.dnsSecondary,
+                enableH2Fragment = request.aetherFragmentH2,
+                opener = request.aetherOpener,
+                startupTimeoutSec = request.connectionTimeoutSec,
+                preferredSocksPort = 2182,
+                onLog = { logSafe(it) }
+            )
+            VpnEngineType.SING_BOX -> {
+                val profile = runCatching {
+                    CyberHttpFactory.json.decodeFromString(ProxyProfile.serializer(), request.profileJson)
+                }.getOrNull() ?: return Result.failure(IllegalStateException("Select a sing-box profile for Chain Hop 1."))
+                singBoxRunner.start(
+                    profile = profile,
+                    dnsPrimary = request.dnsPrimary,
+                    enableIpv6 = request.enableIpv6,
+                    startupTimeoutMs = (request.connectionTimeoutSec.coerceIn(10, 45) * 1_000L),
+                    preferredSocksPort = 2184,
+                    onLog = { logSafe(it) }
+                )
+            }
+            VpnEngineType.PERSONAL_WORKER -> {
+                val worker = resolvePersonalWorker(request.personalWorkerId)
+                    ?: return Result.failure(IllegalStateException("Deploy a Personal Cloudflare Worker for Chain Hop 1."))
+                val uuid = vault.getSecret(KeystoreSecureVault.workerUuidKey(worker.id)).orEmpty()
+                val trojanPw = vault.getSecret(KeystoreSecureVault.workerTrojanPasswordKey(worker.id))
+                if (uuid.isBlank()) return Result.failure(IllegalStateException("Personal Worker UUID missing in Keystore."))
+                singBoxRunner.startPersonalWorker(
+                    worker = worker,
+                    uuid = uuid,
+                    dnsPrimary = request.dnsPrimary,
+                    enableIpv6 = request.enableIpv6,
+                    startupTimeoutMs = (request.connectionTimeoutSec.coerceIn(10, 45) * 1_000L),
+                    preferredSocksPort = 2186,
+                    trojanPassword = trojanPw,
+                    onLog = { logSafe(it) }
+                )
+            }
+            VpnEngineType.PSIPHON -> {
+                val vaultPartnerJson = vault.getSecret(KeystoreSecureVault.KEY_PSIPHON_AUTHORIZED_CONFIG_JSON).orEmpty()
+                val effectiveJson = request.psiphonPartnerConfigJson.ifBlank { vaultPartnerJson }
+                val effectiveEmbedded = request.psiphonEmbeddedServers.ifBlank {
+                    vault.getSecret(KeystoreSecureVault.KEY_PSIPHON_EMBEDDED_SERVERS).orEmpty()
+                }
+                psiphonRunner.setSocketProtector { fd -> protect(fd) }
+                psiphonRunner.start(
+                    partnerConfigJson = effectiveJson,
+                    configSource = request.psiphonConfigSource,
+                    sponsorId = request.psiphonSponsorId,
+                    propagationChannelId = request.psiphonPropagationChannelId,
+                    egressRegion = request.psiphonEgressRegion,
+                    transportStrategy = request.psiphonTransportStrategy,
+                    upstreamProxyUrl = request.psiphonUpstreamProxy,
+                    embeddedServerEntries = effectiveEmbedded,
+                    vpnMode = !request.proxyOnly,
+                    clientVersion = request.psiphonClientVersion,
+                    timeoutSec = request.connectionTimeoutSec.coerceAtLeast(60),
+                    onLog = { logSafe(it) }
+                )
+            }
+            else -> Result.failure(IllegalArgumentException("Unsupported Chain Hop 1 engine: ${hop1.name}"))
+        }
+    }
+
+    private suspend fun startChainHop2(
+        request: VpnStartRequest,
+        hop2: VpnEngineType,
+        upstreamSocksPort: Int,
+        hop1SupportsUdp: Boolean
+    ): Result<Int> {
+        return when (hop2) {
+            VpnEngineType.TOR -> torRunner.start(
+                vpnMode = !request.proxyOnly,
+                autoRetry = false,
+                bootstrapTimeoutSec = request.connectionTimeoutSec.coerceAtLeast(50),
+                exitCountryCode = request.torExitCountryCode,
+                upstreamProxyUrl = "socks5://127.0.0.1:$upstreamSocksPort",
+                upstreamProxyEnabled = true,
+                fallbackToDirect = false, // NEVER silently bypass Hop 1 in Chain Mode!
+                excludePorts = setOf(upstreamSocksPort),
+                onLog = { logSafe(it) }
+            )
+            VpnEngineType.PSIPHON -> {
+                val vaultPartnerJson = vault.getSecret(KeystoreSecureVault.KEY_PSIPHON_AUTHORIZED_CONFIG_JSON).orEmpty()
+                val effectiveJson = request.psiphonPartnerConfigJson.ifBlank { vaultPartnerJson }
+                val effectiveEmbedded = request.psiphonEmbeddedServers.ifBlank {
+                    vault.getSecret(KeystoreSecureVault.KEY_PSIPHON_EMBEDDED_SERVERS).orEmpty()
+                }
+                psiphonRunner.setSocketProtector { fd -> protect(fd) }
+                psiphonRunner.start(
+                    partnerConfigJson = effectiveJson,
+                    configSource = request.psiphonConfigSource,
+                    sponsorId = request.psiphonSponsorId,
+                    propagationChannelId = request.psiphonPropagationChannelId,
+                    egressRegion = request.psiphonEgressRegion,
+                    transportStrategy = request.psiphonTransportStrategy,
+                    upstreamProxyUrl = "socks5://127.0.0.1:$upstreamSocksPort",
+                    embeddedServerEntries = effectiveEmbedded,
+                    vpnMode = !request.proxyOnly,
+                    clientVersion = request.psiphonClientVersion,
+                    timeoutSec = request.connectionTimeoutSec.coerceAtLeast(60),
+                    onLog = { logSafe(it) }
+                )
+            }
+            VpnEngineType.SING_BOX -> {
+                val profile = runCatching {
+                    CyberHttpFactory.json.decodeFromString(ProxyProfile.serializer(), request.profileJson)
+                }.getOrNull() ?: return Result.failure(IllegalStateException("Select a sing-box profile for Chain Hop 2."))
+                hop2SingBoxRunner.start(
+                    profile = profile,
+                    dnsPrimary = request.dnsPrimary,
+                    enableIpv6 = request.enableIpv6,
+                    startupTimeoutMs = (request.connectionTimeoutSec.coerceIn(10, 45) * 1_000L),
+                    preferredSocksPort = 2280,
+                    excludePorts = setOf(upstreamSocksPort),
+                    upstreamSocksPort = upstreamSocksPort,
+                    upstreamSupportsUdp = hop1SupportsUdp,
+                    onLog = { logSafe(it) }
+                )
+            }
+            VpnEngineType.PERSONAL_WORKER -> {
+                val worker = resolvePersonalWorker(request.personalWorkerId)
+                    ?: return Result.failure(IllegalStateException("Deploy a Personal Cloudflare Worker for Chain Hop 2."))
+                val uuid = vault.getSecret(KeystoreSecureVault.workerUuidKey(worker.id)).orEmpty()
+                val trojanPw = vault.getSecret(KeystoreSecureVault.workerTrojanPasswordKey(worker.id))
+                if (uuid.isBlank()) return Result.failure(IllegalStateException("Personal Worker UUID missing in Keystore."))
+                hop2SingBoxRunner.startPersonalWorker(
+                    worker = worker,
+                    uuid = uuid,
+                    dnsPrimary = request.dnsPrimary,
+                    enableIpv6 = request.enableIpv6,
+                    startupTimeoutMs = (request.connectionTimeoutSec.coerceIn(10, 45) * 1_000L),
+                    preferredSocksPort = 2282,
+                    excludePorts = setOf(upstreamSocksPort),
+                    upstreamSocksPort = upstreamSocksPort,
+                    trojanPassword = trojanPw,
+                    onLog = { logSafe(it) }
+                )
+            }
+            else -> Result.failure(IllegalArgumentException("Unsupported Chain Hop 2 engine: ${hop2.name}"))
+        }
+    }
+
+    private suspend fun startWarpNativeSocksForChain(request: VpnStartRequest, preferredPort: Int): Result<Int> {
+        val importedProfile = request.profileJson.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { CyberHttpFactory.json.decodeFromString(ProxyProfile.serializer(), raw) }.getOrNull()
+        }
+        val importedWg = importedProfile?.let {
+            (WireGuardConfigParser.parse(it.rawConfig) as? ConfigParseResult.Ok)?.value
+        }
+        return if (importedWg != null) {
+            singBoxRunner.startWireGuard(
+                privateKeyBase64 = importedWg.privateKey,
+                peerPublicKeyBase64 = importedWg.peerPublicKey,
+                endpointHost = importedWg.endpointHost,
+                endpointPort = importedWg.endpointPort,
+                clientIpv4 = importedWg.addresses.firstOrNull { !it.contains(':') } ?: "172.16.0.2/32",
+                clientIpv6 = importedWg.addresses.firstOrNull { it.contains(':') }.orEmpty(),
+                presharedKeyBase64 = importedWg.presharedKey,
+                reservedBytes = importedWg.reservedBytes,
+                allowedIps = importedWg.allowedIps.ifEmpty { listOf("0.0.0.0/0", "::/0") },
+                mtu = importedWg.mtu,
+                keepaliveSec = importedWg.persistentKeepalive.takeIf { it > 0 } ?: 25,
+                dnsPrimary = request.dnsPrimary,
+                enableIpv6 = request.enableIpv6,
+                preferredSocksPort = preferredPort,
+                onLog = { logSafe(it) }
+            )
+        } else {
+            val creds = warpEnrollment.getOrEnroll().getOrElse { return Result.failure(it) }
+            val ep = WireGuardConfigParser.splitHostPort(request.endpointAddress)
+                ?: WireGuardConfigParser.splitHostPort(creds.defaultEndpointV4)
+                ?: ("162.159.192.1" to 2408)
+            singBoxRunner.startWireGuard(
+                privateKeyBase64 = creds.privateKeyBase64,
+                peerPublicKeyBase64 = creds.peerPublicKeyBase64,
+                endpointHost = ep.first,
+                endpointPort = ep.second,
+                clientIpv4 = "${creds.clientIpv4}/32",
+                clientIpv6 = creds.clientIpv6.takeIf { it.isNotBlank() }?.let { "$it/128" }.orEmpty(),
+                reservedBytes = creds.reservedIntList(),
+                mtu = request.mtu,
+                keepaliveSec = 25,
+                dnsPrimary = request.dnsPrimary,
+                enableIpv6 = request.enableIpv6,
+                preferredSocksPort = preferredPort,
+                onLog = { logSafe(it) }
+            )
+        }
+    }
+
+    private fun isSingleRunnerAlive(engine: VpnEngineType, isHop2: Boolean): Boolean = when (engine) {
+        VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
+        VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER, VpnEngineType.WARP_WIREGUARD ->
+            if (isHop2) hop2SingBoxRunner.isAlive() else singBoxRunner.isAlive()
+        VpnEngineType.TOR -> torRunner.isAlive()
+        VpnEngineType.PSIPHON -> psiphonRunner.isAlive()
+        else -> true
+    }
+
+    private fun stopSingleRunner(engine: VpnEngineType, isHop2: Boolean) {
+        when (engine) {
+            VpnEngineType.AETHER_MASQUE -> aetherRunner.stop()
+            VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER, VpnEngineType.WARP_WIREGUARD ->
+                if (isHop2) hop2SingBoxRunner.stop() else singBoxRunner.stop()
+            VpnEngineType.TOR -> torRunner.stop()
+            VpnEngineType.PSIPHON -> psiphonRunner.stop()
+            else -> Unit
+        }
     }
 
     /**
@@ -1542,17 +1898,22 @@ class CyberMuxVpnService : VpnService() {
             while (isActive) {
                 delay(1_000L)
                 ticks++
-                val alive = when (underlyingEngine) {
-                    VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
-                    VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER, VpnEngineType.WARP_WIREGUARD -> singBoxRunner.isAlive()
-                    VpnEngineType.TOR -> torRunner.isAlive()
-                    VpnEngineType.PSIPHON -> psiphonRunner.isAlive()
-                    else -> true
+                val alive = if (request.chainEnabled) {
+                    CyberMuxVpnRuntime.chainManager.isChainHealthy()
+                } else {
+                    when (underlyingEngine) {
+                        VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
+                        VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER, VpnEngineType.WARP_WIREGUARD -> singBoxRunner.isAlive()
+                        VpnEngineType.TOR -> torRunner.isAlive()
+                        VpnEngineType.PSIPHON -> psiphonRunner.isAlive()
+                        else -> true
+                    }
                 }
                 if (!alive) {
-                    logSafe("Engine $underlyingEngine proxy exited unexpectedly.", always = true)
+                    val label = if (request.chainEnabled) "${request.chainHop1.name}→${request.chainHop2.name}" else underlyingEngine.name
+                    logSafe("Engine $label proxy exited unexpectedly.", always = true)
                     if (request.autoReconnect) {
-                        scheduleReconnect(request, "$underlyingEngine proxy stopped")
+                        scheduleReconnect(request, "$label proxy stopped")
                     } else {
                         CyberMuxVpnRuntime.stateMachine.markError(
                             underlyingEngine,
@@ -1653,17 +2014,22 @@ class CyberMuxVpnService : VpnService() {
             while (isActive) {
                 delay(1_000L)
                 ticks++
-                val alive = when (underlyingEngine) {
-                    VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
-                    VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER, VpnEngineType.WARP_WIREGUARD -> singBoxRunner.isAlive()
-                    VpnEngineType.TOR -> torRunner.isAlive()
-                    VpnEngineType.PSIPHON -> psiphonRunner.isAlive()
-                    else -> true
+                val alive = if (request.chainEnabled) {
+                    CyberMuxVpnRuntime.chainManager.isChainHealthy()
+                } else {
+                    when (underlyingEngine) {
+                        VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
+                        VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER, VpnEngineType.WARP_WIREGUARD -> singBoxRunner.isAlive()
+                        VpnEngineType.TOR -> torRunner.isAlive()
+                        VpnEngineType.PSIPHON -> psiphonRunner.isAlive()
+                        else -> true
+                    }
                 }
                 if (!alive) {
-                    logSafe("[VPN] Engine $underlyingEngine exited unexpectedly.", always = true)
+                    val label = if (request.chainEnabled) "${request.chainHop1.name}→${request.chainHop2.name}" else underlyingEngine.name
+                    logSafe("[VPN] Engine $label exited unexpectedly.", always = true)
                     if (request.autoReconnect) {
-                        scheduleReconnect(request, "$underlyingEngine process stopped")
+                        scheduleReconnect(request, "$label process stopped")
                     } else {
                         CyberMuxVpnRuntime.stateMachine.markError(
                             underlyingEngine,
@@ -1868,10 +2234,13 @@ class CyberMuxVpnService : VpnService() {
         statsJob?.cancel()
         statsJob = null
         activeUnderlyingEngine = null
+        CyberMuxVpnRuntime.activeUnderlyingEngine = null
+        CyberMuxVpnRuntime.chainManager.stopChain()
         warpDataPlane?.stop()
         warpDataPlane = null
         hevBridge.stop()
         aetherRunner.stop()
+        hop2SingBoxRunner.stop()
         singBoxRunner.stop()
         torRunner.stop()
         psiphonRunner.stop()

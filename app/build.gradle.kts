@@ -40,6 +40,19 @@ android {
             ?: ""
         ).trim().replace(":", "").lowercase().filter { it in '0'..'9' || it in 'a'..'f' }
 
+    // Protected build-time Psiphon Forge partner config injection (Base64 JSON, supplied ONLY via CI secrets or local gradle.properties).
+    // Never committed to source control and never exposed to end users in the UI.
+    val psiphonPartnerConfigB64 = (
+        providers.gradleProperty("muxvpnPsiphonConfigB64").orNull
+            ?: System.getenv("MUXVPN_PSIPHON_CONFIG_B64")
+            ?: ""
+        ).trim().filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' || it == '-' || it == '_' }
+    val psiphonEmbeddedServersB64 = (
+        providers.gradleProperty("muxvpnPsiphonServersB64").orNull
+            ?: System.getenv("MUXVPN_PSIPHON_EMBEDDED_SERVERS_B64")
+            ?: ""
+        ).trim().filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' || it == '-' || it == '_' }
+
     defaultConfig {
         applicationId = if (isDirectChannel) "com.cybermux.vpn.direct" else "com.cybermux.vpn"
         minSdk = 29
@@ -56,6 +69,8 @@ android {
             "\"https://play.google.com/store/apps/details?id=com.cybermux.vpn\""
         )
         buildConfigField("String", "TRUSTED_DIRECT_CERT_SHA256", "\"$trustedDirectCertSha256\"")
+        buildConfigField("String", "PSIPHON_PARTNER_CONFIG_B64", "\"$psiphonPartnerConfigB64\"")
+        buildConfigField("String", "PSIPHON_EMBEDDED_SERVERS_B64", "\"$psiphonEmbeddedServersB64\"")
     }
 
     sourceSets {

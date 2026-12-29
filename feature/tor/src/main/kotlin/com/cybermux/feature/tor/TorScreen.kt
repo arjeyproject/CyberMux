@@ -88,8 +88,12 @@ fun TorScreen(
     onTestAiViaTor: () -> Unit,
     onBack: () -> Unit,
     upstreamProxyUrl: String = "",
+    upstreamProxyEnabled: Boolean = false,
+    upstreamFallbackToDirect: Boolean = true,
     upstreamProxyFeedback: String? = null,
     onSaveUpstreamProxy: (String) -> Unit = {},
+    onToggleUpstreamProxyEnabled: (Boolean) -> Unit = {},
+    onToggleUpstreamFallback: (Boolean) -> Unit = {},
     onTestUpstreamProxy: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -156,6 +160,9 @@ fun TorScreen(
                 ) {
                     Text(strings.torBootstrapLabel, style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (torStatus.controlPortConnected && torStatus.isRunning) {
+                            StatusPill(text = "Ctrl ${torStatus.networkLiveness.ifBlank { "up" }}", color = cyber.accentPrimary)
+                        }
                         if (torStatus.socksReachable && torStatus.isRunning) {
                             StatusPill(text = strings.torSocksReadyBadge, color = cyber.connected)
                         }
@@ -238,7 +245,7 @@ fun TorScreen(
             }
         }
 
-        // Verified Actual Exit IP, Real Country vs Requested Country & ISP Card
+        // Verified Actual Exit IP, Real Country vs Requested Country & Verification Status Card
         if (!torStatus.exitIp.isNullOrBlank()) {
             item(key = "tor_exit_card") {
                 val flag = CountryFlagHelper.toFlagEmoji(torStatus.exitCountryCode)
@@ -250,21 +257,23 @@ fun TorScreen(
                 val requestedDisplay = selectedExitCountry.takeIf { it.isNotBlank() }?.let {
                     "${CountryFlagHelper.toFlagEmoji(it)} $it"
                 } ?: strings.notSelectedValue
+                val (verLabel, verColor) = when (torStatus.exitVerificationStatus) {
+                    com.cybermux.core.model.TorExitVerificationStatus.VERIFIED_MATCH -> "Exit Country Matched" to cyber.connected
+                    com.cybermux.core.model.TorExitVerificationStatus.VERIFIED_DIFFERENT -> "Different Exit Country" to cyber.connecting
+                    com.cybermux.core.model.TorExitVerificationStatus.VERIFIED_ANY -> "Tor Exit Verified" to cyber.connected
+                    com.cybermux.core.model.TorExitVerificationStatus.FAILED -> "Exit Unconfirmed" to cyber.error
+                    com.cybermux.core.model.TorExitVerificationStatus.UNVERIFIED,
+                    com.cybermux.core.model.TorExitVerificationStatus.NOT_CHECKED -> "Pending Check" to MaterialTheme.colorScheme.onSurfaceVariant
+                }
 
-                GlassCard(
-                    accentBorder = if (torStatus.isTorExitConfirmed) cyber.connected.copy(alpha = 0.6f)
-                    else cyber.connecting.copy(alpha = 0.5f)
-                ) {
+                GlassCard(accentBorder = verColor.copy(alpha = 0.55f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(strings.torActualExitLabel, style = MaterialTheme.typography.titleSmall)
-                        StatusPill(
-                            text = if (torStatus.isTorExitConfirmed) "Tor Verified" else "Proxy Checked",
-                            color = if (torStatus.isTorExitConfirmed) cyber.connected else cyber.connecting
-                        )
+                        StatusPill(text = verLabel, color = verColor)
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -345,7 +354,7 @@ fun TorScreen(
             }
         }
 
-        // Optional Upstream Proxy (SOCKS5 / HTTP CONNECT) with real connectivity test & automatic direct fallback
+        // Optional Upstream Proxy (SOCKS5 / HTTP CONNECT) with enable/disable, fallback switch & real protocol test
         item(key = "tor_upstream_proxy") {
             GlassCard {
                 Row(
@@ -354,8 +363,14 @@ fun TorScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(strings.torUpstreamProxyTitle, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    if (torStatus.usedUpstreamProxy) {
-                        StatusPill(text = "Active", color = cyber.connected)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (torStatus.usedUpstreamProxy) {
+                            StatusPill(text = "Active", color = cyber.connected)
+                        }
+                        Switch(
+                            checked = upstreamProxyEnabled,
+                            onCheckedChange = onToggleUpstreamProxyEnabled
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -398,6 +413,22 @@ fun TorScreen(
                             Text(strings.homeClearLogsBtn, maxLines = 1)
                         }
                     }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Fallback to Direct Tor if proxy fails",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = upstreamFallbackToDirect,
+                        onCheckedChange = onToggleUpstreamFallback
+                    )
                 }
                 upstreamProxyFeedback?.let { fb ->
                     Spacer(modifier = Modifier.height(6.dp))

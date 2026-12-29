@@ -5,6 +5,8 @@ import com.cybermux.core.model.TelegramProxyKind
 import com.cybermux.core.model.TelegramProxyProbeResult
 import com.cybermux.core.model.TelegramProxySource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -92,13 +94,15 @@ class TelegramProxyProber(
     }
 
     /**
-     * Genuine RFC 1928 SOCKS5 method negotiation probe (distinguishes real SOCKS5 servers from plain TCP ports).
+     * Genuine RFC 1928 SOCKS5 method negotiation probe + optional real Telegram DC2 CONNECT
+     * (`149.154.167.50:443`) verification to confirm the proxy can actually carry Telegram traffic.
      */
     fun probeSocks5(
         host: String,
         port: Int,
         username: String = "",
-        password: String = ""
+        password: String = "",
+        verifyTelegramDcConnect: Boolean = false
     ): TelegramProxyProbeResult {
         if (host.isBlank() || port !in 1..65535) {
             return TelegramProxyProbeResult(reachable = false, error = "Invalid SOCKS5 host or port")
@@ -147,8 +151,37 @@ class TelegramProxyProber(
                         return TelegramProxyProbeResult(reachable = false, error = "SOCKS5 username/password rejected")
                     }
                 }
+                var telegramVerified = false
+                if (verifyTelegramDcConnect) {
+                    // RFC 1928 CONNECT to Telegram DC2 (149.154.167.50:443)
+                    val connectReq = byteArrayOf(
+                        0x05, 0x01, 0x00, 0x01,
+                        149.toByte(), 154.toByte(), 167.toByte(), 50.toByte(),
+                        0x01, 0xBB.toByte()
+                    )
+                    out.write(connectReq)
+                    out.flush()
+                    val connResp = ByteArray(4)
+                    var read = 0
+                    while (read < 4) {
+                        val n = inp.read(connResp, read, 4 - read)
+                        if (n < 0) return TelegramProxyProbeResult(reachable = false, error = "SOCKS5 closed before Telegram DC CONNECT reply")
+                        read += n
+                    }
+                    if (connResp[0] != 0x05.toByte() || connResp[1] != 0x00.toByte()) {
+                        return TelegramProxyProbeResult(
+                            reachable = false,
+                            error = "SOCKS5 failed CONNECT to Telegram DC (rep=${connResp[1].toInt() and 0xff})"
+                        )
+                    }
+                    telegramVerified = true
+                }
                 val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).toInt().coerceAtLeast(1)
-                TelegramProxyProbeResult(reachable = true, latencyMs = latencyMs)
+                TelegramProxyProbeResult(
+                    reachable = true,
+                    latencyMs = latencyMs,
+                    verifiedTelegramConnect = telegramVerified
+                )
             }
         } catch (e: Exception) {
             TelegramProxyProbeResult(reachable = false, error = e.message?.take(120) ?: e.javaClass.simpleName)
@@ -182,7 +215,7 @@ class TelegramProxyProber(
                 } else ""
                 val req = "CONNECT core.telegram.org:443 HTTP/1.1\r\n" +
                     "Host: core.telegram.org:443\r\n" +
-                    "User-Agent: MuxVpn-ProxyProbe/2.5\r\n" +
+                    "User-Agent: MuxVpn-ProxyProbe/2.6\r\n" +
                     authHeader + "\r\n"
                 sock.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
                 sock.getOutputStream().flush()
@@ -193,7 +226,7 @@ class TelegramProxyProber(
                 }
                 val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull() ?: 0
                 when {
-                    code in 200..299 -> TelegramProxyProbeResult(reachable = true, latencyMs = latencyMs)
+                    code in 200..299 -> TelegramProxyProbeResult(reachable = true, latencyMs = latencyMs, verifiedTelegramConnect = true)
                     code == 407 -> TelegramProxyProbeResult(reachable = false, latencyMs = latencyMs, error = "Proxy authentication required (HTTP 407)")
                     else -> TelegramProxyProbeResult(reachable = false, latencyMs = latencyMs, error = "HTTP proxy rejected CONNECT (HTTP $code)")
                 }
@@ -222,7 +255,7 @@ class TelegramProxyProber(
                 connectTimeout = webTimeoutMs
                 readTimeout = webTimeoutMs
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "MuxVpn-ProxyProbe/2.5 (+https://github.com/arjeyproject/CyberMux)")
+                setRequestProperty("User-Agent", "MuxVpn-ProxyProbe/2.6 (+https://github.com/arjeyproject/CyberMux)")
             }
             conn.connect()
             val code = conn.responseCode
@@ -237,6 +270,107 @@ class TelegramProxyProber(
         } finally {
             runCatching { (conn as? HttpsURLConnection)?.disconnect() }
             runCatching { conn?.disconnect() }
+        }
+    }
+
+    /**
+     * Strictly validates & live-tests discovered Telegram proxies (MTProto + SOCKS5), dropping all
+     * invalid, unreachable, or dead endpoints so ONLY live verified proxies are ever returned.
+     * Optionally resolves real country codes via `ipwho.is` for top verified entries (never guesses!).
+     */
+    suspend fun verifyAndFilterDiscovered(
+        candidates: List<TelegramProxyEndpoint>,
+        httpClient: OkHttpClient? = null,
+        verifySocksTelegramConnect: Boolean = true,
+        maxCountryLookups: Int = 12,
+        concurrency: Int = 8
+    ): List<TelegramProxyEndpoint> = withContext(Dispatchers.IO) {
+        val validCandidates = candidates.filter { ep ->
+            when (ep.kind) {
+                TelegramProxyKind.MTPROTO ->
+                    ep.server.isNotBlank() && ep.port in 1..65535 && isValidMtprotoSecretFormat(ep.secret)
+                TelegramProxyKind.SOCKS5 ->
+                    ep.server.isNotBlank() && ep.port in 1..65535
+                else -> false
+            }
+        }.distinctBy { "${it.kind}:${it.server.lowercase()}:${it.port}" }
+
+        val sem = kotlinx.coroutines.sync.Semaphore(concurrency.coerceIn(1, 16))
+        val verified = kotlinx.coroutines.coroutineScope {
+            validCandidates.map { ep ->
+                this.async {
+                    sem.withPermit {
+                        val res = when (ep.kind) {
+                            TelegramProxyKind.MTPROTO -> probeMtproto(ep.server, ep.port, ep.fakeTlsSni)
+                            TelegramProxyKind.SOCKS5 -> probeSocks5(
+                                ep.server,
+                                ep.port,
+                                ep.username,
+                                ep.password,
+                                verifyTelegramDcConnect = verifySocksTelegramConnect
+                            )
+                            else -> TelegramProxyProbeResult(reachable = false, error = "Unsupported kind")
+                        }
+                        if (res.reachable) {
+                            ep.copy(
+                                verifiedReachable = true,
+                                latencyMs = res.latencyMs,
+                                consecutiveFailures = 0,
+                                lastCheckedEpochMs = System.currentTimeMillis(),
+                                lastError = null
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                }
+            }.mapNotNull { it.await() }
+        }.sortedBy { it.latencyMs ?: Int.MAX_VALUE }
+
+        if (httpClient == null || verified.isEmpty()) return@withContext verified
+
+        verified.mapIndexed { idx, ep ->
+            if (idx >= maxCountryLookups || ep.verifiedCountryCode.isNotBlank()) {
+                ep
+            } else {
+                val geo = lookupVerifiedCountry(httpClient, ep.server)
+                if (geo != null) {
+                    ep.copy(verifiedCountryCode = geo.first, verifiedCountryName = geo.second)
+                } else {
+                    ep
+                }
+            }
+        }
+    }
+
+    private fun lookupVerifiedCountry(httpClient: OkHttpClient, hostOrIp: String): Pair<String, String>? = runCatching {
+        val resolvedIp = java.net.InetAddress.getByName(hostOrIp).hostAddress.orEmpty()
+        if (resolvedIp.isBlank() || isLoopbackOrLocal(resolvedIp)) return@runCatching null
+        val req = Request.Builder()
+            .url("https://ipwho.is/$resolvedIp")
+            .header("User-Agent", "MuxVpn/2.6")
+            .get()
+            .build()
+        httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val body = resp.body?.string().orEmpty()
+            val obj = CyberHttpFactory.json.parseToJsonElement(body).let {
+                it as? kotlinx.serialization.json.JsonObject
+            } ?: return@runCatching null
+            val cc = obj["country_code"]?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content?.trim()?.uppercase().orEmpty()
+            val cn = obj["country"]?.let { it as? kotlinx.serialization.json.JsonPrimitive }?.content?.trim().orEmpty()
+            if (cc.length == 2 && cc.all { it in 'A'..'Z' }) cc to cn else null
+        }
+    }.getOrNull()
+
+    fun isValidMtprotoSecretFormat(secret: String): Boolean {
+        val s = secret.trim().lowercase()
+        if (s.length < 32 || s.length % 2 != 0 || !s.all { it in '0'..'9' || it in 'a'..'f' }) return false
+        return when {
+            s.length == 32 -> true
+            s.length == 34 && s.startsWith("dd") -> true
+            s.length > 34 && s.startsWith("ee") -> true
+            else -> false
         }
     }
 
@@ -256,7 +390,7 @@ class TelegramProxyProber(
         runCatching {
             val req = Request.Builder()
                 .url(cleanUrl)
-                .header("User-Agent", "MuxVpn/2.5")
+                .header("User-Agent", "MuxVpn/2.6")
                 .get()
                 .build()
             httpClient.newCall(req).execute().use { resp ->
@@ -319,8 +453,9 @@ class TelegramProxyProber(
 
     companion object {
         /**
-         * Documented, community-maintained public HTTPS proxy feeds for optional Auto Scan.
-         * Every fetched entry is strictly verified via a real protocol probe before being marked reachable.
+         * Documented, community-maintained public HTTPS proxy feeds for Automatic Discovery.
+         * Every fetched entry is strictly verified via a real protocol probe before being shown;
+         * unreachable entries are automatically discarded.
          */
         val DEFAULT_PUBLIC_SOURCES: List<TelegramProxySource> = listOf(
             TelegramProxySource(
