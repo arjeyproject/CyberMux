@@ -190,7 +190,7 @@ class PlayStoreUpdateController(
                     isUpdateAvailable = false,
                     availableVersionCode = null,
                     availableVersionName = "",
-                    statusMessage = "CyberMux is up to date on Google Play (v${BuildConfig.VERSION_NAME}).",
+                    statusMessage = "MuxVpn is up to date on Google Play (v${BuildConfig.VERSION_NAME}).",
                     errorMessage = null
                 )
             }

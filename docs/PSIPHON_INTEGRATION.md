@@ -1,25 +1,28 @@
-# Psiphon Integration — Research Findings & Implementation Plan (v2.2.0)
+# Psiphon Integration — Architecture & v2.5.0 Reimplementation
 
-**Status: IMPLEMENTED in v2.3.0.** The pinned official `psiphontunnel.aar` v2.0.44
-(SHA-256-verified by `scripts/fetch-native-engines.sh`) ships as the `PSIPHON` engine:
-`PsiphonEngineRunner` (local SOCKS5 → hev-socks5-tunnel → TUN), `PsiphonConfigBuilder`
-(JVM-tested), a dedicated screen with a soft egress-region selector, and an honest
-disabled-with-reason state until the user configures a Sponsor ID — no fake sponsor
-identity is bundled. The research notes below are preserved verbatim for traceability.
+**Status: REIMPLEMENTED & HARDENED in MuxVpn v2.5.0.** The pinned official `ca.psiphon:psiphontunnel` v2.0.44 AAR (`44,959,457` bytes, SHA-256 `aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93`, GPL-3.0) runs natively inside MuxVpn as `VpnEngineType.PSIPHON` in both **VPN Mode** (via `hev-socks5-tunnel` + Android `VpnService`) and **Proxy-only Mode** (local loopback SOCKS5).
+
+### v2.5.0 Root-Cause Repairs (Verified Against Upstream `psiphon/config.go:1760`)
+1. **Mandatory `PropagationChannelId` Supplied Alongside `SponsorId`:** Upstream `psiphon/config.go:1760` rejects any config JSON missing `PropagationChannelId`. `PsiphonConfigBuilder` now emits both `PropagationChannelId` (user-supplied or fallback `"0"`) and user-supplied `SponsorId`.
+2. **Clean `embeddedServerEntries`:** Passes `""` (or user-imported entries) to `startTunneling(...)` rather than invalid `"[]"`.
+3. **Android VPN Loop Prevention (`bindToDevice(fd)`):** Wires `PsiphonTunnel.HostService.bindToDevice(fileDescriptor)` to Android `VpnService.protect(fd)` so Psiphon's own control/tunnel sockets never loop back into the TUN interface.
+4. **Genuine Readiness Wait:** Awaits **both** local SOCKS5 listener readiness (`onListeningSocksProxyPort` + RFC 1928 handshake) **and** genuine `onConnected()` tunnel establishment before reporting Connected.
+5. **Official Transport & CDN Domain Fronting Strategies (`LimitTunnelProtocols`):** Exposes `Auto`, `Direct OSSH/QUIC`, `CDN Domain Fronting (Meek)`, `Unfronted Meek HTTPS`, and `Decoy / Refraction (TapDance / Conjure)` alongside optional validated `UpstreamProxyURL` and one-tap **`psiphon_config.json`** import (`PsiphonConfigBuilder.parseOfficialConfigJson`).
+6. **Honest Sponsor ID Policy:** MuxVpn **never** fabricates, bundles, or leaks an unauthorized Sponsor ID. Without an authorized Sponsor ID configured by the user, the UI clearly explains the requirement and links to official JSON import.
 
 ---
 
-## 1. Research conclusions (verified 2026-12-27)
+## 1. Upstream Research Facts (Verified)
 
 | Question | Finding |
 | --- | --- |
-| Is Psiphon embeddable? | **Yes.** Official prebuilt Android library: `ca.psiphon:psiphontunnel` AAR distributed via the Maven-layout repository [Psiphon-Labs/psiphon-tunnel-core-Android-library](https://github.com/Psiphon-Labs/psiphon-tunnel-core-Android-library) — latest release **v2.0.44 (2026-12-03)**, 44,959,457 bytes, SHA-256 `aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93` (downloaded and hashed during this research). |
-| License | **GPL-3.0** ([Psiphon-Labs/psiphon-tunnel-core](https://github.com/psiphon-labs/psiphon-tunnel-core)). CyberMux is AGPL-3.0 — GPL-3.0 → AGPL-3.0 is the permitted compatibility direction (same analysis as `docs/WORKER_LICENSE_COMPLIANCE.md`). |
-| Core API | `PsiphonTunnel.newPsiphonTunnel(HostService)`, `startTunneling(embeddedServerEntries)`, `stop()`, `setVpnMode(boolean)`. A minimal `HostService` implementation only overrides `getContext()`, `getPsiphonConfig()` and `onListeningSocksProxyPort()` / `onConnected()` — every other callback has a safe default (verified against `MobileLibrary/Android/PsiphonTunnel/PsiphonTunnel.java` @ master). |
-| Operational requirement | The Psiphon **config JSON** needs a `SponsorId`; third-party embedders obtain their sponsor identity from Psiphon per their client terms. Without an approved sponsor the engine must be presented as **disabled-with-reason**, never as a fake "available" engine. |
-| Build considerations | Community reports note psiphon-tunnel-core is sensitive to Go toolchain versions; irrelevant for CyberMux because we would consume the **prebuilt pinned AAR** (same pattern as `hev-socks5-tunnel.aar`, `libaether.so`, `libsingbox.so`). |
+| Is Psiphon embeddable? | **Yes.** Official prebuilt Android library: `ca.psiphon:psiphontunnel` AAR distributed via [Psiphon-Labs/psiphon-tunnel-core-Android-library](https://github.com/Psiphon-Labs/psiphon-tunnel-core-Android-library) — **v2.0.44**, 44,959,457 bytes, SHA-256 `aad970e07edde422d1fd0f1ecfc2922438270941145ad0c7d8ccd9c493471e93`. |
+| License | **GPL-3.0** ([Psiphon-Labs/psiphon-tunnel-core](https://github.com/Psiphon-Labs/psiphon-tunnel-core)). MuxVpn is **AGPL-3.0** (`GPL-3.0 → AGPL-3.0` is compatible). |
+| Core API | `PsiphonTunnel.newPsiphonTunnel(HostService)`, `startTunneling(embeddedServerEntries)`, `stop()`, `bindToDevice(fd)`, `onAvailableEgressRegions`, `onConnectedServerRegion`, `onListeningSocksProxyPort`, `onConnected`, `onBytesTransferred`. |
+| Operational requirement | Official `psiphon-tunnel-core` requires an authorized `SponsorId` + `PropagationChannelId`. Never fabricate credentials; present a transparent configuration path (`psiphon_config.json` import or manual entry). |
+| CDN Fronting honesty | CDN domain fronting (`FRONTED-MEEK-*`) is exposed strictly via upstream `LimitTunnelProtocols` and is **not** advertised as universally available on every network or server list. |
 
-## 2. Planned integration architecture (fits CyberMux exactly)
+## 2. Integration Architecture in MuxVpn
 
 Psiphon runs as a **local SOCKS5 proxy** (`onListeningSocksProxyPort`) — the identical
 shape CyberMux already uses for Tor. No new tunnel plumbing is required:

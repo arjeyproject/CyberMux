@@ -13,7 +13,9 @@ import com.cybermux.core.model.PingTestStatus
 import com.cybermux.core.model.ReputationGrade
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -262,46 +264,101 @@ class PublicIpDetector(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val traceUrl: String = "https://cloudflare.com/cdn-cgi/trace",
     private val traceFallbackUrl: String = "https://1.1.1.1/cdn-cgi/trace",
+    private val ipv4TraceUrl: String = "https://1.1.1.1/cdn-cgi/trace",
+    private val ipv4FallbackUrl: String = "https://api4.ipify.org",
+    private val ipv6TraceUrl: String = "https://[2606:4700:4700::1111]/cdn-cgi/trace",
+    private val ipv6FallbackUrl: String = "https://api6.ipify.org",
     private val ipWhoIsBaseUrl: String = "https://ipwho.is/",
     private val ipInfoUrl: String = "https://ipinfo.io/json",
     private val ipApiCoUrl: String = "https://ipapi.co/json/",
     private val ipSbUrl: String = "https://api.ip.sb/geoip",
     private val torCheckUrl: String = "https://check.torproject.org/api/ip"
 ) {
-    suspend fun detectCurrentIp(localSocksPort: Int? = null): IpIntelligence = withContext(ioDispatcher) {
+    /**
+     * Independently probes public IPv4 and IPv6 egress addresses in parallel with short bounded
+     * timeouts so IPv4-only networks never hang waiting for IPv6. Returns verified public IPs only.
+     */
+    suspend fun detectDualStackIps(localSocksPort: Int? = null): Pair<String, String> = withContext(ioDispatcher) {
+        val fastClient = (if (localSocksPort != null && localSocksPort > 0) {
+            CyberHttpFactory.withLocalSocksProxy(baseClient, localSocksPort)
+        } else {
+            baseClient
+        }).newBuilder()
+            .connectTimeout(2_500, TimeUnit.MILLISECONDS)
+            .readTimeout(2_500, TimeUnit.MILLISECONDS)
+            .callTimeout(3_500, TimeUnit.MILLISECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+
+        coroutineScope {
+            val v4Job = async {
+                extractTraceOrPlainIp(fastClient, ipv4TraceUrl, expectV6 = false)
+                    ?: extractTraceOrPlainIp(fastClient, ipv4FallbackUrl, expectV6 = false)
+                    ?: ""
+            }
+            val v6Job = async {
+                extractTraceOrPlainIp(fastClient, ipv6TraceUrl, expectV6 = true)
+                    ?: extractTraceOrPlainIp(fastClient, ipv6FallbackUrl, expectV6 = true)
+                    ?: ""
+            }
+            v4Job.await() to v6Job.await()
+        }
+    }
+
+    suspend fun detectCurrentIp(
+        localSocksPort: Int? = null,
+        previousIp: String = ""
+    ): IpIntelligence = withContext(ioDispatcher) {
         val client = if (localSocksPort != null && localSocksPort > 0) {
             CyberHttpFactory.withLocalSocksProxy(baseClient, localSocksPort)
         } else {
             baseClient
         }
 
+        val (detectedV4, detectedV6) = detectDualStackIps(localSocksPort)
+
         // 1. Cloudflare trace (primary + 1.1.1.1 fallback) for real public IP, colo, and WARP status
         val traceBody = fetchText(client, traceUrl) ?: fetchText(client, traceFallbackUrl)
         val traceMap = traceBody?.let { IpReputationAnalyzer.parseCloudflareTrace(it) }.orEmpty()
-        val traceIp = traceMap["ip"].orEmpty()
+        val traceIp = traceMap["ip"].orEmpty().ifBlank { detectedV4.ifBlank { detectedV6 } }
         val colo = traceMap["colo"].orEmpty()
         val warpActive = traceMap["warp"].equals("on", ignoreCase = true) || traceMap["warp"].equals("plus", ignoreCase = true)
         val traceLoc = traceMap["loc"].orEmpty().uppercase()
 
+        fun IpIntelligence.withDualStackAndPrevious(): IpIntelligence {
+            val finalV4 = detectedV4.ifBlank { if (ip.isNotBlank() && !ip.contains(':')) ip else "" }
+            val finalV6 = detectedV6.ifBlank { if (ip.contains(':')) ip else "" }
+            val prev = previousIp.trim().takeIf { it.isNotBlank() && it != ip }.orEmpty()
+            return copy(ipv4 = finalV4, ipv6 = finalV6, previousIp = prev)
+        }
+
         // 2. Primary ASN/ISP/Country enrichment: ipwho.is
         val whoIsUrl = if (traceIp.isNotBlank()) "$ipWhoIsBaseUrl$traceIp" else ipWhoIsBaseUrl
         fetchText(client, whoIsUrl)?.let { body ->
-            IpReputationAnalyzer.parseIpWhoIs(body, colo = colo, isWarp = warpActive)?.let { return@withContext it }
+            IpReputationAnalyzer.parseIpWhoIs(body, colo = colo, isWarp = warpActive)
+                ?.withDualStackAndPrevious()
+                ?.let { return@withContext it }
         }
 
         // 3. Secondary HTTPS fallback: ipinfo.io
         fetchText(client, ipInfoUrl)?.let { body ->
-            IpReputationAnalyzer.parseIpInfo(body, colo = colo, isWarp = warpActive)?.let { return@withContext it }
+            IpReputationAnalyzer.parseIpInfo(body, colo = colo, isWarp = warpActive)
+                ?.withDualStackAndPrevious()
+                ?.let { return@withContext it }
         }
 
         // 4. Tertiary HTTPS fallback: ipapi.co
         fetchText(client, ipApiCoUrl)?.let { body ->
-            IpReputationAnalyzer.parseIpApiCo(body, colo = colo, isWarp = warpActive)?.let { return@withContext it }
+            IpReputationAnalyzer.parseIpApiCo(body, colo = colo, isWarp = warpActive)
+                ?.withDualStackAndPrevious()
+                ?.let { return@withContext it }
         }
 
         // 5. Quaternary HTTPS fallback: api.ip.sb
         fetchText(client, ipSbUrl)?.let { body ->
-            IpReputationAnalyzer.parseIpSb(body, colo = colo, isWarp = warpActive)?.let { return@withContext it }
+            IpReputationAnalyzer.parseIpSb(body, colo = colo, isWarp = warpActive)
+                ?.withDualStackAndPrevious()
+                ?.let { return@withContext it }
         }
 
         // 6. Honest trace-only fallback (uses verified Cloudflare loc code only; never fabricates ASN/ISP)
@@ -327,10 +384,11 @@ class PublicIpDetector(
                 source = "cloudflare-trace",
                 fetchedAtEpochMs = System.currentTimeMillis(),
                 isAvailable = true
-            )
+            ).withDualStackAndPrevious()
         }
 
         IpIntelligence(
+            previousIp = previousIp.trim(),
             signals = listOf("All IP intelligence providers unreachable on current network"),
             fetchedAtEpochMs = System.currentTimeMillis(),
             isAvailable = false
@@ -350,16 +408,100 @@ class PublicIpDetector(
         fallback to false
     }
 
+    private fun extractTraceOrPlainIp(client: OkHttpClient, url: String, expectV6: Boolean): String? {
+        val body = fetchText(client, url)?.trim().orEmpty()
+        if (body.isBlank()) return null
+        val candidate = if (body.contains("ip=")) {
+            IpReputationAnalyzer.parseCloudflareTrace(body)["ip"].orEmpty().trim()
+        } else {
+            body.lineSequence().firstOrNull().orEmpty().trim()
+        }
+        if (candidate.isBlank() || candidate.length > 64) return null
+        val isV6 = candidate.contains(':')
+        if (expectV6 != isV6) return null
+        if (!expectV6 && !Regex("^\\d{1,3}(\\.\\d{1,3}){3}$").matches(candidate)) return null
+        if (expectV6 && !Regex("^[0-9a-fA-F:]{3,45}$").matches(candidate)) return null
+        return candidate
+    }
+
     private fun fetchText(client: OkHttpClient, url: String): String? = runCatching {
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "CyberMux/1.1")
+            .header("User-Agent", "MuxVpn/2.5")
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
             if (resp.isSuccessful) resp.body?.string() else null
         }
     }.getOrNull()
+}
+
+/**
+ * Safely fetches remote HTTPS subscription lists (Base64 or plain multi-URI) with strict
+ * HTTPS-only, loopback/private SSRF rejection, and 512 KB response size limit.
+ */
+class SubscriptionFetcher(
+    private val baseClient: OkHttpClient,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val allowLoopbackForTests: Boolean = false
+) {
+    suspend fun fetchSubscription(url: String): Result<String> = withContext(ioDispatcher) {
+        val clean = url.trim()
+        if (!clean.startsWith("https://", ignoreCase = true) && !allowLoopbackForTests) {
+            return@withContext Result.failure(IllegalArgumentException("Subscription URL must use https://."))
+        }
+        val uri = runCatching { java.net.URI(clean) }.getOrNull()
+            ?: return@withContext Result.failure(IllegalArgumentException("Malformed subscription URL."))
+        val host = uri.host.orEmpty().lowercase()
+        if (host.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Subscription URL is missing a host."))
+        }
+        if (!allowLoopbackForTests && isPrivateOrLoopback(host)) {
+            return@withContext Result.failure(IllegalArgumentException("Refusing to fetch private or loopback subscription URL."))
+        }
+        runCatching {
+            val client = baseClient.newBuilder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .callTimeout(18, TimeUnit.SECONDS)
+                .build()
+            val req = Request.Builder()
+                .url(clean)
+                .header("User-Agent", "MuxVpn/2.5")
+                .get()
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    error("Subscription server returned HTTP ${resp.code}.")
+                }
+                val bytes = resp.body?.byteStream()?.use { stream ->
+                    val buf = ByteArray(MAX_BYTES + 1)
+                    var total = 0
+                    while (total < buf.size) {
+                        val n = stream.read(buf, total, buf.size - total)
+                        if (n <= 0) break
+                        total += n
+                    }
+                    if (total > MAX_BYTES) error("Subscription response exceeds 512 KB safety limit.")
+                    buf.copyOf(total)
+                } ?: error("Subscription returned an empty body.")
+                String(bytes, Charsets.UTF_8).trim()
+            }
+        }
+    }
+
+    private fun isPrivateOrLoopback(host: String): Boolean {
+        if (host == "localhost" || host == "::1" || host == "0.0.0.0" || host.endsWith(".local")) return true
+        val p = host.split('.')
+        val o1 = p.getOrNull(0)?.toIntOrNull()
+        val o2 = p.getOrNull(1)?.toIntOrNull()
+        return o1 == 127 || o1 == 10 || (o1 == 192 && o2 == 168) ||
+            (o1 == 172 && o2 != null && o2 in 16..31) || (o1 == 169 && o2 == 254)
+    }
+
+    companion object {
+        private const val MAX_BYTES = 512 * 1024
+    }
 }
 
 /**

@@ -102,6 +102,10 @@ fun SingBoxScreen(
     onPruneDeadPublicProxies: () -> Unit = {},
     onDeletePublicProxy: (String) -> Unit = {},
     onConnectPublicProxy: (PublicProxyEndpoint) -> Unit = {},
+    onImportSubscriptionUrl: (String) -> Unit = {},
+    onSaveBatchProfiles: (List<ProxyProfile>) -> Unit = {},
+    onSelectFastestProfile: () -> Unit = {},
+    isBusyImportingSub: Boolean = false,
     onBack: (() -> Unit)? = null,
     onOpenDrawer: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -126,12 +130,15 @@ fun SingBoxScreen(
     var showPasteBox by remember { mutableStateOf(false) }
     var validationReport by remember { mutableStateOf<SingBoxValidationReport?>(null) }
     var wireGuardCandidate by remember { mutableStateOf<ProxyProfile?>(null) }
+    var batchCandidates by remember { mutableStateOf<List<ProxyProfile>>(emptyList()) }
     var duplicateMatch by remember { mutableStateOf<ProxyProfile?>(null) }
     var localImportError by remember { mutableStateOf<String?>(null) }
 
     var editingProfile by remember { mutableStateOf<ProxyProfile?>(null) }
     var pendingDeleteProfile by remember { mutableStateOf<ProxyProfile?>(null) }
     var showImportPublicProxyDialog by rememberSaveable { mutableStateOf(false) }
+    var showSubscriptionDialog by rememberSaveable { mutableStateOf(false) }
+    var subscriptionUrlDraft by remember { mutableStateOf("") }
     var publicProxyDraft by remember { mutableStateOf("") }
     var publicProxySourceDraft by remember { mutableStateOf("User Provided") }
 
@@ -139,6 +146,7 @@ fun SingBoxScreen(
         rawDraft = text
         localImportError = null
         wireGuardCandidate = null
+        batchCandidates = emptyList()
         duplicateMatch = null
         validationReport = null
 
@@ -160,6 +168,35 @@ fun SingBoxScreen(
             return
         }
 
+        // Detect OpenVPN (.ovpn) config automatically
+        if (trimmed.lineSequence().any { it.trim().startsWith("remote ", ignoreCase = true) } &&
+            (trimmed.contains("<ca>", ignoreCase = true) || trimmed.contains("proto ", ignoreCase = true))
+        ) {
+            when (val ovpn = ProxyUriParser.parseProfile(trimmed, fallbackName = preferredName)) {
+                is ConfigParseResult.Ok -> {
+                    wireGuardCandidate = ovpn.value
+                    duplicateMatch = ProfileBundleManager.findDuplicate(ovpn.value, profiles)
+                    if (nameDraft.isBlank()) nameDraft = ovpn.value.name
+                }
+                is ConfigParseResult.Error -> {
+                    localImportError = ovpn.message
+                }
+            }
+            return
+        }
+
+        // Detect multi-line link batches or Base64 subscription payloads
+        if (!trimmed.startsWith("{")) {
+            val (multi, multiErrors) = ProxyUriParser.parseMultipleProfiles(trimmed)
+            if (multi.size > 1) {
+                batchCandidates = multi
+                if (multiErrors > 0) {
+                    localImportError = "Parsed ${multi.size} valid configs ($multiErrors invalid lines skipped)."
+                }
+                return
+            }
+        }
+
         val report = SingBoxConfigValidator.validateAndInspect(trimmed, customName = preferredName)
         validationReport = report
         report.profile?.let { parsed ->
@@ -170,7 +207,7 @@ fun SingBoxScreen(
         }
     }
 
-    // SAF JSON / CONF / Text File Picker
+    // SAF JSON / CONF / OVPN / Text File Picker
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -236,14 +273,52 @@ fun SingBoxScreen(
         }
     }
 
+    // Subscription URL Import Dialog
+    if (showSubscriptionDialog) {
+        AlertDialog(
+            onDismissRequest = { showSubscriptionDialog = false },
+            title = { Text(strings.singboxSubUrlBtn) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter a trusted HTTPS subscription URL returning Base64 or multi-line VLESS, VMess, Trojan, SS, Hysteria2, or TUIC links.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = subscriptionUrlDraft,
+                        onValueChange = { subscriptionUrlDraft = it.trim() },
+                        singleLine = true,
+                        label = { Text("https://example.com/sub") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = subscriptionUrlDraft.startsWith("https://", ignoreCase = true) && !isBusyImportingSub,
+                    onClick = {
+                        onImportSubscriptionUrl(subscriptionUrlDraft)
+                        subscriptionUrlDraft = ""
+                        showSubscriptionDialog = false
+                    }
+                ) { Text(strings.aetherImportProfileBtn) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSubscriptionDialog = false }) { Text(strings.cancelAction) }
+            }
+        )
+    }
+
     // Edit / Rename Profile Dialog
     editingProfile?.let { existing ->
         var editName by remember(existing) { mutableStateOf(existing.name) }
         var editRaw by remember(existing) { mutableStateOf(existing.rawConfig) }
-        val isWg = existing.protocol == ProxyProtocol.WIREGUARD ||
+        val isWgOrOvpn = existing.protocol == ProxyProtocol.WIREGUARD ||
+            existing.protocol == ProxyProtocol.OPENVPN ||
             editRaw.contains("[Interface]", ignoreCase = true)
-        val isValidEdit = remember(editRaw, editName, isWg) {
-            if (isWg) {
+        val isValidEdit = remember(editRaw, editName, isWgOrOvpn) {
+            if (isWgOrOvpn) {
                 ProxyUriParser.parseProfile(editRaw, fallbackName = editName) is ConfigParseResult.Ok
             } else {
                 SingBoxConfigValidator.validateAndInspect(editRaw, customName = editName).isValid
@@ -266,7 +341,7 @@ fun SingBoxScreen(
                         onValueChange = { editRaw = it },
                         minLines = 4,
                         maxLines = 8,
-                        label = { Text(if (isWg) "WireGuard .conf" else "URI or sing-box JSON") },
+                        label = { Text(if (isWgOrOvpn) "WireGuard / OpenVPN Config" else "URI or sing-box JSON") },
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (!isValidEdit) {
@@ -298,7 +373,7 @@ fun SingBoxScreen(
         AlertDialog(
             onDismissRequest = { pendingDeleteProfile = null },
             title = { Text("${strings.deleteAction} ${target.name}?") },
-            text = { Text("This removes the saved profile from CyberMux.") },
+            text = { Text("This removes the saved profile from MuxVpn.") },
             confirmButton = {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = cyber.error),
@@ -368,11 +443,11 @@ fun SingBoxScreen(
             start = 16.dp,
             end = 16.dp,
             top = 6.dp,
-            bottom = if (onBack == null) 104.dp else 44.dp
+            bottom = if (onBack == null) 44.dp else 44.dp
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header (Drawer TopBar when used as Bottom Nav Tab; Back Arrow when opened as Subpage)
+        // Header
         item(key = "top_bar") {
             if (onOpenDrawer != null && onBack == null) {
                 CyberTopAppBar(
@@ -381,7 +456,7 @@ fun SingBoxScreen(
                     trailing = {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IconButton(
-                                onClick = { backupExporter.launch("cybermux-profiles-backup.json") },
+                                onClick = { backupExporter.launch("muxvpn-profiles-backup.json") },
                                 enabled = profiles.isNotEmpty()
                             ) {
                                 Icon(
@@ -426,6 +501,10 @@ fun SingBoxScreen(
             }
         }
 
+        if (isBusyImportingSub) {
+            item(key = "sub_loading") { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        }
+
         // Import Actions Card
         item(key = "import_actions") {
             GlassCard(accentBorder = cyber.accentPrimary.copy(alpha = 0.35f)) {
@@ -437,7 +516,7 @@ fun SingBoxScreen(
                     Text(strings.singboxImportHeader, style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(
-                            onClick = { backupExporter.launch("cybermux-profiles-backup.json") },
+                            onClick = { backupExporter.launch("muxvpn-profiles-backup.json") },
                             enabled = profiles.isNotEmpty(),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                         ) {
@@ -495,6 +574,16 @@ fun SingBoxScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
+                        onClick = { showSubscriptionDialog = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Icon(CyberIcons.Globe, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.singboxSubUrlBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
                         onClick = { qrImagePicker.launch(arrayOf("image/*")) },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
@@ -504,6 +593,14 @@ fun SingBoxScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(strings.singboxImportQrBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedButton(
                         onClick = { showPasteBox = !showPasteBox },
                         modifier = Modifier.weight(1f),
@@ -513,6 +610,17 @@ fun SingBoxScreen(
                         Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(strings.singboxPasteBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onSelectFastestProfile,
+                        enabled = profiles.size > 1,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    ) {
+                        Icon(CyberIcons.Speed, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.singboxAutoFastestBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
 
@@ -531,9 +639,27 @@ fun SingBoxScreen(
                         onValueChange = { inspectDraft(it, nameDraft) },
                         minLines = 3,
                         maxLines = 7,
-                        label = { Text("vless://, vmess://, trojan://, ss://, hy2://, tuic://, JSON, or WG .conf") },
+                        label = { Text("Single/Multi links (vless/vmess/trojan/ss/hy2/tuic), Base64 sub, JSON, .conf, or .ovpn") },
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+
+                if (batchCandidates.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            onSaveBatchProfiles(batchCandidates)
+                            batchCandidates = emptyList()
+                            rawDraft = ""
+                            showPasteBox = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("${strings.saveAction} ${batchCandidates.size} Profiles")
+                    }
                 }
 
                 localImportError?.let { err ->
@@ -969,7 +1095,7 @@ fun SingBoxScreen(
                                 onClick = {
                                     val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "CyberMux Profile: ${profile.name}")
+                                        putExtra(Intent.EXTRA_SUBJECT, "MuxVpn Profile: ${profile.name}")
                                         putExtra(Intent.EXTRA_TEXT, profile.rawConfig)
                                     }
                                     runCatching {

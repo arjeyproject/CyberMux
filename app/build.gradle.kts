@@ -9,8 +9,8 @@ android {
     namespace = "com.cybermux.app"
     compileSdk = 36
 
-    val baseVersionCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20400
-    val resolvedVersionName = System.getenv("CYBERMUX_VERSION_NAME") ?: "2.4.0"
+    val baseVersionCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20500
+    val resolvedVersionName = System.getenv("CYBERMUX_VERSION_NAME") ?: "2.5.0"
 
     // Compile-time distribution channel selection: "play" (default for debug) or "direct".
     // Pass -PcybermuxChannel=play|direct or CYBERMUX_DISTRIBUTION_CHANNEL=play|direct.
@@ -48,6 +48,8 @@ android {
         versionName = resolvedVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "DISTRIBUTION_CHANNEL", "\"$distributionChannelConst\"")
+        buildConfigField("boolean", "ENABLE_DIRECT_GITHUB_UPDATER", isDirectChannel.toString())
+        buildConfigField("boolean", "ENABLE_PLAY_IN_APP_UPDATES", isPlayChannel.toString())
         buildConfigField(
             "String",
             "PLAY_STORE_URL",
@@ -178,7 +180,7 @@ val abiVersionOffsets = mapOf(
 
 androidComponents {
     onVariants { variant ->
-        val baseCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20400
+        val baseCode = System.getenv("CYBERMUX_VERSION_CODE")?.toIntOrNull() ?: 20500
         variant.outputs.forEach { output ->
             val abiFilter = output.filters.find {
                 it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI

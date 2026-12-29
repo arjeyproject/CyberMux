@@ -29,9 +29,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -82,11 +87,16 @@ fun TorScreen(
     onVerifyExitIp: () -> Unit,
     onTestAiViaTor: () -> Unit,
     onBack: () -> Unit,
+    upstreamProxyUrl: String = "",
+    upstreamProxyFeedback: String? = null,
+    onSaveUpstreamProxy: (String) -> Unit = {},
+    onTestUpstreamProxy: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
     val cyber = LocalCyberColors.current
     val clipboard = LocalClipboardManager.current
+    var proxyDraft by remember(upstreamProxyUrl) { mutableStateOf(upstreamProxyUrl) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -228,7 +238,7 @@ fun TorScreen(
             }
         }
 
-        // Verified Actual Exit IP, Real Country & ISP Card
+        // Verified Actual Exit IP, Real Country vs Requested Country & ISP Card
         if (!torStatus.exitIp.isNullOrBlank()) {
             item(key = "tor_exit_card") {
                 val flag = CountryFlagHelper.toFlagEmoji(torStatus.exitCountryCode)
@@ -237,6 +247,9 @@ fun TorScreen(
                     torStatus.exitCountryName.takeIf { it.isNotBlank() }
                         ?: torStatus.exitCountryCode.takeIf { it.isNotBlank() }
                 ).joinToString(" ").ifBlank { strings.unknownValue }
+                val requestedDisplay = selectedExitCountry.takeIf { it.isNotBlank() }?.let {
+                    "${CountryFlagHelper.toFlagEmoji(it)} $it"
+                } ?: strings.notSelectedValue
 
                 GlassCard(
                     accentBorder = if (torStatus.isTorExitConfirmed) cyber.connected.copy(alpha = 0.6f)
@@ -261,9 +274,14 @@ fun TorScreen(
                         color = cyber.accentPrimary
                     )
                     Text(
-                        text = "${strings.countryLabel}: $countryDisplay",
+                        text = "${strings.torVerifiedExitCountryLabel}: $countryDisplay",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "${strings.torRequestedCountryLabel}: $requestedDisplay",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (torStatus.exitIsp.isNotBlank()) {
                         Text(
@@ -324,6 +342,77 @@ fun TorScreen(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(AppLocaleManager.ltrIsolate("${strings.copyAction}: socks5h://127.0.0.1:${torStatus.socksPort}"))
                 }
+            }
+        }
+
+        // Optional Upstream Proxy (SOCKS5 / HTTP CONNECT) with real connectivity test & automatic direct fallback
+        item(key = "tor_upstream_proxy") {
+            GlassCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(strings.torUpstreamProxyTitle, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    if (torStatus.usedUpstreamProxy) {
+                        StatusPill(text = "Active", color = cyber.connected)
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = proxyDraft,
+                    onValueChange = { proxyDraft = it.trim() },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text(strings.torUpstreamProxyHint, style = MaterialTheme.typography.bodySmall) },
+                    shape = RoundedCornerShape(12.dp)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { onSaveUpstreamProxy(proxyDraft) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(strings.saveAction, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onTestUpstreamProxy(proxyDraft) },
+                        enabled = proxyDraft.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(strings.torTestProxyBtn, maxLines = 1)
+                    }
+                    if (upstreamProxyUrl.isNotBlank() || proxyDraft.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                proxyDraft = ""
+                                onSaveUpstreamProxy("")
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(strings.homeClearLogsBtn, maxLines = 1)
+                        }
+                    }
+                }
+                upstreamProxyFeedback?.let { fb ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(fb, style = MaterialTheme.typography.labelSmall, color = cyber.accentPrimary)
+                }
+                torStatus.upstreamFallbackNotice?.let { notice ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(notice, style = MaterialTheme.typography.labelSmall, color = cyber.connecting)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = strings.torUpstreamProxyNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 

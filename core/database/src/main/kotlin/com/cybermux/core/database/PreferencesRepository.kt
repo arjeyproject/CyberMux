@@ -18,8 +18,10 @@ import com.cybermux.core.model.AppPreferences
 import com.cybermux.core.model.AppThemeMode
 import com.cybermux.core.model.ConnectionMode
 import com.cybermux.core.model.DnsPreset
+import com.cybermux.core.model.PsiphonTransportStrategy
 import com.cybermux.core.model.SplitTunnelMode
 import com.cybermux.core.model.VpnEngineType
+import com.cybermux.core.model.WarpTransportMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -50,6 +52,10 @@ class PreferencesRepository(private val context: Context) {
         val AETHER_SCAN_MODE = stringPreferencesKey("aether_scan_mode")
         val AETHER_OPENER = stringPreferencesKey("aether_opener")
         val AETHER_FRAGMENT_H2 = booleanPreferencesKey("aether_fragment_h2")
+        val WARP_TRANSPORT_MODE = stringPreferencesKey("warp_transport_mode")
+        val WARP_AMNEZIA_JC = intPreferencesKey("warp_amnezia_jc")
+        val WARP_AMNEZIA_JMIN = intPreferencesKey("warp_amnezia_jmin")
+        val WARP_AMNEZIA_JMAX = intPreferencesKey("warp_amnezia_jmax")
         val SELECTED_ENDPOINT = stringPreferencesKey("selected_endpoint_address")
         val ACTIVE_SINGBOX_PROFILE_ID = stringPreferencesKey("active_singbox_profile_id")
         val ACTIVE_PERSONAL_WORKER_ID = stringPreferencesKey("active_personal_worker_id")
@@ -60,8 +66,13 @@ class PreferencesRepository(private val context: Context) {
         val TOR_VPN_MODE = booleanPreferencesKey("tor_vpn_mode")
         val TOR_AUTO_RETRY = booleanPreferencesKey("tor_auto_retry")
         val TOR_EXIT_COUNTRY = stringPreferencesKey("tor_exit_country_code")
+        val TOR_UPSTREAM_PROXY = stringPreferencesKey("tor_upstream_proxy")
         val PSIPHON_SPONSOR_ID = stringPreferencesKey("psiphon_sponsor_id")
+        val PSIPHON_PROPAGATION_CHANNEL_ID = stringPreferencesKey("psiphon_propagation_channel_id")
         val PSIPHON_EGRESS_REGION = stringPreferencesKey("psiphon_egress_region")
+        val PSIPHON_TRANSPORT_STRATEGY = stringPreferencesKey("psiphon_transport_strategy")
+        val PSIPHON_UPSTREAM_PROXY = stringPreferencesKey("psiphon_upstream_proxy")
+        val PSIPHON_EMBEDDED_SERVERS = stringPreferencesKey("psiphon_embedded_servers")
         val ADMIN_WORKER_URL = stringPreferencesKey("admin_worker_url")
         val CONNECTED_WORKER_NAME = stringPreferencesKey("connected_worker_name")
         val CONNECTED_WORKER_URL = stringPreferencesKey("connected_worker_url")
@@ -102,6 +113,11 @@ class PreferencesRepository(private val context: Context) {
             aetherOpener = p[Keys.AETHER_OPENER]?.let { runCatching { AetherOpenerMode.valueOf(it) }.getOrNull() }
                 ?: AetherOpenerMode.AUTO,
             aetherFragmentH2 = p[Keys.AETHER_FRAGMENT_H2] ?: true,
+            warpTransportMode = p[Keys.WARP_TRANSPORT_MODE]?.let { runCatching { WarpTransportMode.valueOf(it) }.getOrNull() }
+                ?: WarpTransportMode.NATIVE_SINGBOX,
+            warpAmneziaJc = (p[Keys.WARP_AMNEZIA_JC] ?: 4).coerceIn(0, 12),
+            warpAmneziaJmin = (p[Keys.WARP_AMNEZIA_JMIN] ?: 20).coerceIn(8, 200),
+            warpAmneziaJmax = (p[Keys.WARP_AMNEZIA_JMAX] ?: 80).coerceIn(16, 400),
             selectedEndpointAddress = p[Keys.SELECTED_ENDPOINT] ?: "",
             activeSingBoxProfileId = p[Keys.ACTIVE_SINGBOX_PROFILE_ID] ?: "",
             activePersonalWorkerId = p[Keys.ACTIVE_PERSONAL_WORKER_ID] ?: "",
@@ -112,8 +128,15 @@ class PreferencesRepository(private val context: Context) {
             torVpnMode = p[Keys.TOR_VPN_MODE] ?: true,
             torAutoRetry = p[Keys.TOR_AUTO_RETRY] ?: true,
             torExitCountryCode = p[Keys.TOR_EXIT_COUNTRY] ?: "",
+            torUpstreamProxy = p[Keys.TOR_UPSTREAM_PROXY] ?: "",
             psiphonSponsorId = p[Keys.PSIPHON_SPONSOR_ID] ?: "",
+            psiphonPropagationChannelId = p[Keys.PSIPHON_PROPAGATION_CHANNEL_ID] ?: "",
             psiphonEgressRegion = p[Keys.PSIPHON_EGRESS_REGION] ?: "",
+            psiphonTransportStrategy = p[Keys.PSIPHON_TRANSPORT_STRATEGY]?.let {
+                runCatching { PsiphonTransportStrategy.valueOf(it) }.getOrNull()
+            } ?: PsiphonTransportStrategy.AUTO,
+            psiphonUpstreamProxy = p[Keys.PSIPHON_UPSTREAM_PROXY] ?: "",
+            psiphonEmbeddedServers = p[Keys.PSIPHON_EMBEDDED_SERVERS] ?: "",
             adminWorkerUrl = p[Keys.ADMIN_WORKER_URL] ?: DEFAULT_ADMIN_WORKER_URL,
             connectedWorkerName = p[Keys.CONNECTED_WORKER_NAME] ?: "",
             connectedWorkerUrl = p[Keys.CONNECTED_WORKER_URL] ?: "",
@@ -150,6 +173,13 @@ class PreferencesRepository(private val context: Context) {
     suspend fun setAetherScanMode(mode: AetherScanMode) = edit { it[Keys.AETHER_SCAN_MODE] = mode.name }
     suspend fun setAetherOpener(opener: AetherOpenerMode) = edit { it[Keys.AETHER_OPENER] = opener.name }
     suspend fun setAetherFragmentH2(enabled: Boolean) = edit { it[Keys.AETHER_FRAGMENT_H2] = enabled }
+    suspend fun setWarpTransportMode(mode: WarpTransportMode) = edit { it[Keys.WARP_TRANSPORT_MODE] = mode.name }
+    suspend fun setWarpAmneziaParams(jc: Int, jmin: Int, jmax: Int) = edit {
+        val safeMin = jmin.coerceIn(8, 200)
+        it[Keys.WARP_AMNEZIA_JC] = jc.coerceIn(0, 12)
+        it[Keys.WARP_AMNEZIA_JMIN] = safeMin
+        it[Keys.WARP_AMNEZIA_JMAX] = jmax.coerceIn(safeMin, 400)
+    }
     suspend fun setSelectedEndpointAddress(address: String) = edit { it[Keys.SELECTED_ENDPOINT] = address.trim() }
     suspend fun setActiveSingBoxProfileId(id: String) = edit { it[Keys.ACTIVE_SINGBOX_PROFILE_ID] = id.trim() }
     suspend fun setActivePersonalWorkerId(id: String) = edit { it[Keys.ACTIVE_PERSONAL_WORKER_ID] = id.trim() }
@@ -165,12 +195,27 @@ class PreferencesRepository(private val context: Context) {
         val clean = code.trim().uppercase()
         it[Keys.TOR_EXIT_COUNTRY] = if (clean.length == 2 && clean.all { c -> c in 'A'..'Z' }) clean else ""
     }
+    suspend fun setTorUpstreamProxy(proxyUrl: String) = edit {
+        it[Keys.TOR_UPSTREAM_PROXY] = proxyUrl.trim()
+    }
     suspend fun setPsiphonSponsorId(sponsorId: String) = edit {
         it[Keys.PSIPHON_SPONSOR_ID] = sponsorId.trim()
+    }
+    suspend fun setPsiphonPropagationChannelId(channelId: String) = edit {
+        it[Keys.PSIPHON_PROPAGATION_CHANNEL_ID] = channelId.trim()
     }
     suspend fun setPsiphonEgressRegion(region: String) = edit {
         val clean = region.trim().uppercase()
         it[Keys.PSIPHON_EGRESS_REGION] = if (clean.length == 2 && clean.all { c -> c in 'A'..'Z' }) clean else ""
+    }
+    suspend fun setPsiphonTransportStrategy(strategy: PsiphonTransportStrategy) = edit {
+        it[Keys.PSIPHON_TRANSPORT_STRATEGY] = strategy.name
+    }
+    suspend fun setPsiphonUpstreamProxy(proxyUrl: String) = edit {
+        it[Keys.PSIPHON_UPSTREAM_PROXY] = proxyUrl.trim()
+    }
+    suspend fun setPsiphonEmbeddedServers(servers: String) = edit {
+        it[Keys.PSIPHON_EMBEDDED_SERVERS] = servers.trim()
     }
     suspend fun setAdminWorkerUrl(url: String) = edit { it[Keys.ADMIN_WORKER_URL] = url.trim() }
     suspend fun setConnectedWorker(name: String, url: String) = edit {

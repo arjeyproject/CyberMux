@@ -17,10 +17,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cybermux.core.designsystem.AnimatedConnectOrb
-import com.cybermux.core.designsystem.CyberIcons
 import com.cybermux.core.designsystem.LocalCyberColors
 import com.cybermux.core.designsystem.StatusPill
 import com.cybermux.core.localization.AppLocaleManager
@@ -47,12 +44,10 @@ import com.cybermux.core.localization.LocalCyberStrings
 import com.cybermux.core.model.AetherProtocolMode
 import com.cybermux.core.model.AppPreferences
 import com.cybermux.core.model.ConnectionMode
-import com.cybermux.core.model.CountryFlagHelper
 import com.cybermux.core.model.IpIntelligence
 import com.cybermux.core.model.NetworkEnvironmentInfo
 import com.cybermux.core.model.PersonalWorkerConfig
 import com.cybermux.core.model.PingTestResult
-import com.cybermux.core.model.PingTestStatus
 import com.cybermux.core.model.ProtocolDiscoveryState
 import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.TunnelHealth
@@ -61,16 +56,14 @@ import com.cybermux.core.model.VpnEngineType
 import kotlinx.coroutines.delay
 
 /**
- * Modern CyberMux Home Dashboard (v2.4.0):
- * A. Compact Top Header (Drawer + Logo/Wordmark + 2 circular buttons: Profiles & Settings)
- * B. Centered AnimatedConnectOrb
- * C. Connection Status, Active Engine/Protocol, Verified Badge & Compact IP/Country Pill
- * D. Single 4-Metric Network Statistics Card (Ping, Download, Upload, Link Speed)
- * E. 3-Button Action Row (Test, Stop, New Scan)
- * F. Connection Mode Segmented Control (VPN vs Proxy Only)
- * G. VPN Engine Selector (Aether | Psiphon | Tor + Smart Auto, WARP, Worker, sing-box + inline quick config)
- * H. Selected Configuration Card with lock indicator while active
- * I. Compact Connection Activity / Logs panel
+ * MuxVpn v2.5.0 Redesigned Home Dashboard:
+ * 1. Top Navigation: MuxVpn brand + ONE horizontal scrollable navigation row (no multi-row clutter).
+ * 2. Large Circular Connect Button (distinguishes VPN vs Proxy-only, debounces transitions).
+ * 3. Real Public IP Display directly below Connect button (independent IPv4/IPv6 + country flag + prev->new).
+ * 4. Single Compact 4-Metric Network Statistics Panel (Download, Upload, Ping [tappable], Duration).
+ * 5. VPN Mode vs Proxy-only Mode Selector with expandable beginner explanation.
+ * 6. Active Engine Selection (only genuinely integrated engines with real status & direct Config button).
+ * 7. Collapsed-by-Default Live Execution Logs Panel with Copy and Clear actions.
  */
 @Composable
 fun HomeScreen(
@@ -107,6 +100,9 @@ fun HomeScreen(
     onNavigateTor: () -> Unit,
     onConnectPersonalWorker: (String) -> Unit,
     onRediscover: () -> Unit,
+    onNavigateTelegram: () -> Unit = {},
+    onNavigateAbout: () -> Unit = {},
+    onNavigateWarp: () -> Unit = onNavigateCleanIp,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -152,47 +148,41 @@ fun HomeScreen(
         tunnelWorkers.firstOrNull { it.id == preferences.activePersonalWorkerId } ?: tunnelWorkers.firstOrNull()
     }
 
-    val displayedIp = connected?.exitIp?.takeIf { it.isNotBlank() }
-        ?: ipIntelligence.ip.takeIf { it.isNotBlank() }
-        ?: strings.unknownValue
-    val flag = CountryFlagHelper.toFlagEmoji(ipIntelligence.countryCode)
-    val locationShort = when {
-        flag.isNotBlank() && ipIntelligence.countryCode.isNotBlank() -> "$flag ${ipIntelligence.countryCode}"
-        ipIntelligence.countryName.isNotBlank() -> ipIntelligence.countryName
-        else -> ""
-    }
-
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // A. Compact Top Header
-        item(key = "header") {
-            HomeTopHeader(
+        // 1. Top Navigation (Brand + Single Horizontal Scrollable Nav Row)
+        item(key = "top_nav") {
+            HomeTopHeaderAndSingleRowNav(
                 onOpenDrawer = onOpenDrawer,
                 onNavigateProfiles = onNavigateProfiles,
-                onNavigateSettings = onNavigateSettings
+                onNavigateCleanIp = onNavigateCleanIp,
+                onNavigateCloudflare = onNavigateCloudflare,
+                onNavigateTelegram = onNavigateTelegram,
+                onNavigateSettings = onNavigateSettings,
+                onNavigateAbout = onNavigateAbout
             )
         }
 
-        // B + C. Centered Main Connection Orb & Direct Status Block
-        item(key = "hero_orb_status") {
+        // 2. Central Large Circular Connect Button + Real Status Block
+        item(key = "connect_orb") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp),
+                    .padding(top = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 AnimatedConnectOrb(
                     tunnelState = tunnelState,
+                    connectionMode = preferences.connectionMode,
                     onClick = onToggleConnect,
                     modifier = Modifier.testTag("home_connect_orb")
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // Colored status dot + status text + duration
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -213,16 +203,8 @@ fun HomeScreen(
                             statusColor
                         }
                     )
-                    if (durationStr != null) {
-                        Text(
-                            text = AppLocaleManager.ltrIsolate("• $durationStr"),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                 }
 
-                // Active protocol / connecting detail / badges
                 Spacer(modifier = Modifier.height(4.dp))
                 when (tunnelState) {
                     is TunnelState.Connected -> {
@@ -341,73 +323,30 @@ fun HomeScreen(
                         )
                     }
                 }
-
-                // Compact public IP & country pill with 48.dp refresh action
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = cyber.cardSurface,
-                    border = BorderStroke(1.dp, cyber.cardBorder)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 14.dp, end = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = CyberIcons.Globe,
-                            contentDescription = null,
-                            tint = cyber.accentPrimary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = AppLocaleManager.ltrIsolate(
-                                if (locationShort.isNotBlank()) "$displayedIp  •  $locationShort" else displayedIp
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        IconButton(
-                            onClick = onRefreshIp,
-                            enabled = !isRefreshingIp,
-                            modifier = Modifier.testTag("home_refresh_ip_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = strings.refreshIpAction,
-                                tint = cyber.accentPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
             }
         }
 
-        // D. Single Compact Network Statistics Panel
+        // 3. Real Public IP Display directly below Connect button
+        item(key = "public_ip") {
+            PublicIpDisplayCard(
+                tunnelState = tunnelState,
+                ipIntelligence = ipIntelligence,
+                isRefreshingIp = isRefreshingIp,
+                onRefreshIp = onRefreshIp
+            )
+        }
+
+        // 4. Single Compact 4-Metric Network Statistics Panel (Download, Upload, Ping, Duration)
         item(key = "network_stats") {
             NetworkStatsCard(
                 tunnelState = tunnelState,
                 pingResult = pingResult,
-                networkEnv = networkEnv
+                durationStr = durationStr,
+                onTestPing = onTestPing
             )
         }
 
-        // E. 3-Button Connection Actions Row (Test, Stop, New Scan)
-        item(key = "action_buttons") {
-            ConnectionActionRow(
-                isTunnelActive = isTunnelActive,
-                isTestingPing = pingResult.status == PingTestStatus.TESTING,
-                onTest = onTestPing,
-                onStop = onStopAction,
-                onNewScan = onNewScan
-            )
-        }
-
-        // F. Connection Mode Selector (VPN vs Proxy Only)
+        // 5. VPN Mode vs Proxy-only Mode Selector + Info Explainer
         item(key = "connection_mode") {
             ConnectionModeSelector(
                 mode = preferences.connectionMode,
@@ -417,9 +356,9 @@ fun HomeScreen(
             )
         }
 
-        // G. VPN Engine Selector (Aether | Psiphon | Tor + secondary engines + inline quick controls)
-        item(key = "engine_selector") {
-            EngineSelectorPanel(
+        // 6. Active Engine Selection (genuinely integrated engines only)
+        item(key = "engine_selection") {
+            ActiveEngineSelectionPanel(
                 preferences = preferences,
                 connectedEngine = connected?.engine,
                 locked = isTunnelActive,
@@ -428,33 +367,23 @@ fun HomeScreen(
                 singBoxProfileCount = singBoxProfileCount,
                 rememberedWinnerLabel = rememberedWinnerLabel,
                 onSelectEngine = onSelectEngine,
-                onSelectAetherMode = onSelectAetherMode,
-                onSelectPsiphonRegion = onSelectPsiphonRegion,
-                onSelectTorCountry = onSelectTorCountry,
-                onOpenAether = onNavigateAether,
-                onOpenPsiphon = onNavigatePsiphon,
-                onOpenTor = onNavigateTor,
-                onOpenCloudflare = onNavigateCloudflare,
-                onConnectPersonalWorker = onConnectPersonalWorker,
-                onOpenCleanIp = onNavigateCleanIp,
-                onOpenProfiles = onNavigateProfiles,
-                onRediscover = onRediscover
+                onOpenEngineConfig = { engine ->
+                    when (engine) {
+                        VpnEngineType.AUTO_BEST -> onNavigateAether()
+                        VpnEngineType.SING_BOX -> onNavigateProfiles()
+                        VpnEngineType.AETHER_MASQUE -> onNavigateAether()
+                        VpnEngineType.WARP_WIREGUARD -> onNavigateWarp()
+                        VpnEngineType.PERSONAL_WORKER -> onNavigateCloudflare()
+                        VpnEngineType.PSIPHON -> onNavigatePsiphon()
+                        VpnEngineType.TOR -> onNavigateTor()
+                    }
+                }
             )
         }
 
-        // H. Selected Configuration Card with lock message while active
-        item(key = "selected_config") {
-            SelectedConfigCard(
-                preferences = preferences,
-                tunnelState = tunnelState,
-                activePersonalWorker = activePersonalWorker,
-                activeSingBoxProfile = activeSingBoxProfile
-            )
-        }
-
-        // I. Compact Connection Activity / Logs Panel
-        item(key = "activity_logs") {
-            ConnectionActivityCard(
+        // 7. Collapsed-by-Default Live Execution Logs Panel (Copy + Clear)
+        item(key = "live_logs") {
+            LiveExecutionLogsPanel(
                 logs = engineLogs,
                 onClearLogs = onClearLogs
             )

@@ -25,10 +25,14 @@ class DistributionChannelIsolationTest {
         if (channel == DistributionChannel.PLAY) {
             assertTrue("Play build must include PlayStoreUpdateController", playClassPresent)
             assertFalse("Play build must NEVER compile DirectGithubUpdateController", directClassPresent)
+            assertTrue(BuildConfig.ENABLE_PLAY_IN_APP_UPDATES)
+            assertFalse(BuildConfig.ENABLE_DIRECT_GITHUB_UPDATER)
             assertTrue(BuildConfig.PLAY_STORE_URL.startsWith("https://play.google.com/store/apps/details?id=com.cybermux.vpn"))
         } else {
             assertTrue("Direct build must include DirectGithubUpdateController", directClassPresent)
             assertFalse("Direct build must NEVER compile PlayStoreUpdateController", playClassPresent)
+            assertTrue(BuildConfig.ENABLE_DIRECT_GITHUB_UPDATER)
+            assertFalse(BuildConfig.ENABLE_PLAY_IN_APP_UPDATES)
         }
     }
 

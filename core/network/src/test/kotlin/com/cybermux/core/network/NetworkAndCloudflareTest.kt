@@ -59,29 +59,37 @@ class NetworkAndCloudflareTest {
         val server = MockWebServer()
         server.start()
         try {
-            // 1. trace succeeds
-            server.enqueue(MockResponse().setResponseCode(200).setBody("ip=198.51.100.77\ncolo=AMS\nwarp=on\nloc=NL\n"))
-            // 2. ipwho.is fails 500
-            server.enqueue(MockResponse().setResponseCode(500).setBody("error"))
-            // 3. ipinfo.io fails 503
-            server.enqueue(MockResponse().setResponseCode(503).setBody("error"))
-            // 4. ipapi.co fails 429
-            server.enqueue(MockResponse().setResponseCode(429).setBody("rate limited"))
-            // 5. ip.sb fails 500
-            server.enqueue(MockResponse().setResponseCode(500).setBody("error"))
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse =
+                    when (request.path) {
+                        "/v4" -> MockResponse().setResponseCode(200).setBody("ip=198.51.100.77\n")
+                        "/v6" -> MockResponse().setResponseCode(200).setBody("2001:db8::77\n")
+                        "/trace" -> MockResponse().setResponseCode(200).setBody("ip=198.51.100.77\ncolo=AMS\nwarp=on\nloc=NL\n")
+                        "/ipinfo" -> MockResponse().setResponseCode(503).setBody("error")
+                        "/ipapi" -> MockResponse().setResponseCode(429).setBody("rate limited")
+                        else -> MockResponse().setResponseCode(500).setBody("error")
+                    }
+            }
 
             val detector = PublicIpDetector(
                 baseClient = OkHttpClient(),
                 traceUrl = server.url("/trace").toString(),
                 traceFallbackUrl = server.url("/trace2").toString(),
+                ipv4TraceUrl = server.url("/v4").toString(),
+                ipv4FallbackUrl = server.url("/v4fb").toString(),
+                ipv6TraceUrl = server.url("/v6").toString(),
+                ipv6FallbackUrl = server.url("/v6fb").toString(),
                 ipWhoIsBaseUrl = server.url("/whois/").toString(),
                 ipInfoUrl = server.url("/ipinfo").toString(),
                 ipApiCoUrl = server.url("/ipapi").toString(),
                 ipSbUrl = server.url("/ipsb").toString()
             )
-            val result = detector.detectCurrentIp()
+            val result = detector.detectCurrentIp(previousIp = "203.0.113.1")
             assertTrue(result.isAvailable)
             assertEquals("198.51.100.77", result.ip)
+            assertEquals("198.51.100.77", result.ipv4)
+            assertEquals("2001:db8::77", result.ipv6)
+            assertEquals("203.0.113.1", result.previousIp)
             assertEquals("AMS", result.colo)
             assertEquals("NL", result.countryCode)
             assertEquals("Netherlands", result.countryName)
@@ -325,5 +333,55 @@ class NetworkAndCloudflareTest {
         assertEquals(com.cybermux.core.model.ProxyProtocol.HTTP, parsed[1].protocol)
         assertEquals("198.51.100.30", parsed[2].host)
         assertEquals(1081, parsed[2].port)
+    }
+
+    @Test
+    fun subscriptionFetcher_enforcesHttpsSsrfAndFetchesBody() = runTest {
+        val strict = SubscriptionFetcher(OkHttpClient())
+        assertTrue(strict.fetchSubscription("http://example.com/sub").isFailure)
+        assertTrue(strict.fetchSubscription("https://127.0.0.1/sub").isFailure)
+        assertTrue(strict.fetchSubscription("https://192.168.1.1/sub").isFailure)
+
+        val server = MockWebServer()
+        server.start()
+        try {
+            server.enqueue(MockResponse().setResponseCode(200).setBody("vless://1111@a.example:443#Sub1"))
+            val fetcher = SubscriptionFetcher(OkHttpClient(), allowLoopbackForTests = true)
+            val res = fetcher.fetchSubscription(server.url("/sub").toString())
+            assertTrue(res.isSuccess)
+            assertEquals("vless://1111@a.example:443#Sub1", res.getOrThrow())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun cloudflareApiClient_fetches24hUsageQuotaAndHandlesMissingAnalyticsScope() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val client = CloudflareApiClient(
+                httpClient = OkHttpClient(),
+                apiBaseUrl = server.url("/client/v4").toString().trimEnd('/')
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"data":{"viewer":{"accounts":[{"workersInvocationsAdaptive":[{"sum":{"requests":12500,"errors":4,"subrequests":3000}}]}]}}}"""
+                )
+            )
+            val ok = client.fetchWorkerUsage24h("cf_tok_1234567890", "acct123")
+            assertTrue(ok.permissionAvailable)
+            assertEquals(12500L, ok.requestsLast24h)
+            assertEquals(4L, ok.errorsLast24h)
+            assertEquals(3000L, ok.subrequestsLast24h)
+            assertEquals(100_000L, ok.freeDailyLimit)
+
+            server.enqueue(MockResponse().setResponseCode(403).setBody("""{"errors":[{"message":"unauthorized"}]}"""))
+            val denied = client.fetchWorkerUsage24h("cf_tok_1234567890", "acct123")
+            assertFalse(denied.permissionAvailable)
+            assertTrue(denied.note.contains("403"))
+        } finally {
+            server.shutdown()
+        }
     }
 }

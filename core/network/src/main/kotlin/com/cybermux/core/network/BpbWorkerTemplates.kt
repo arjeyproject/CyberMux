@@ -510,10 +510,10 @@ function buildSubscriptionLines(workerHost) {
   const host = workerHost || "";
   const tlsParams = "encryption=none&security=tls&sni=" + encodeURIComponent(host) +
     "&fp=chrome&alpn=http/1.1&type=ws&host=" + encodeURIComponent(host) +
-    "&path=" + encodeURIComponent(WS_PATH) + "#CyberMux-WS";
+    "&path=" + encodeURIComponent(WS_PATH) + "#MuxVpn-WS";
   const trojanParams = "security=tls&sni=" + encodeURIComponent(host) +
     "&fp=chrome&alpn=http/1.1&type=ws&host=" + encodeURIComponent(host) +
-    "&path=" + encodeURIComponent(TROJAN_WS_PATH) + "#CyberMux-WS-Tr";
+    "&path=" + encodeURIComponent(TROJAN_WS_PATH) + "#MuxVpn-WS-Tr";
   const lines = [];
   if (host) {
     lines.push("vless://" + USER_UUID + "@" + host + ":443?" + tlsParams);
@@ -521,9 +521,9 @@ function buildSubscriptionLines(workerHost) {
     for (const edge of CLEAN_EDGE_IPS) {
       const dial = edge.includes(":") ? "[" + edge + "]" : edge;
       lines.push("vless://" + USER_UUID + "@" + dial + ":443?" +
-        tlsParams.replace("#CyberMux-WS", "#CyberMux-WS-" + edge));
+        tlsParams.replace("#MuxVpn-WS", "#MuxVpn-WS-" + edge));
       lines.push("trojan://" + USER_UUID + "@" + dial + ":443?" +
-        trojanParams.replace("#CyberMux-WS-Tr", "#CyberMux-WS-Tr-" + edge));
+        trojanParams.replace("#MuxVpn-WS-Tr", "#MuxVpn-WS-Tr-" + edge));
     }
   }
   return lines;
@@ -550,7 +550,7 @@ function handleSubscription(request) {
     status: 200,
     headers: {
       "content-type": "text/plain; charset=utf-8",
-      "content-disposition": "attachment; filename=cybermux-sub.txt",
+      "content-disposition": "attachment; filename=muxvpn-sub.txt",
       "cache-control": "no-store",
       "profile-update-interval": "12"
     }
@@ -618,13 +618,13 @@ function handleLanding(request) {
   const country = cf.country || "unknown";
   const html = "<!doctype html><html><head><meta charset=\"utf-8\">" +
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">" +
-    "<title>CyberMux Personal Edge Worker</title>" +
+    "<title>MuxVpn Personal Edge Worker</title>" +
     "<style>body{font-family:system-ui,sans-serif;background:#0b0e13;color:#e8eaf0;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}" +
     ".card{background:#141922;border:1px solid #26303f;border-radius:16px;padding:28px;max-width:420px;width:92%}" +
     "h1{font-size:1.15rem;margin:0 0 6px}.muted{color:#8fa1b8;font-size:.85rem}" +
     ".row{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid #1d2632;font-size:.9rem}" +
     ".ok{color:#39d98a}.links a{color:#5ab8ff;text-decoration:none;font-size:.85rem}</style></head>" +
-    "<body><div class=\"card\"><h1>CyberMux Personal Edge Worker</h1>" +
+    "<body><div class=\"card\"><h1>MuxVpn Personal Edge Worker</h1>" +
     "<p class=\"muted\">BPB-architecture-inspired tunnel worker &middot; VLESS + Trojan over WebSocket</p>" +
     "<div class=\"row\"><span>Status</span><span class=\"ok\">healthy</span></div>" +
     "<div class=\"row\"><span>Edge colo</span><span>" + colo + "</span></div>" +

@@ -391,11 +391,279 @@ object AetherCommandBuilder {
 }
 
 /**
- * Compiles a user-owned Personal Cloudflare Worker (deployed via CyberMux VLESS-over-WS ES Module template)
+ * Native WireGuard & Cloudflare WARP configuration generator for official sing-box v1.14.11 (`with_wireguard`).
+ * Uses sing-box's modern `"endpoints": [{ "type": "wireguard" }]` schema so WireGuard runs natively via
+ * wireguard-go + gVisor with zero JVM GC pauses, supports BOTH VPN Mode and Proxy-only Mode,
+ * native 3-byte WARP `reserved` bytes, `preshared_key`, IPv4 `/32` + IPv6 `/128`, and DoH DNS leak protection.
+ */
+object WireGuardSingBoxBuilder {
+    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+
+    fun buildConfigJson(
+        privateKeyBase64: String,
+        peerPublicKeyBase64: String,
+        endpointHost: String,
+        endpointPort: Int,
+        clientIpv4: String = "172.16.0.2/32",
+        clientIpv6: String = "",
+        presharedKeyBase64: String? = null,
+        reservedBytes: List<Int> = emptyList(),
+        allowedIps: List<String> = listOf("0.0.0.0/0", "::/0"),
+        mtu: Int = 1280,
+        keepaliveSec: Int = 25,
+        socksPort: Int = 2084,
+        dnsPrimary: String = "1.1.1.1",
+        enableIpv6: Boolean = false
+    ): ConfigParseResult<String> {
+        if (!WireGuardConfigParser.isValidWgBase64Key(privateKeyBase64)) {
+            return ConfigParseResult.Error("Invalid WireGuard PrivateKey (expected 32-byte Base64).")
+        }
+        if (!WireGuardConfigParser.isValidWgBase64Key(peerPublicKeyBase64)) {
+            return ConfigParseResult.Error("Invalid WireGuard Peer PublicKey (expected 32-byte Base64).")
+        }
+        val cleanHost = endpointHost.trim().removePrefix("[").removeSuffix("]")
+        if (cleanHost.isBlank() || endpointPort !in 1..65535) {
+            return ConfigParseResult.Error("Invalid WireGuard endpoint '$endpointHost:$endpointPort'.")
+        }
+
+        val normalizedV4 = normalizeCidr(clientIpv4.ifBlank { "172.16.0.2" }, 32)
+        val normalizedV6 = clientIpv6.trim().takeIf { it.isNotBlank() && enableIpv6 }?.let { normalizeCidr(it, 128) }
+        val cleanDns = dnsPrimary.trim().ifBlank { "1.1.1.1" }
+        val directBootstrapIp = if (SingBoxConfigGenerator.isIpLiteral(cleanDns)) cleanDns else "1.1.1.1"
+        val dnsStrategy = if (enableIpv6) "prefer_ipv4" else "ipv4_only"
+        val normalizedAllowed = allowedIps.filter { it.isNotBlank() }.ifEmpty { listOf("0.0.0.0/0", "::/0") }
+
+        val doc = buildJsonObject {
+            put("log", buildJsonObject {
+                put("level", "warn")
+                put("timestamp", false)
+            })
+            put("dns", buildJsonObject {
+                put("servers", buildJsonArray {
+                    add(buildJsonObject {
+                        put("tag", "dns-remote")
+                        put("type", "https")
+                        put("server", cleanDns)
+                        put("detour", "wg-ep")
+                        if (!SingBoxConfigGenerator.isIpLiteral(cleanDns)) {
+                            put("domain_resolver", "dns-direct")
+                        }
+                    })
+                    add(buildJsonObject {
+                        put("tag", "dns-direct")
+                        put("type", "udp")
+                        put("server", directBootstrapIp)
+                    })
+                })
+                put("final", "dns-remote")
+                put("strategy", dnsStrategy)
+            })
+            put("inbounds", buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "socks")
+                    put("tag", "socks-in")
+                    put("listen", "127.0.0.1")
+                    put("listen_port", socksPort)
+                })
+            })
+            put("endpoints", buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "wireguard")
+                    put("tag", "wg-ep")
+                    put("system", false)
+                    put("mtu", mtu.coerceIn(1200, 1480))
+                    put("address", buildJsonArray {
+                        add(JsonPrimitive(normalizedV4))
+                        if (!normalizedV6.isNullOrBlank()) add(JsonPrimitive(normalizedV6))
+                    })
+                    put("private_key", privateKeyBase64.trim())
+                    if (!SingBoxConfigGenerator.isIpLiteral(cleanHost)) {
+                        put("domain_resolver", "dns-direct")
+                    }
+                    put("peers", buildJsonArray {
+                        add(buildJsonObject {
+                            put("address", cleanHost)
+                            put("port", endpointPort)
+                            put("public_key", peerPublicKeyBase64.trim())
+                            if (!presharedKeyBase64.isNullOrBlank() && WireGuardConfigParser.isValidWgBase64Key(presharedKeyBase64)) {
+                                put("pre_shared_key", presharedKeyBase64.trim())
+                            }
+                            put("allowed_ips", buildJsonArray {
+                                normalizedAllowed.forEach { add(JsonPrimitive(it)) }
+                            })
+                            if (keepaliveSec > 0) {
+                                put("persistent_keepalive_interval", keepaliveSec.coerceIn(5, 300))
+                            }
+                            if (reservedBytes.size == 3) {
+                                put("reserved", buildJsonArray {
+                                    reservedBytes.forEach { add(JsonPrimitive(it.coerceIn(0, 255))) }
+                                })
+                            }
+                        })
+                    })
+                })
+            })
+            put("outbounds", buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "direct")
+                    put("tag", "direct")
+                })
+            })
+            put("route", buildJsonObject {
+                put("rules", buildJsonArray {
+                    add(buildJsonObject { put("action", "sniff") })
+                    add(buildJsonObject {
+                        put("protocol", "dns")
+                        put("action", "hijack-dns")
+                    })
+                })
+                put("final", "wg-ep")
+                put("default_domain_resolver", "dns-direct")
+            })
+        }
+        return ConfigParseResult.Ok(json.encodeToString(JsonObject.serializer(), doc))
+    }
+
+    fun generateWarpQuickConf(
+        privateKeyBase64: String,
+        peerPublicKeyBase64: String,
+        clientIpv4: String,
+        clientIpv6: String,
+        endpointAddress: String,
+        dns: String = "1.1.1.1",
+        mtu: Int = 1280,
+        isWarpProAmnezia: Boolean = false,
+        amneziaJc: Int = 4,
+        amneziaJmin: Int = 20,
+        amneziaJmax: Int = 80
+    ): String {
+        val addrs = buildList {
+            add(normalizeCidr(clientIpv4.ifBlank { "172.16.0.2" }, 32))
+            if (clientIpv6.isNotBlank()) add(normalizeCidr(clientIpv6, 128))
+        }
+        val (host, port) = WireGuardConfigParser.splitHostPort(endpointAddress) ?: ("162.159.192.1" to 2408)
+        return WireGuardConfig(
+            privateKey = privateKeyBase64,
+            addresses = addrs,
+            dnsServers = listOf(dns.ifBlank { "1.1.1.1" }),
+            mtu = mtu.coerceIn(1200, 1480),
+            peerPublicKey = peerPublicKeyBase64,
+            endpointHost = host,
+            endpointPort = port,
+            allowedIps = listOf("0.0.0.0/0", "::/0"),
+            persistentKeepalive = 25,
+            amneziaJc = if (isWarpProAmnezia) amneziaJc.coerceIn(1, 12) else 0,
+            amneziaJmin = if (isWarpProAmnezia) amneziaJmin.coerceIn(8, 200) else 0,
+            amneziaJmax = if (isWarpProAmnezia) amneziaJmax.coerceIn(amneziaJmin.coerceAtLeast(8), 400) else 0
+        ).toWgQuickString()
+    }
+
+    private fun normalizeCidr(raw: String, defaultPrefix: Int): String {
+        val clean = raw.trim()
+        return if (clean.contains('/')) clean else "$clean/$defaultPrefix"
+    }
+}
+
+/**
+ * Compiles a validated inline OpenVPN (.ovpn) profile into a native sing-box v1.14.11 (`openvpn-client`)
+ * configuration verified against `sing-box check`.
+ */
+object OpenVpnSingBoxBuilder {
+    private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+
+    fun buildConfigJson(
+        config: OpenVpnConfig,
+        socksPort: Int = 2085,
+        dnsPrimary: String = "1.1.1.1",
+        enableIpv6: Boolean = false
+    ): ConfigParseResult<String> {
+        val cleanDns = dnsPrimary.trim().ifBlank { "1.1.1.1" }
+        val directBootstrapIp = if (SingBoxConfigGenerator.isIpLiteral(cleanDns)) cleanDns else "1.1.1.1"
+        val dnsStrategy = if (enableIpv6) "prefer_ipv4" else "ipv4_only"
+
+        val doc = buildJsonObject {
+            put("log", buildJsonObject {
+                put("level", "warn")
+                put("timestamp", false)
+            })
+            put("dns", buildJsonObject {
+                put("servers", buildJsonArray {
+                    add(buildJsonObject {
+                        put("tag", "dns-remote")
+                        put("type", "https")
+                        put("server", cleanDns)
+                        put("detour", "ovpn-ep")
+                        if (!SingBoxConfigGenerator.isIpLiteral(cleanDns)) {
+                            put("domain_resolver", "dns-direct")
+                        }
+                    })
+                    add(buildJsonObject {
+                        put("tag", "dns-direct")
+                        put("type", "udp")
+                        put("server", directBootstrapIp)
+                    })
+                })
+                put("final", "dns-remote")
+                put("strategy", dnsStrategy)
+            })
+            put("inbounds", buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "socks")
+                    put("tag", "socks-in")
+                    put("listen", "127.0.0.1")
+                    put("listen_port", socksPort)
+                })
+            })
+            put("endpoints", buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "openvpn-client")
+                    put("tag", "ovpn-ep")
+                    put("server", config.remoteHost)
+                    put("server_port", config.remotePort)
+                    put("transport", config.proto)
+                    if (!SingBoxConfigGenerator.isIpLiteral(config.remoteHost)) {
+                        put("domain_resolver", "dns-direct")
+                    }
+                    put("data_ciphers_fallback", config.cipher)
+                    put("auth", config.auth)
+                    put("ca", config.caPem)
+                    if (config.certPem.isNotBlank()) put("cert", config.certPem)
+                    if (config.keyPem.isNotBlank()) put("key", config.keyPem)
+                    if (config.tlsCryptPem.isNotBlank()) {
+                        put("tls_crypt", config.tlsCryptPem)
+                    } else if (config.tlsAuthPem.isNotBlank()) {
+                        put("tls_auth", config.tlsAuthPem)
+                        config.keyDirection?.let { put("key_direction", it) }
+                    }
+                    if (config.username.isNotBlank()) put("username", config.username)
+                    if (config.password.isNotBlank()) put("password", config.password)
+                })
+            })
+            put("outbounds", buildJsonArray {
+                add(buildJsonObject {
+                    put("type", "direct")
+                    put("tag", "direct")
+                })
+            })
+            put("route", buildJsonObject {
+                put("rules", buildJsonArray {
+                    add(buildJsonObject { put("action", "sniff") })
+                    add(buildJsonObject {
+                        put("protocol", "dns")
+                        put("action", "hijack-dns")
+                    })
+                })
+                put("final", "ovpn-ep")
+                put("default_domain_resolver", "dns-direct")
+            })
+        }
+        return ConfigParseResult.Ok(json.encodeToString(JsonObject.serializer(), doc))
+    }
+}
+
+/**
+ * Compiles a user-owned Personal Cloudflare Worker (VLESS-over-WS or BPB-Inspired VLESS/Trojan-over-WS)
  * into a schema-verified sing-box v1.14.11 JSON configuration with zero DNS leaks and strict TLS verification.
- *
- * Supports dialing an optional Clean Cloudflare Edge IP ([PersonalWorkerConfig.cleanEdgeIp]) while keeping
- * SNI (`tls.server_name`) and WebSocket `Host` header strictly bound to [PersonalWorkerConfig.workerHost].
  */
 object PersonalWorkerSingBoxBuilder {
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
@@ -408,7 +676,7 @@ object PersonalWorkerSingBoxBuilder {
         dnsPrimary: String = "1.1.1.1",
         enableIpv6: Boolean = false
     ): ConfigParseResult<String> {
-        val cleanHost = worker.workerHost.trim().removePrefix("https://").removePrefix("http://").substringBefore('/')
+        val cleanHost = worker.effectiveServerName.removePrefix("https://").removePrefix("http://").substringBefore('/')
         if (cleanHost.isBlank() || cleanHost.contains(' ')) {
             return ConfigParseResult.Error("Personal Worker hostname is missing or invalid.")
         }
@@ -417,7 +685,11 @@ object PersonalWorkerSingBoxBuilder {
             return ConfigParseResult.Error("Personal Worker UUID credential is missing or malformed.")
         }
         val dialServer = worker.cleanEdgeIp.trim().ifBlank { cleanHost }
-        val wsPath = worker.wsPath.trim().let { if (it.startsWith("/")) it else "/$it" }
+        val basePath = worker.wsPath.trim().let { if (it.startsWith("/")) it else "/$it" }.removeSuffix("/")
+        val useTrojan = worker.useTrojanClient &&
+            worker.enableTrojan &&
+            worker.templateKind == com.cybermux.core.model.WorkerTemplateKind.PERSONAL_BPB_FULL
+        val effectiveWsPath = if (useTrojan) "$basePath/trojan" else basePath.ifBlank { "/ws" }
         val cleanDns = dnsPrimary.trim().ifBlank { "1.1.1.1" }
         val directBootstrapIp = if (SingBoxConfigGenerator.isIpLiteral(cleanDns)) cleanDns else "1.1.1.1"
         val dnsStrategy = if (enableIpv6) "prefer_ipv4" else "ipv4_only"
@@ -457,12 +729,20 @@ object PersonalWorkerSingBoxBuilder {
             })
             put("outbounds", buildJsonArray {
                 add(buildJsonObject {
-                    put("type", "vless")
-                    put("tag", "proxy")
-                    put("server", dialServer)
-                    put("server_port", 443)
-                    put("uuid", cleanUuid)
-                    put("packet_encoding", "xudp")
+                    if (useTrojan) {
+                        put("type", "trojan")
+                        put("tag", "proxy")
+                        put("server", dialServer)
+                        put("server_port", 443)
+                        put("password", cleanUuid)
+                    } else {
+                        put("type", "vless")
+                        put("tag", "proxy")
+                        put("server", dialServer)
+                        put("server_port", 443)
+                        put("uuid", cleanUuid)
+                        put("packet_encoding", "xudp")
+                    }
                     put("tls", buildJsonObject {
                         put("enabled", true)
                         put("server_name", cleanHost)
@@ -478,7 +758,7 @@ object PersonalWorkerSingBoxBuilder {
                     })
                     put("transport", buildJsonObject {
                         put("type", "ws")
-                        put("path", wsPath)
+                        put("path", effectiveWsPath)
                         put("headers", buildJsonObject {
                             put("Host", cleanHost)
                         })
@@ -506,15 +786,37 @@ object PersonalWorkerSingBoxBuilder {
         return ConfigParseResult.Ok(json.encodeToString(JsonObject.serializer(), doc))
     }
 
-    /**
-     * Generates a standard importable VLESS-over-WS URI for a deployed Personal Worker (for user backup/copy only;
-     * never logged).
-     */
+    /** Generates a standard importable VLESS-over-WS URI for a deployed Personal Worker (never logged). */
     fun buildShareableVlessUri(worker: PersonalWorkerConfig, uuid: String): String {
-        val dialHost = worker.cleanEdgeIp.trim().ifBlank { worker.workerHost.trim() }
+        val sniHost = worker.effectiveServerName
+        val dialHost = worker.cleanEdgeIp.trim().ifBlank { sniHost }
         val encodedPath = java.net.URLEncoder.encode("${worker.wsPath.ifBlank { "/ws" }}?ed=2048", "UTF-8")
         val encodedName = java.net.URLEncoder.encode(worker.displayName.ifBlank { worker.scriptName }, "UTF-8")
-        return "vless://${uuid.trim()}@$dialHost:443?encryption=none&security=tls&sni=${worker.workerHost.trim()}&fp=chrome&alpn=http/1.1&type=ws&host=${worker.workerHost.trim()}&path=$encodedPath#$encodedName"
+        return "vless://${uuid.trim()}@$dialHost:443?encryption=none&security=tls&sni=$sniHost&fp=chrome&alpn=http/1.1&type=ws&host=$sniHost&path=$encodedPath#$encodedName"
+    }
+
+    /** Generates a standard importable Trojan-over-WS URI for a BPB-inspired Personal Worker (never logged). */
+    fun buildShareableTrojanUri(worker: PersonalWorkerConfig, uuid: String): String {
+        val sniHost = worker.effectiveServerName
+        val dialHost = worker.cleanEdgeIp.trim().ifBlank { sniHost }
+        val basePath = worker.wsPath.trim().let { if (it.startsWith("/")) it else "/$it" }.removeSuffix("/")
+        val encodedPath = java.net.URLEncoder.encode("$basePath/trojan?ed=2048", "UTF-8")
+        val encodedName = java.net.URLEncoder.encode("${worker.displayName.ifBlank { worker.scriptName }} Trojan", "UTF-8")
+        return "trojan://${uuid.trim()}@$dialHost:443?security=tls&sni=$sniHost&fp=chrome&alpn=http/1.1&type=ws&host=$sniHost&path=$encodedPath#$encodedName"
+    }
+
+    /** Exports non-secret PersonalWorkerConfig JSON for backup/restore (never contains API token or UUID). */
+    fun exportNonSecretConfigJson(worker: PersonalWorkerConfig): String =
+        json.encodeToString(PersonalWorkerConfig.serializer(), worker)
+
+    fun importNonSecretConfigJson(raw: String): ConfigParseResult<PersonalWorkerConfig> = runCatching {
+        val parsed = json.decodeFromString(PersonalWorkerConfig.serializer(), raw.trim())
+        if (parsed.workerHost.isBlank() || parsed.scriptName.isBlank()) {
+            return ConfigParseResult.Error("Imported Worker config is missing workerHost or scriptName.")
+        }
+        ConfigParseResult.Ok(parsed)
+    }.getOrElse {
+        ConfigParseResult.Error("Invalid Worker config JSON: ${it.message}")
     }
 }
 
@@ -530,10 +832,8 @@ object SingBoxConfigGenerator {
 
     /**
      * Generates a hardened, zero-DNS-leak sing-box v1.14.11 JSON configuration.
-     * - Remote DNS uses DNS-over-HTTPS with `"detour": "proxy"` so user DNS never leaks to the ISP.
-     * - Bootstrap `dns-direct` (UDP IP resolver) is set as `route.default_domain_resolver` so domain-based
-     *   proxy servers resolve cleanly without DNS loops.
-     * - Route rules enable `sniff` and `hijack-dns` for transparent DNS handling over SOCKS5 UDP.
+     * Supports VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, OpenVPN (.ovpn), WireGuard (.conf),
+     * SOCKS5, HTTP CONNECT, and raw sing-box JSON profiles.
      */
     fun buildConfigJson(
         profile: ProxyProfile,
@@ -541,11 +841,46 @@ object SingBoxConfigGenerator {
         dnsPrimary: String = "1.1.1.1",
         enableIpv6: Boolean = false
     ): ConfigParseResult<String> {
+        if (profile.protocol == ProxyProtocol.OPENVPN) {
+            return when (val ovpn = OpenVpnConfigParser.parse(profile.rawConfig)) {
+                is ConfigParseResult.Error -> ovpn
+                is ConfigParseResult.Ok -> OpenVpnSingBoxBuilder.buildConfigJson(
+                    config = ovpn.value,
+                    socksPort = socksPort,
+                    dnsPrimary = dnsPrimary,
+                    enableIpv6 = enableIpv6
+                )
+            }
+        }
+        if (profile.protocol == ProxyProtocol.WIREGUARD) {
+            return when (val wg = WireGuardConfigParser.parse(profile.rawConfig)) {
+                is ConfigParseResult.Error -> wg
+                is ConfigParseResult.Ok -> WireGuardSingBoxBuilder.buildConfigJson(
+                    privateKeyBase64 = wg.value.privateKey,
+                    peerPublicKeyBase64 = wg.value.peerPublicKey,
+                    endpointHost = wg.value.endpointHost,
+                    endpointPort = wg.value.endpointPort,
+                    clientIpv4 = wg.value.addresses.firstOrNull { !it.contains(':') } ?: "172.16.0.2/32",
+                    clientIpv6 = wg.value.addresses.firstOrNull { it.contains(':') }.orEmpty(),
+                    presharedKeyBase64 = wg.value.presharedKey,
+                    reservedBytes = wg.value.reservedBytes,
+                    allowedIps = wg.value.allowedIps,
+                    mtu = wg.value.mtu,
+                    keepaliveSec = wg.value.persistentKeepalive,
+                    socksPort = socksPort,
+                    dnsPrimary = wg.value.dnsServers.firstOrNull()?.takeIf { it.isNotBlank() } ?: dnsPrimary,
+                    enableIpv6 = enableIpv6
+                )
+            }
+        }
         if (profile.protocol == ProxyProtocol.SING_BOX_JSON) {
             val parsed = runCatching { json.parseToJsonElement(profile.rawConfig).jsonObject }.getOrNull()
                 ?: return ConfigParseResult.Error("Invalid sing-box JSON profile.")
             val outbounds = parsed["outbounds"] as? JsonArray
-                ?: return ConfigParseResult.Error("sing-box JSON missing outbounds.")
+            val endpoints = parsed["endpoints"] as? JsonArray
+            if (outbounds == null && endpoints == null) {
+                return ConfigParseResult.Error("sing-box JSON missing outbounds or endpoints.")
+            }
             val runtimeDoc = buildJsonObject {
                 parsed.forEach { (key, value) ->
                     if (key != "inbounds") put(key, value)
@@ -557,7 +892,8 @@ object SingBoxConfigGenerator {
                     })
                 }
                 put("inbounds", buildSocksInbound(socksPort))
-                put("outbounds", outbounds)
+                if (outbounds != null) put("outbounds", outbounds)
+                if (endpoints != null) put("endpoints", endpoints)
             }
             return ConfigParseResult.Ok(json.encodeToString(JsonObject.serializer(), runtimeDoc))
         }

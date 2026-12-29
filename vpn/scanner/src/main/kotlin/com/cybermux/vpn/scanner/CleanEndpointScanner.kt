@@ -85,6 +85,11 @@ object WarpEndpointPool {
         "188.114.97"
     )
 
+    val warpIpv6Prefixes: List<String> = listOf(
+        "2606:4700:d0::",
+        "2606:4700:d1::"
+    )
+
     val warpPorts: List<Int> = listOf(
         2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894,
         903, 908, 928, 934, 939, 942, 943, 945, 946, 955, 968, 987,
@@ -93,15 +98,22 @@ object WarpEndpointPool {
         7152, 7156, 7281, 7559, 8319, 8742, 8854, 8886
     )
 
+    fun isIpv6Address(ip: String): Boolean = ip.trim().contains(':')
+
+    fun formatHostPort(ip: String, port: Int): String =
+        if (isIpv6Address(ip) && !ip.startsWith("[")) "[$ip]:$port" else "$ip:$port"
+
     fun isKnownCloudflareWarpIp(ip: String): Boolean {
-        val clean = ip.trim()
-        return warpPrefixes.any { prefix -> clean.startsWith("$prefix.") }
+        val clean = ip.trim().lowercase().removeSurrounding("[", "]")
+        return warpPrefixes.any { prefix -> clean.startsWith("$prefix.") } ||
+            warpIpv6Prefixes.any { prefix -> clean.startsWith(prefix) }
     }
 
     fun isKnownCloudflareEdgeIp(ip: String): Boolean {
-        val clean = ip.trim()
+        val clean = ip.trim().lowercase().removeSurrounding("[", "]")
         return cloudflareEdgePrefixes.any { prefix -> clean.startsWith("$prefix.") } ||
             isKnownCloudflareWarpIp(clean) ||
+            clean.startsWith("2606:4700:") ||
             clean.startsWith("104.16.") || clean.startsWith("104.17.") || clean.startsWith("104.18.") ||
             clean.startsWith("172.64.") || clean.startsWith("172.67.") || clean.startsWith("162.159.")
     }
@@ -145,6 +157,46 @@ object WarpEndpointPool {
             val port = warpPorts[(round + rng.nextInt(warpPorts.size)) % warpPorts.size]
             val octet = if (round < orderedPrefixes.size * 2) 1 + rng.nextInt(32) else 1 + rng.nextInt(254)
             val candidate = EndpointCandidate("$prefix.$octet", port, "WARP-WG")
+            out.putIfAbsent(candidate.id, candidate)
+            round++
+        }
+        return out.values.toList()
+    }
+
+    /**
+     * Generates official Cloudflare WARP IPv6 endpoints (`2606:4700:d0::` / `2606:4700:d1::`).
+     * Only probed when real IPv6 routing is verified or explicitly requested by the user.
+     */
+    fun generateIpv6WarpCandidates(
+        count: Int,
+        seed: Long = System.currentTimeMillis()
+    ): List<EndpointCandidate> {
+        val target = count.coerceIn(1, 500)
+        val rng = Random(seed)
+        val out = LinkedHashMap<String, EndpointCandidate>(target)
+
+        val anchors = listOf(
+            EndpointCandidate("2606:4700:d0::a29f:c001", 2408, "WARP-WG-v6"),
+            EndpointCandidate("2606:4700:d0::a29f:c101", 2408, "WARP-WG-v6"),
+            EndpointCandidate("2606:4700:d0::a29f:c301", 500, "WARP-WG-v6"),
+            EndpointCandidate("2606:4700:d1::a29f:c001", 2408, "WARP-WG-v6"),
+            EndpointCandidate("2606:4700:d1::a29f:c101", 1701, "WARP-WG-v6"),
+            EndpointCandidate("2606:4700:d0::a29f:c002", 4500, "WARP-WG-v6"),
+            EndpointCandidate("2606:4700:d0::a29f:c003", 894, "WARP-WG-v6"),
+            EndpointCandidate("2606:4700:d1::a29f:c005", 854, "WARP-WG-v6")
+        )
+        for (a in anchors) {
+            if (out.size >= target) break
+            out.putIfAbsent(a.id, a)
+        }
+
+        var round = 0
+        while (out.size < target && round < 4000) {
+            val prefix = warpIpv6Prefixes[round % warpIpv6Prefixes.size]
+            val seg3 = (0xa29f).toString(16)
+            val seg4 = (0xc000 + rng.nextInt(0x03ff)).toString(16)
+            val port = warpPorts[(round + rng.nextInt(warpPorts.size)) % warpPorts.size]
+            val candidate = EndpointCandidate("${prefix}${seg3}:${seg4}", port, "WARP-WG-v6")
             out.putIfAbsent(candidate.id, candidate)
             round++
         }
@@ -197,20 +249,25 @@ object WarpEndpointPool {
         count: Int,
         seed: Long = System.currentTimeMillis(),
         customCandidates: List<EndpointCandidate> = emptyList(),
-        preferredPrefixes: List<String> = emptyList()
+        preferredPrefixes: List<String> = emptyList(),
+        includeIpv6InCombined: Boolean = false
     ): List<EndpointCandidate> = when (mode) {
         EndpointScanMode.WARP_UDP -> generateStratified(count, seed, customCandidates, preferredPrefixes)
+        EndpointScanMode.IPV6_WARP -> generateIpv6WarpCandidates(count, seed)
         EndpointScanMode.CLOUDFLARE_EDGE_TLS -> generateCloudflareEdgeCandidates(count, seed, preferredPrefixes)
         EndpointScanMode.COMBINED -> {
-            val edgeCount = (count * 0.45).roundToInt().coerceAtLeast(8)
-            val warpCount = (count - edgeCount).coerceAtLeast(8)
+            val v6Count = if (includeIpv6InCombined) (count * 0.20).roundToInt().coerceAtLeast(4) else 0
+            val edgeCount = (count * 0.40).roundToInt().coerceAtLeast(8)
+            val warpCount = (count - edgeCount - v6Count).coerceAtLeast(8)
             val warp = generateStratified(warpCount, seed, customCandidates, preferredPrefixes)
             val edge = generateCloudflareEdgeCandidates(edgeCount, seed + 17L, preferredPrefixes)
+            val v6 = if (v6Count > 0) generateIpv6WarpCandidates(v6Count, seed + 31L) else emptyList()
             val interleaved = mutableListOf<EndpointCandidate>()
-            val maxLen = maxOf(warp.size, edge.size)
+            val maxLen = maxOf(warp.size, edge.size, v6.size)
             for (i in 0 until maxLen) {
                 if (i < edge.size) interleaved += edge[i]
                 if (i < warp.size) interleaved += warp[i]
+                if (i < v6.size) interleaved += v6[i]
             }
             interleaved
         }
@@ -857,7 +914,7 @@ class CleanEndpointScanner(
                                     completed = done,
                                     total = candidates.size,
                                     verifiedFound = okCount,
-                                    currentCandidate = "${candidate.ip}:${candidate.port}",
+                                    currentCandidate = WarpEndpointPool.formatHostPort(candidate.ip, candidate.port),
                                     statusMessage = "Tested $done / ${candidates.size} ($okCount verified)"
                                 )
                             )
@@ -882,5 +939,26 @@ class CleanEndpointScanner(
             if (priv != null) return priv to WgCrypto.publicOf(priv)
         }
         return WgCrypto.generateKeyPair().let { it.privateKey to it.publicKey }
+    }
+
+    companion object {
+        /**
+         * Verifies genuine end-to-end IPv6 routing by attempting a short TCP handshake to
+         * Cloudflare's official IPv6 edge (`[2606:4700:4700::1111]:443`). Never assumes IPv6
+         * works merely because a local interface reports an IPv6 address.
+         */
+        suspend fun probeIpv6RoutingAvailable(
+            timeoutMs: Int = 1_500,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+        ): Boolean = withContext(ioDispatcher) {
+            runCatching {
+                val addr = InetAddress.getByName("2606:4700:4700::1111")
+                Socket().use { sock ->
+                    sock.soTimeout = timeoutMs
+                    sock.connect(InetSocketAddress(addr, 443), timeoutMs)
+                    true
+                }
+            }.getOrDefault(false)
+        }
     }
 }

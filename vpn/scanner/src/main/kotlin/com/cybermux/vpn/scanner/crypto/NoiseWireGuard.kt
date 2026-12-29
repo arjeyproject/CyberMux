@@ -305,7 +305,14 @@ object NoiseWireGuard {
         dataLength: Int = data.size,
         reserved: ByteArray? = null
     ): Pair<ByteArray, Session> {
-        val out = ByteArray(32 + dataLength)
+        // WireGuard spec §5.4.6: pad non-empty transport plaintext with trailing 0x00 bytes to a 16-byte multiple.
+        val paddedLen = if (dataLength == 0) 0 else ((dataLength + 15) and 15.inv())
+        val plaintext = if (paddedLen == dataLength) {
+            data
+        } else {
+            ByteArray(paddedLen).also { data.copyInto(it, 0, 0, dataLength) }
+        }
+        val out = ByteArray(32 + paddedLen)
         out[0] = TYPE_TRANSPORT.toByte()
         if (reserved != null && reserved.size == 3) {
             out[1] = reserved[0]
@@ -315,7 +322,7 @@ object NoiseWireGuard {
         WgCrypto.le32(receiverIndex).copyInto(out, 4)
         putLe64(out, 8, session.sendCounter)
         val nonce = ByteArray(12).also { putLe64(it, 4, session.sendCounter) }
-        WgCrypto.chacha20Poly1305Seal(session.sendKey, nonce, data, WgCrypto.EMPTY_AAD, dataLength).copyInto(out, 16)
+        WgCrypto.chacha20Poly1305Seal(session.sendKey, nonce, plaintext, WgCrypto.EMPTY_AAD, paddedLen).copyInto(out, 16)
         return out to session.copy(sendCounter = session.sendCounter + 1)
     }
 

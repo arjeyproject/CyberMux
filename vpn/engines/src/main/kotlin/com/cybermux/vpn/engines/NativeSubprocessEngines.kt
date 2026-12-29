@@ -350,6 +350,53 @@ class SingBoxEngineRunner(private val context: Context) {
         )
     }
 
+    suspend fun startWireGuard(
+        privateKeyBase64: String,
+        peerPublicKeyBase64: String,
+        endpointHost: String,
+        endpointPort: Int,
+        clientIpv4: String = "172.16.0.2/32",
+        clientIpv6: String = "",
+        presharedKeyBase64: String? = null,
+        reservedBytes: List<Int> = emptyList(),
+        allowedIps: List<String> = listOf("0.0.0.0/0", "::/0"),
+        mtu: Int = 1280,
+        keepaliveSec: Int = 25,
+        dnsPrimary: String = "1.1.1.1",
+        enableIpv6: Boolean = false,
+        startupTimeoutMs: Long = 12_000L,
+        onLog: (String) -> Unit
+    ): Result<Int> {
+        val socksPort = LoopbackPortAllocator.findFreePort(2084)
+        val built = com.cybermux.vpn.config.WireGuardSingBoxBuilder.buildConfigJson(
+            privateKeyBase64 = privateKeyBase64,
+            peerPublicKeyBase64 = peerPublicKeyBase64,
+            endpointHost = endpointHost,
+            endpointPort = endpointPort,
+            clientIpv4 = clientIpv4,
+            clientIpv6 = clientIpv6,
+            presharedKeyBase64 = presharedKeyBase64,
+            reservedBytes = reservedBytes,
+            allowedIps = allowedIps,
+            mtu = mtu,
+            keepaliveSec = keepaliveSec,
+            socksPort = socksPort,
+            dnsPrimary = dnsPrimary,
+            enableIpv6 = enableIpv6
+        )
+        val jsonText = when (built) {
+            is ConfigParseResult.Error -> return Result.failure(IllegalArgumentException(built.message))
+            is ConfigParseResult.Ok -> built.value
+        }
+        return startWithConfigJson(
+            jsonText = jsonText,
+            socksPort = socksPort,
+            startupTimeoutMs = startupTimeoutMs,
+            logTag = "WG-Native",
+            onLog = onLog
+        )
+    }
+
     private suspend fun startWithConfigJson(
         jsonText: String,
         socksPort: Int,
@@ -454,9 +501,20 @@ class SingBoxEngineRunner(private val context: Context) {
     }
 }
 
+data class ParsedTorUpstreamProxy(
+    val scheme: String,
+    val host: String,
+    val port: Int,
+    val username: String = "",
+    val password: String = ""
+) {
+    val safeLabel: String get() = "$scheme://$host:$port"
+}
+
 object TorOutputParser {
     private val bootstrapRegex = Regex("""Bootstrapped\s+(\d+)%\s+\(([^)]+)\):\s*(.+)""")
     private val isoCountryRegex = Regex("^[A-Z]{2}$")
+    private val safeHostRegex = Regex("^[A-Za-z0-9.:\\[\\]\\-]{1,128}$")
 
     data class BootstrapEvent(val percent: Int, val tag: String, val summary: String)
 
@@ -466,10 +524,31 @@ object TorOutputParser {
     }
 
     /**
+     * Validates an optional upstream proxy URL for Tor (`socks5://host:port` or `http://host:port` / `https://host:port`).
+     * Never allows newline injection into torrc.
+     */
+    fun parseUpstreamProxy(raw: String): ParsedTorUpstreamProxy? {
+        val clean = raw.trim()
+        if (clean.isEmpty() || clean.contains('\n') || clean.contains('\r')) return null
+        val normalized = if ("://" in clean) clean else "socks5://$clean"
+        val uri = runCatching { java.net.URI(normalized) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme !in setOf("socks5", "socks", "http", "https")) return null
+        val host = uri.host?.trim().orEmpty()
+        val port = uri.port
+        if (host.isBlank() || !safeHostRegex.matches(host) || port !in 1..65535) return null
+        val userInfo = uri.userInfo.orEmpty()
+        val user = userInfo.substringBefore(':', "").takeIf { userInfo.isNotBlank() }.orEmpty()
+        val pass = userInfo.substringAfter(':', "").takeIf { ':' in userInfo }.orEmpty()
+        if (user.contains('\n') || pass.contains('\n')) return null
+        val canonicalScheme = if (scheme == "socks") "socks5" else scheme
+        return ParsedTorUpstreamProxy(canonicalScheme, host, port, user, pass)
+    }
+
+    /**
      * Generates a hardened Tor `torrc` file bound strictly to loopback (127.0.0.1),
-     * with CookieAuthentication, ClientOnly 1, optional GeoIP database paths, and optional soft ExitNodes.
-     * Note: StrictNodes is always 0 so Tor falls back cleanly if a requested country has no available exits,
-     * and CyberMux always reports the ACTUAL verified exit IP & country rather than the requested one.
+     * with CookieAuthentication, ClientOnly 1, DNS-leak AutomapHostsOnResolve, optional GeoIP + soft ExitNodes,
+     * and optional validated upstream `Socks5Proxy` / `HTTPSProxy` (for reaching Tor guards — never changes exit country).
      */
     fun buildTorrc(
         dataDirPath: String,
@@ -479,16 +558,21 @@ object TorOutputParser {
         cookieFilePath: String,
         geoIpPath: String? = null,
         geoIp6Path: String? = null,
-        exitCountryCode: String = ""
+        exitCountryCode: String = "",
+        upstreamProxyUrl: String = ""
     ): String = buildString {
         appendLine("DataDirectory $dataDirPath")
         appendLine("SOCKSPort 127.0.0.1:$socksPort")
         appendLine("DNSPort 127.0.0.1:$dnsPort")
+        appendLine("AutomapHostsOnResolve 1")
+        appendLine("VirtualAddrNetworkIPv4 10.192.0.0/10")
         appendLine("ControlPort 127.0.0.1:$controlPort")
         appendLine("CookieAuthentication 1")
         appendLine("CookieAuthFile $cookieFilePath")
         appendLine("AvoidDiskWrites 1")
         appendLine("ClientOnly 1")
+        appendLine("NewCircuitPeriod 30")
+        appendLine("MaxCircuitDirtiness 600")
         if (!geoIpPath.isNullOrBlank()) {
             appendLine("GeoIPFile $geoIpPath")
         }
@@ -499,6 +583,19 @@ object TorOutputParser {
         if (cleanCountry.isNotBlank() && !geoIpPath.isNullOrBlank()) {
             appendLine("ExitNodes {$cleanCountry}")
             appendLine("StrictNodes 0")
+        }
+        parseUpstreamProxy(upstreamProxyUrl)?.let { proxy ->
+            val hostPort = if (proxy.host.contains(':')) "[${proxy.host}]:${proxy.port}" else "${proxy.host}:${proxy.port}"
+            if (proxy.scheme == "socks5") {
+                appendLine("Socks5Proxy $hostPort")
+                if (proxy.username.isNotBlank()) appendLine("Socks5ProxyUsername ${proxy.username}")
+                if (proxy.password.isNotBlank()) appendLine("Socks5ProxyPassword ${proxy.password}")
+            } else {
+                appendLine("HTTPSProxy $hostPort")
+                if (proxy.username.isNotBlank()) {
+                    appendLine("HTTPSProxyAuthenticator ${proxy.username}:${proxy.password}")
+                }
+            }
         }
         appendLine("Log notice stdout")
     }
@@ -528,10 +625,10 @@ object TorOutputParser {
 
 /**
  * Official Guardian Project tor-android (0.4.9.5) engine runner.
- * - Extracts bundled `res/raw/geoip` or `assets/tor/geoip.gz` (pinned Tor 0.4.9.5 GeoIP) to enable genuine soft `ExitNodes {CC}`.
+ * - Extracts bundled `res/raw/geoip` or `assets/tor/geoip` (pinned Tor 0.4.9.5 GeoIP) for soft `ExitNodes {CC}`.
+ * - Supports optional upstream `Socks5Proxy` / `HTTPSProxy` with automatic direct fallback if the upstream proxy fails.
  * - Verifies actual RFC 1928 SOCKS5 reachability after bootstrap completes.
  * - Queries real circuits via CookieAuthentication control port and supports `SIGNAL NEWNYM`.
- * - Binds strictly to 127.0.0.1 and never exposes an open relay.
  */
 class TorEngineRunner(private val context: Context) {
     private val _status = MutableStateFlow(TorStatus())
@@ -546,6 +643,21 @@ class TorEngineRunner(private val context: Context) {
     fun binaryFile(): File = File(context.applicationInfo.nativeLibraryDir, "libtor.so")
 
     fun isAvailable(): Boolean = binaryFile().let { it.exists() && it.canExecute() }
+
+    /** Verifies real TCP reachability of a candidate Tor upstream proxy without leaking credentials. */
+    suspend fun testUpstreamProxy(rawProxyUrl: String, timeoutMs: Int = 4_000): Result<Int> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val parsed = TorOutputParser.parseUpstreamProxy(rawProxyUrl)
+                ?: return@withContext Result.failure(IllegalArgumentException("Invalid proxy URL. Use socks5://host:port or http://host:port."))
+            val started = System.nanoTime()
+            runCatching {
+                Socket().use { sock ->
+                    sock.soTimeout = timeoutMs
+                    sock.connect(InetSocketAddress(parsed.host, parsed.port), timeoutMs)
+                }
+                ((System.nanoTime() - started) / 1_000_000L).toInt().coerceAtLeast(1)
+            }
+        }
 
     private fun ensureGeoIpFiles(torDir: File): Pair<File?, File?> {
         val geoipTarget = File(torDir, "geoip")
@@ -592,8 +704,37 @@ class TorEngineRunner(private val context: Context) {
         autoRetry: Boolean = true,
         bootstrapTimeoutSec: Int = 55,
         exitCountryCode: String = "",
+        upstreamProxyUrl: String = "",
         onLog: (String) -> Unit
     ): Result<Int> {
+        val parsedProxy = TorOutputParser.parseUpstreamProxy(upstreamProxyUrl)
+        // If user configured an upstream proxy, try it first; if it fails, automatically fall back to direct Tor!
+        if (parsedProxy != null) {
+            onLog("[Tor] Attempting bootstrap via upstream proxy ${parsedProxy.safeLabel}…")
+            val viaProxy = startSingleAttempt(
+                vpnMode = vpnMode,
+                attempt = 1,
+                bootstrapTimeoutSec = bootstrapTimeoutSec.coerceAtMost(45),
+                exitCountryCode = exitCountryCode,
+                upstreamProxyUrl = upstreamProxyUrl,
+                fallbackNotice = "",
+                onLog = onLog
+            )
+            if (viaProxy.isSuccess) return viaProxy
+            val notice = "Upstream proxy ${parsedProxy.safeLabel} failed (${viaProxy.exceptionOrNull()?.message?.take(60) ?: "timeout"}) — fell back to direct Tor."
+            onLog("[Tor] $notice")
+            val directFallback = startSingleAttempt(
+                vpnMode = vpnMode,
+                attempt = 2,
+                bootstrapTimeoutSec = bootstrapTimeoutSec,
+                exitCountryCode = exitCountryCode,
+                upstreamProxyUrl = "",
+                fallbackNotice = notice,
+                onLog = onLog
+            )
+            return directFallback
+        }
+
         val maxAttempts = if (autoRetry) 2 else 1
         var lastErr: Throwable = IllegalStateException("Tor bootstrap failed.")
 
@@ -606,7 +747,7 @@ class TorEngineRunner(private val context: Context) {
                 )
                 delay(2_500L)
             }
-            val res = startSingleAttempt(vpnMode, attempt, bootstrapTimeoutSec, exitCountryCode, onLog)
+            val res = startSingleAttempt(vpnMode, attempt, bootstrapTimeoutSec, exitCountryCode, "", "", onLog)
             if (res.isSuccess) return res
             lastErr = res.exceptionOrNull() ?: lastErr
         }
@@ -618,6 +759,8 @@ class TorEngineRunner(private val context: Context) {
         attempt: Int,
         bootstrapTimeoutSec: Int,
         exitCountryCode: String,
+        upstreamProxyUrl: String,
+        fallbackNotice: String,
         onLog: (String) -> Unit
     ): Result<Int> {
         stop()
@@ -638,6 +781,7 @@ class TorEngineRunner(private val context: Context) {
         val (geoip, geoip6) = ensureGeoIpFiles(torDir)
         val geoIpLoaded = geoip != null
         val requestedExit = TorOutputParser.sanitizeExitCountry(exitCountryCode)
+        val parsedProxy = TorOutputParser.parseUpstreamProxy(upstreamProxyUrl)
 
         val cookie = File(torDir, "control_auth_cookie")
         cookieFile = cookie
@@ -651,9 +795,12 @@ class TorEngineRunner(private val context: Context) {
                     cookieFilePath = cookie.absolutePath,
                     geoIpPath = geoip?.absolutePath,
                     geoIp6Path = geoip6?.absolutePath,
-                    exitCountryCode = requestedExit
+                    exitCountryCode = requestedExit,
+                    upstreamProxyUrl = upstreamProxyUrl
                 )
             )
+            setReadable(false, false)
+            setReadable(true, true)
         }
 
         _status.value = TorStatus(
@@ -661,16 +808,19 @@ class TorEngineRunner(private val context: Context) {
             isVpnMode = vpnMode,
             bootstrapPercent = 0,
             bootstrapTag = "starting",
-            bootstrapSummary = if (requestedExit.isNotBlank() && geoIpLoaded) {
-                "Launching Tor daemon (preferred exit: $requestedExit)…"
-            } else {
-                "Launching Tor daemon…"
+            bootstrapSummary = when {
+                parsedProxy != null -> "Launching Tor via ${parsedProxy.safeLabel}…"
+                requestedExit.isNotBlank() && geoIpLoaded -> "Launching Tor daemon (requested exit: $requestedExit)…"
+                else -> "Launching Tor daemon…"
             },
             socksPort = socksPort,
             dnsPort = dnsPort,
             socksReachable = false,
             geoIpLoaded = geoIpLoaded,
             requestedExitCountry = requestedExit,
+            upstreamProxyUrl = parsedProxy?.safeLabel.orEmpty(),
+            usedUpstreamProxy = parsedProxy != null,
+            upstreamFallbackNotice = fallbackNotice,
             retryAttempt = attempt
         )
 

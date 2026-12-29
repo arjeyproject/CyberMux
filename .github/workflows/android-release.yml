@@ -90,11 +90,11 @@ jobs:
           fi
 
   release:
-    name: Build, verify & publish signed CyberMux release
+    name: Build, verify & publish signed MuxVpn release
     needs: gate
     if: needs.gate.outputs.mode != 'skip'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -180,7 +180,7 @@ jobs:
           CYBERMUX_KEY_PASSWORD: ${{ secrets.CYBERMUX_KEY_PASSWORD }}
         run: ./gradlew assembleRelease -PcybermuxChannel=direct --stacktrace
 
-      - name: Verify signing (V1/V2/V3), zipalign & ABI completeness; collect artifacts
+      - name: Verify signing (V1/V2/V3), zipalign, MuxVpn label & ABI completeness; collect Direct APKs
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -198,16 +198,20 @@ jobs:
             fi
             echo "=== Verifying $base ==="
             BADGING="$("$AAPT2" dump badging "$apk")"
-            echo "$BADGING" | grep -E "^package:|^targetSdkVersion:|^native-code:|^locales:" || true
+            echo "$BADGING" | grep -E "^package:|^application-label:|^targetSdkVersion:|^native-code:|^locales:" || true
             if ! echo "$BADGING" | grep -q "package: name='com.cybermux.vpn.direct'"; then
               echo "::error::Expected Direct package ID 'com.cybermux.vpn.direct' in $base!"
+              exit 1
+            fi
+            if ! echo "$BADGING" | grep -q "application-label:'MuxVpn'"; then
+              echo "::error::Expected application-label:'MuxVpn' in $base!"
               exit 1
             fi
             "$ZIPALIGN" -c 4 "$apk"
             "$APKSIGNER" verify --verbose "$apk" | tail -n 6
             for abi in arm64-v8a armeabi-v7a x86_64 universal; do
               if [[ "$base" == *"$abi"* ]]; then
-                cp "$apk" "release-dist/CyberMux-${VER}-direct-${abi}-release.apk"
+                cp "$apk" "release-dist/MuxVpn-${VER}-direct-${abi}-release.apk"
                 SEEN["$abi"]=1
               fi
             done
@@ -225,6 +229,32 @@ jobs:
           fi
           (cd release-dist && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
+      - name: Build Google Play Release AAB (com.cybermux.vpn — workflow artifact only)
+        env:
+          CYBERMUX_DISTRIBUTION_CHANNEL: play
+          CYBERMUX_VERSION_NAME: ${{ needs.gate.outputs.version }}
+          CYBERMUX_VERSION_CODE: ${{ needs.gate.outputs.vcode }}
+          CYBERMUX_KEYSTORE_PATH: ${{ format('{0}/cybermux-release.jks', runner.temp) }}
+          CYBERMUX_KEYSTORE_PASSWORD: ${{ secrets.CYBERMUX_KEYSTORE_PASSWORD }}
+          CYBERMUX_KEY_ALIAS: ${{ secrets.CYBERMUX_KEY_ALIAS }}
+          CYBERMUX_KEY_PASSWORD: ${{ secrets.CYBERMUX_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew bundleRelease -PcybermuxChannel=play --stacktrace
+          VER="${{ needs.gate.outputs.version }}"
+          mkdir -p play-dist
+          cp app/build/outputs/bundle/release/app-release.aab "play-dist/MuxVpn-${VER}-play-release.aab"
+          (cd play-dist && sha256sum *.aab > SHA256SUMS-PLAY-AAB.txt && cat SHA256SUMS-PLAY-AAB.txt)
+
+      - name: Upload Google Play AAB workflow artifact (kept separate from Direct GitHub Release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: muxvpn-play-aab-${{ needs.gate.outputs.tag }}
+          path: |
+            play-dist/*.aab
+            play-dist/SHA256SUMS-PLAY-AAB.txt
+          retention-days: 30
+
       - name: Replace stale/mislabeled release & tag (repair mode only, after verified build)
         if: needs.gate.outputs.mode == 'repair'
         env:
@@ -232,36 +262,11 @@ jobs:
           TAG: ${{ needs.gate.outputs.tag }}
         run: |
           set -euo pipefail
-          # The existing release for $TAG was NOT published by this pipeline for this
-          # version (e.g. v2.2.0 accidentally built from the previous version's commit
-          # 94ee11d). A fully verified rebuild has already passed above - replace it.
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Deleting stale release $TAG (it will be re-published from the correct commit)..."
             gh release delete "$TAG" -R "$GITHUB_REPOSITORY" --yes
           fi
           git push origin --delete "refs/tags/$TAG"
-          # One-time cleanup: a build of the CORRECT v2.2.0 code was transiently
-          # published with the wrong label "v2.4.0" (versionCode 20400) on 2026-12-27.
-          # Keeping it would permanently block the future v2.3.0 upgrade path
-          # (20400 > 20300). Only delete while the tag still points at the known
-          # mislabeled commit 81f70570 - any genuine future v2.4.0 stays untouched.
-          MISLABELED_TAG="v2.4.0"
-          MISLABELED_SHA="81f70570f0d749d6015066a6ce99f515162a303f"
-          if [ "$TAG" != "$MISLABELED_TAG" ]; then
-            if git ls-remote --exit-code --tags origin "refs/tags/$MISLABELED_TAG" >/dev/null 2>&1; then
-              git fetch --no-tags --depth=1 origin "refs/tags/$MISLABELED_TAG:refs/tags/$MISLABELED_TAG"
-              TAGGED_SHA="$(git rev-parse "$MISLABELED_TAG^{commit}")"
-              if [ "$TAGGED_SHA" = "$MISLABELED_SHA" ]; then
-                if gh release view "$MISLABELED_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-                  echo "Deleting mislabeled transient release $MISLABELED_TAG (its code is re-published here as $TAG)..."
-                  gh release delete "$MISLABELED_TAG" -R "$GITHUB_REPOSITORY" --yes
-                fi
-                git push origin --delete "refs/tags/$MISLABELED_TAG"
-              else
-                echo "::notice::$MISLABELED_TAG no longer points at the known mislabeled commit - leaving it untouched."
-              fi
-            fi
-          fi
 
       - name: Clean up temporary keystore
         if: always()
@@ -275,11 +280,11 @@ jobs:
             cp "docs/RELEASE_NOTES_${TAG}.md" release-dist/RELEASE_NOTES.md
           else
             cat > release-dist/RELEASE_NOTES.md <<EOF
-          ## CyberMux $TAG (Direct APK Edition)
+          ## MuxVpn $TAG (Direct APK Edition)
 
           - **Distribution channel:** Direct APK (\`com.cybermux.vpn.direct\`) — independent from the Google Play edition (\`com.cybermux.vpn\`).
-          - **Signing status:** Signed with the official CyberMux Direct release key and verified via \`apksigner\` & \`zipalign\`.
-          - **Recommended APK:** \`CyberMux-${VER}-direct-arm64-v8a-release.apk\` (Android 10+ / API 29+).
+          - **Signing status:** Signed with the official MuxVpn Direct release key and verified via \`apksigner\` & \`zipalign\`.
+          - **Recommended APK:** \`MuxVpn-${VER}-direct-arm64-v8a-release.apk\` (Android 10+ / API 29+).
           - **Verification:** Verify SHA-256 digests against \`SHA256SUMS.txt\`.
           - **Channel note:** Google Play and Direct editions use separate package IDs and do not share private data. Back up profiles before switching channels.
           - **Changelog:** See \`CHANGELOG.md\` and \`docs/DUAL_DISTRIBUTION_AND_SIGNING.md\`.
@@ -291,7 +296,7 @@ jobs:
         with:
           tag_name: ${{ needs.gate.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: "CyberMux ${{ needs.gate.outputs.tag }}"
+          name: "MuxVpn ${{ needs.gate.outputs.tag }}"
           draft: false
           prerelease: false
           body_path: release-dist/RELEASE_NOTES.md

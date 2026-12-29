@@ -67,7 +67,7 @@ class WarpDiagnosticsRunner(
             handshakeDetail = "skipped while tunnel active (probe would route through the tunnel); verified via edge trace instead"
         } else if (privateKey == null) {
             handshakeDetail = "No local WARP identity to probe with"
-            notes += "Run a connection once (or reset identity) so CyberMux can enroll a WARP identity."
+            notes += "Run a connection once (or reset identity) so MuxVpn can enroll a WARP identity."
         } else {
             val (host, port) = pair ?: ("engage.cloudflareclient.com" to 2408)
             val resolved = runCatching { java.net.InetAddress.getByName(host) }.getOrNull()

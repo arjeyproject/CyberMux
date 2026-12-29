@@ -1,16 +1,16 @@
-# CyberMux Dual Distribution, Signing, Migration & Security Audit
+# MuxVpn Dual Distribution, Signing, Migration & Security Audit
 
-This document describes CyberMux's production **Dual Distribution and Independent Update Architecture**, covering:
-1. **Google Play Edition** (`com.cybermux.vpn`, channel `PLAY`)
-2. **Direct APK Edition** (`com.cybermux.vpn.direct`, channel `DIRECT`)
+This document describes **MuxVpn**'s (formerly CyberMux) production **Dual Distribution and Independent Update Architecture**, covering:
+1. **Google Play Edition** (`com.cybermux.vpn`, channel `PLAY`, display label `MuxVpn`)
+2. **Direct APK Edition** (`com.cybermux.vpn.direct`, channel `DIRECT`, display label `MuxVpn`)
 
 ---
 
 ## 1. Channel Architecture & Compile-Time Isolation
 
-CyberMux enforces strict **compile-time** channel isolation via `-PcybermuxChannel=play|direct` (or environment variable `CYBERMUX_DISTRIBUTION_CHANNEL=play|direct`, defaulting to `play`) in `app/build.gradle.kts`.
+MuxVpn enforces strict **compile-time** channel isolation via `-PcybermuxChannel=play|direct` (or environment variable `CYBERMUX_DISTRIBUTION_CHANNEL=play|direct`, defaulting to `play`) in `app/build.gradle.kts`.
 
-> **Build-system design note:** Instead of a Gradle `productFlavors` block (which changes standard APK/AAB output paths and breaks containerized build tooling), CyberMux uses compile-time build parameterization that achieves identical binary-level isolation while preserving standard Gradle output locations (`app/build/outputs/apk/release/` and `app/build/outputs/bundle/release/`).
+> **Build-system design note:** Instead of a Gradle `productFlavors` block (which changes standard APK/AAB output paths and breaks containerized build tooling), MuxVpn uses compile-time build parameterization that achieves identical binary-level isolation while preserving standard Gradle output locations (`app/build/outputs/apk/release/` and `app/build/outputs/bundle/release/`).
 
 | Property | Google Play Edition (`play`) | Direct APK Edition (`direct`) |
 | --- | --- | --- |
@@ -18,6 +18,8 @@ CyberMux enforces strict **compile-time** channel isolation via `-PcybermuxChann
 | `applicationId` (debug) | `com.cybermux.vpn.debug` | `com.cybermux.vpn.direct.debug` |
 | `namespace` | `com.cybermux.app` | `com.cybermux.app` |
 | `BuildConfig.DISTRIBUTION_CHANNEL` | `"PLAY"` | `"DIRECT"` |
+| `BuildConfig.ENABLE_PLAY_IN_APP_UPDATES` | `true` | `false` |
+| `BuildConfig.ENABLE_DIRECT_GITHUB_UPDATER` | `false` | `true` |
 | Compiled updater source set | `app/src/play/kotlin` **only** | `app/src/direct/kotlin` **only** |
 | Play Core `app-update` / `app-update-ktx` | Included (`2.1.0`) | **Excluded** |
 | GitHub Releases APK downloader/verifier | **Never compiled into app** | Included (`DirectGithubUpdateController`) |
@@ -59,8 +61,8 @@ Always run `./scripts/fetch-native-engines.sh` once to populate SHA-256-verified
 ### A. Google Play Release App Bundle (`.aab`) — for Google Play Console
 ```bash
 export CYBERMUX_DISTRIBUTION_CHANNEL=play
-export CYBERMUX_VERSION_NAME=2.4.0
-export CYBERMUX_VERSION_CODE=20400
+export CYBERMUX_VERSION_NAME=2.5.0
+export CYBERMUX_VERSION_CODE=20500
 export CYBERMUX_KEYSTORE_PATH=/path/to/play-upload-key.jks
 export CYBERMUX_KEYSTORE_PASSWORD='...'
 export CYBERMUX_KEY_ALIAS='cybermux-play-upload'

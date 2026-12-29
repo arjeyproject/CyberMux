@@ -14,6 +14,7 @@ import com.cybermux.core.network.NetworkDiagnosticsRunner
 import com.cybermux.core.network.NetworkTransportInspector
 import com.cybermux.core.network.PublicIpDetector
 import com.cybermux.core.network.PublicProxyValidator
+import com.cybermux.core.network.SubscriptionFetcher
 import com.cybermux.core.network.TelegramProxyProber
 import com.cybermux.core.security.KeystoreSecureVault
 import com.cybermux.core.security.SecureVault
@@ -31,6 +32,7 @@ class CyberMuxContainer(app: Application) {
     val vault: SecureVault = KeystoreSecureVault(app)
     val httpClient: OkHttpClient = CyberHttpFactory.createBaseClient()
     val ipDetector: PublicIpDetector = PublicIpDetector(httpClient)
+    val subscriptionFetcher: SubscriptionFetcher = SubscriptionFetcher(httpClient)
     val publicProxyValidator: PublicProxyValidator = PublicProxyValidator(httpClient)
     val telegramProxyProber: TelegramProxyProber = TelegramProxyProber()
     val pingTester: EndpointPingTester = EndpointPingTester(httpClient)

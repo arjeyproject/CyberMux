@@ -23,12 +23,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,7 +40,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,10 +56,13 @@ import com.cybermux.core.model.ProxyProfile
 import com.cybermux.core.model.ProxyProtocol
 import com.cybermux.core.model.WarpDiagnosticStatus
 import com.cybermux.core.model.WarpDiagnosticsReport
+import com.cybermux.core.model.WarpTransportMode
+import kotlin.math.roundToInt
 
 /**
- * Dedicated Settings > VPN Engines > WARP & WireGuard page.
- * Controls MTU, selected clean WARP endpoint, cached WARP identity reset, and custom WireGuard .conf profiles.
+ * Dedicated Settings > VPN Engines > WARP & WireGuard screen.
+ * Clearly separates Cloudflare WARP (auto-enrolled + activated + Native WG / WARP Pro AmneziaWG / Direct TUN + .conf export)
+ * from Custom WireGuard (`.conf`) profiles.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -75,10 +82,18 @@ fun WarpWireGuardScreen(
     onTestProfile: (ProxyProfile) -> Unit,
     onDeleteProfile: (String) -> Unit,
     onBack: () -> Unit,
+    warpTransportMode: WarpTransportMode = WarpTransportMode.NATIVE_SINGBOX,
+    amneziaJc: Int = 4,
+    amneziaJmin: Int = 20,
+    amneziaJmax: Int = 80,
+    onSelectWarpTransportMode: (WarpTransportMode) -> Unit = {},
+    onUpdateAmneziaParams: (jc: Int, jmin: Int, jmax: Int) -> Unit = { _, _, _ -> },
+    onExportWarpConf: ((String) -> Unit) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
     val cyber = LocalCyberColors.current
+    val clipboard = LocalClipboardManager.current
 
     var showAddDialog by remember { mutableStateOf(false) }
 
@@ -87,7 +102,7 @@ fun WarpWireGuardScreen(
         var confInput by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
-            title = { Text("Import WireGuard .conf") },
+            title = { Text("Import WireGuard / AmneziaWG .conf") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -154,9 +169,51 @@ fun WarpWireGuardScreen(
             }
         }
 
-        // WARP Endpoint & MTU Card
+        // Section 1: Cloudflare WARP Transport, AmneziaWG WARP Pro, MTU & Export
         item(key = "warp_settings") {
             GlassCard {
+                Text(strings.warpTransportModeTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    WarpTransportMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = warpTransportMode == mode,
+                            onClick = { onSelectWarpTransportMode(mode) },
+                            label = { Text(mode.displayName) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = warpTransportMode.description,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (warpTransportMode == WarpTransportMode.WARP_PRO_AMNEZIA) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = cyber.cardBorder)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(strings.warpAmneziaTitle, style = MaterialTheme.typography.labelLarge, color = cyber.accentPrimary)
+                    Text(
+                        text = AppLocaleManager.ltrIsolate("Jc = $amneziaJc packets • Jmin = ${amneziaJmin}B • Jmax = ${amneziaJmax}B"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = amneziaJc.toFloat(),
+                        onValueChange = { v -> onUpdateAmneziaParams(v.roundToInt(), amneziaJmin, amneziaJmax) },
+                        valueRange = 1f..10f,
+                        steps = 8
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = cyber.cardBorder)
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(strings.warpMtuLabel, style = MaterialTheme.typography.titleSmall)
                 Spacer(modifier = Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -193,10 +250,24 @@ fun WarpWireGuardScreen(
                         Text(strings.warpResetKeysBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        onExportWarpConf { confText ->
+                            clipboard.setText(AnnotatedString(confText))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(CyberIcons.Copy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(strings.warpExportConfBtn)
+                }
             }
         }
 
-        // WARP & WireGuard Live Diagnostics Card
+        // Section 2: WARP & WireGuard Live Diagnostics Card
         item(key = "warp_diagnostics") {
             val statusColor = when (diagnosticsReport?.overallStatus) {
                 WarpDiagnosticStatus.HEALTHY -> cyber.connected
@@ -221,7 +292,7 @@ fun WarpWireGuardScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Verifies cached WARP identity, real Noise_IKpsk2 handshake response, Cloudflare edge trace (warp=), and DoH reachability.",
+                    text = "Verifies activated WARP identity, real Noise_IKpsk2 handshake response, Cloudflare edge trace (warp=), and DoH reachability.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -265,14 +336,14 @@ fun WarpWireGuardScreen(
             }
         }
 
-        // Custom WireGuard .conf Profiles
+        // Section 3: Custom WireGuard / AmneziaWG .conf Profiles (clearly separated from Cloudflare WARP)
         item(key = "wg_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("WireGuard (.conf)", style = MaterialTheme.typography.titleMedium)
+                Text(strings.warpCustomSectionTitle, style = MaterialTheme.typography.titleMedium)
                 OutlinedButton(onClick = { showAddDialog = true }, shape = RoundedCornerShape(10.dp)) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -286,7 +357,7 @@ fun WarpWireGuardScreen(
             item(key = "wg_empty") {
                 GlassCard {
                     Text(
-                        text = "No custom WireGuard .conf profiles saved. Standard Cloudflare WARP works automatically without importing a config.",
+                        text = "No custom WireGuard .conf profiles saved. Standard Cloudflare WARP enrolls and activates automatically without importing a config.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

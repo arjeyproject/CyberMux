@@ -231,12 +231,65 @@ sealed interface TunnelState {
 }
 
 @Serializable
+enum class WarpTransportMode(
+    val displayName: String,
+    val description: String
+) {
+    NATIVE_SINGBOX(
+        "Native WireGuard (sing-box)",
+        "Primary native WireGuard via sing-box v1.14.11 — works in both VPN Mode and Proxy-only Mode with IPv4/IPv6 failover."
+    ),
+    WARP_PRO_AMNEZIA(
+        "WARP Pro (AmneziaWG)",
+        "Adds configurable AmneziaWG junk-packet obfuscation (Jc/Jmin/Jmax) before Noise initiation for DPI-restricted networks (VPN Mode)."
+    ),
+    DIRECT_TUN(
+        "Direct Userspace TUN",
+        "Pure-Kotlin Noise_IKpsk2 userspace WireGuard data plane directly over Android VpnService TUN."
+    )
+}
+
+@Serializable
+enum class PsiphonTransportStrategy(
+    val displayName: String,
+    val limitTunnelProtocols: List<String>,
+    val description: String
+) {
+    AUTO(
+        "Auto (All Transports)",
+        emptyList(),
+        "Lets Psiphon Tunnel Core automatically test direct, CDN-fronted, and decoy transports supported by your authorized config."
+    ),
+    DIRECT_OSSH(
+        "Direct Obfuscated SSH / QUIC",
+        listOf("OSSH", "TLS-OSSH", "QUIC-OSSH", "SHADOWSOCKS-OSSH"),
+        "Prioritizes direct obfuscated SSH, TLS-OSSH, and QUIC-OSSH tunnels when direct edges are reachable."
+    ),
+    CDN_FRONTING(
+        "CDN Domain Fronting (Meek)",
+        listOf("FRONTED-MEEK-OSSH", "FRONTED-MEEK-HTTP-OSSH", "FRONTED-MEEK-QUIC-OSSH"),
+        "Uses official Meek CDN domain-fronting protocols when enabled by your Psiphon server list (not universally available on every network)."
+    ),
+    UNFRONTED_MEEK(
+        "Unfronted Meek HTTPS",
+        listOf("UNFRONTED-MEEK-OSSH", "UNFRONTED-MEEK-HTTPS-OSSH", "UNFRONTED-MEEK-SESSION-TICKET-OSSH"),
+        "Uses standard HTTPS/session-ticket Meek transport without CDN domain fronting."
+    ),
+    DECOY_ROUTING(
+        "Decoy / Refraction (TapDance / Conjure)",
+        listOf("TAPDANCE-OSSH", "CONJURE-OSSH"),
+        "Uses TapDance/Conjure refraction networking protocols when advertised by available Psiphon servers."
+    )
+}
+
+@Serializable
 enum class ProxyProtocol {
     AETHER_MASQUE,
     AETHER_WG,
     AETHER_GOOL,
     AETHER_MIM,
     WIREGUARD,
+    OPENVPN,
     VLESS,
     VMESS,
     TROJAN,

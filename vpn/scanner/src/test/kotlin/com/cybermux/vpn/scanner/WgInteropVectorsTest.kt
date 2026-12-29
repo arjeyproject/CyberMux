@@ -186,7 +186,8 @@ class WgInteropVectorsTest {
             data = sampleIpPacket,
             dataLength = sampleIpPacket.size
         ).first
-        assertEquals(32 + sampleIpPacket.size, transport.size)
+        val expectedPaddedLen = (sampleIpPacket.size + 15) and 15.inv()
+        assertEquals(32 + expectedPaddedLen, transport.size)
         assertEquals(0x04, transport[0].toInt() and 0xFF)
         assertEquals(0x89ABCDEF.toInt(), WgCrypto.readLe32(transport, 4))
         val openedPair = NoiseWireGuard.openTransport(transport, 0x89ABCDEF.toInt(), responderSession)

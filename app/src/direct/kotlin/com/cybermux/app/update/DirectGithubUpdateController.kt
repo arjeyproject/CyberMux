@@ -63,7 +63,7 @@ class DirectGithubUpdateController(
             installedVersionCode = BuildConfig.VERSION_CODE.toLong(),
             installedPackageId = application.packageName,
             releasePageUrl = AppUpdateChecker.OFFICIAL_RELEASES_PAGE_URL,
-            statusMessage = "Managed by official CyberMux GitHub Releases."
+            statusMessage = "Managed by official MuxVpn GitHub Releases."
         )
     )
     override val snapshot: StateFlow<ChannelUpdateSnapshot> = _snapshot.asStateFlow()
@@ -72,7 +72,7 @@ class DirectGithubUpdateController(
         _snapshot.value = _snapshot.value.copy(
             phase = UpdateInstallPhase.CHECKING,
             errorMessage = null,
-            statusMessage = "Checking official CyberMux GitHub Releases…"
+            statusMessage = "Checking official MuxVpn GitHub Releases…"
         )
 
         val installedCert = withContext(Dispatchers.IO) {
@@ -261,7 +261,7 @@ class DirectGithubUpdateController(
                     requiresUnknownSourcesPermission = unknownSourcesNeeded,
                     progressPercent = 100,
                     errorMessage = null,
-                    statusMessage = "Verified SHA-256, package ID (${verification.packageName}), ABI, and CyberMux signing certificate. Open the official release to confirm installation."
+                    statusMessage = "Verified SHA-256, package ID (${verification.packageName}), ABI, and MuxVpn signing certificate. Open the official release to confirm installation."
                 )
             }
         }

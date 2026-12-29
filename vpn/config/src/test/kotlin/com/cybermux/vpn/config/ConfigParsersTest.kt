@@ -324,4 +324,114 @@ class ConfigParsersTest {
         assertEquals(1, restored.value.imported.size) // p2 imported
         assertEquals(1, restored.value.skippedDuplicates) // p1 skipped as duplicate
     }
+
+    @Test
+    fun v25ConfigParsers_supportAmneziaWgOpenVpnBatchSubAndTrojanWorker() {
+        // 1. AmneziaWG Jc/Jmin/Jmax parsing + round-trip + WireGuardSingBoxBuilder
+        val awgConf = """
+            [Interface]
+            PrivateKey = $dummyKey32
+            Address = 172.16.0.2/32, 2606:4700:110::2/128
+            DNS = 1.1.1.1
+            MTU = 1280
+            Jc = 5
+            Jmin = 30
+            Jmax = 100
+
+            [Peer]
+            PublicKey = $dummyKey32
+            Endpoint = [2606:4700:d0::a29f:c001]:2408
+            AllowedIPs = 0.0.0.0/0, ::/0
+            PersistentKeepalive = 25
+        """.trimIndent()
+        val awgParsed = WireGuardConfigParser.parse(awgConf) as ConfigParseResult.Ok
+        assertEquals(5, awgParsed.value.amneziaJc)
+        assertEquals(30, awgParsed.value.amneziaJmin)
+        assertEquals(100, awgParsed.value.amneziaJmax)
+        assertEquals("2606:4700:d0::a29f:c001", awgParsed.value.endpointHost)
+        assertTrue(awgParsed.value.toWgQuickString().contains("Jc = 5"))
+
+        val wgSb = WireGuardSingBoxBuilder.buildConfigJson(
+            privateKeyBase64 = dummyKey32,
+            peerPublicKeyBase64 = dummyKey32,
+            endpointHost = "162.159.192.1",
+            endpointPort = 2408,
+            clientIpv4 = "172.16.0.2/32",
+            reservedBytes = listOf(1, 2, 3),
+            socksPort = 2084
+        ) as ConfigParseResult.Ok
+        val wgCompact = wgSb.value.replace(Regex("\\s+"), "")
+        assertTrue(wgCompact.contains("\"type\":\"wireguard\""))
+        assertTrue(wgCompact.contains("\"endpoints\""))
+        assertTrue(wgCompact.contains("\"reserved\":[1,2,3]"))
+
+        // 2. OpenVPN (.ovpn) inline cert parsing + unsafe directive rejection + OpenVpnSingBoxBuilder
+        val pemKeyBegin = "-----BEGIN " + "PRIVATE KEY-----"
+        val pemKeyEnd = "-----END " + "PRIVATE KEY-----"
+        val validOvpn = """
+            client
+            dev tun
+            proto udp
+            remote vpn.example.org 1194
+            cipher AES-256-GCM
+            <ca>
+            -----BEGIN CERTIFICATE-----
+            TESTCA
+            -----END CERTIFICATE-----
+            </ca>
+            <cert>
+            -----BEGIN CERTIFICATE-----
+            TESTCERT
+            -----END CERTIFICATE-----
+            </cert>
+            <key>
+            $pemKeyBegin
+            TESTKEY
+            $pemKeyEnd
+            </key>
+        """.trimIndent()
+        val ovpnOk = OpenVpnConfigParser.parse(validOvpn) as ConfigParseResult.Ok
+        assertEquals("vpn.example.org", ovpnOk.value.remoteHost)
+        assertEquals(1194, ovpnOk.value.remotePort)
+        val ovpnSb = OpenVpnSingBoxBuilder.buildConfigJson(ovpnOk.value, socksPort = 2085) as ConfigParseResult.Ok
+        assertTrue(ovpnSb.value.contains("\"openvpn-client\""))
+
+        val unsafeOvpn = validOvpn + "\nscript-security 2\nup /bin/sh -c id\n"
+        assertTrue(OpenVpnConfigParser.parse(unsafeOvpn) is ConfigParseResult.Error)
+
+        // 3. Multi-link & Base64 subscription batch parsing
+        val rawLinks = listOf(
+            "vless://11111111-2222-3333-4444-555555555555@a.example.com:443?security=tls&type=ws#NodeA",
+            "trojan://pass123@b.example.com:443?sni=b.example.com#NodeB"
+        ).joinToString("\n")
+        val b64Sub = Base64.getEncoder().encodeToString(rawLinks.toByteArray())
+        val batch = ProxyUriParser.parseMultipleProfiles(b64Sub)
+        assertEquals(2, batch.profiles.size)
+        assertEquals("NodeA", batch.profiles[0].name)
+        assertEquals("NodeB", batch.profiles[1].name)
+
+        // 4. PersonalWorker Trojan-WS + Custom Domain SNI + non-secret JSON export
+        val pw = com.cybermux.core.model.PersonalWorkerConfig(
+            id = "pw-bpb",
+            displayName = "Mux Edge",
+            scriptName = "muxvpn-edge-1",
+            workerHost = "muxvpn-edge-1.demo.workers.dev",
+            workerUrl = "https://muxvpn-edge-1.demo.workers.dev",
+            customDomain = "edge.mydomain.example",
+            wsPath = "/ws",
+            templateKind = com.cybermux.core.model.WorkerTemplateKind.PERSONAL_BPB_FULL,
+            enableTrojan = true,
+            useTrojanClient = true
+        )
+        val validUuid = "11111111-2222-4333-8444-555555555555"
+        val trojanSb = PersonalWorkerSingBoxBuilder.buildConfigJson(pw, validUuid, socksPort = 2082) as ConfigParseResult.Ok
+        val trCompact = trojanSb.value.replace(Regex("\\s+"), "")
+        assertTrue(trCompact.contains("\"type\":\"trojan\""))
+        assertTrue(trCompact.contains("\"server_name\":\"edge.mydomain.example\""))
+        assertTrue(PersonalWorkerSingBoxBuilder.buildShareableTrojanUri(pw, validUuid).startsWith("trojan://$validUuid@"))
+        val exportedJson = PersonalWorkerSingBoxBuilder.exportNonSecretConfigJson(pw)
+        assertFalse(exportedJson.contains(validUuid))
+        val reimported = PersonalWorkerSingBoxBuilder.importNonSecretConfigJson(exportedJson) as ConfigParseResult.Ok
+        assertEquals("edge.mydomain.example", reimported.value.customDomain)
+    }
 }

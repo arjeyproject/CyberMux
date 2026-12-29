@@ -25,8 +25,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
@@ -216,9 +216,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openExternalUrl(url: String) {
-        runCatching {
+        val launched = runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (!launched && url.startsWith("tg://", ignoreCase = true)) {
+            val fallback = when {
+                url.startsWith("tg://proxy?", ignoreCase = true) ->
+                    "https://t.me/proxy?" + url.substringAfter("tg://proxy?")
+                url.startsWith("tg://socks?", ignoreCase = true) ->
+                    "https://t.me/socks?" + url.substringAfter("tg://socks?")
+                else -> null
+            }
+            if (fallback != null) {
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback))) }
+            }
         }
     }
 
@@ -317,6 +330,8 @@ private fun CyberMuxAppShell(
     val showUpdateDialog by viewModel.showUpdateDialog.collectAsStateWithLifecycle()
     val warpDiagnostics by viewModel.warpDiagnostics.collectAsStateWithLifecycle()
     val isRunningWarpDiagnostics by viewModel.isRunningWarpDiagnostics.collectAsStateWithLifecycle()
+    val isImportingSub by viewModel.isImportingSub.collectAsStateWithLifecycle()
+    val torUpstreamFeedback by viewModel.torUpstreamFeedback.collectAsStateWithLifecycle()
     val torStatus by viewModel.torStatus.collectAsStateWithLifecycle()
     val psiphonStatus by viewModel.psiphonStatus.collectAsStateWithLifecycle()
     val telegramProxies by viewModel.telegramProxies.collectAsStateWithLifecycle()
@@ -486,7 +501,7 @@ private fun CyberMuxAppShell(
                 CyberDrawerItem(
                     id = "telegram_proxies",
                     label = strings.telegramCenterTitle,
-                    icon = Icons.Rounded.Send,
+                    icon = Icons.AutoMirrored.Rounded.Send,
                     badge = if (telegramProxies.isNotEmpty()) "${telegramProxies.size}" else null,
                     selected = currentRoute == CyberRoutes.TELEGRAM,
                     onClick = { navigateSubpage(CyberRoutes.TELEGRAM) }
@@ -587,7 +602,7 @@ private fun CyberMuxAppShell(
                         popExitTransition = { fadeOut(tween(140)) },
                         modifier = Modifier.fillMaxSize()
                     ) {
-                        // 1. HOME (Bottom Nav Tab 1)
+                        // 1. HOME (Single horizontal top nav row — zero duplicate bottom bar on Home)
                         composable(CyberRoutes.HOME) {
                             HomeScreen(
                                 tunnelState = tunnelState,
@@ -629,6 +644,9 @@ private fun CyberMuxAppShell(
                                 onNavigateAether = { navigateSubpage(CyberRoutes.AETHER) },
                                 onNavigatePsiphon = { navigateSubpage(CyberRoutes.PSIPHON) },
                                 onNavigateTor = { navigateSubpage(CyberRoutes.TOR) },
+                                onNavigateTelegram = { navigateSubpage(CyberRoutes.TELEGRAM) },
+                                onNavigateAbout = { navigateSubpage(CyberRoutes.ABOUT) },
+                                onNavigateWarp = { navigateSubpage(CyberRoutes.WARP_WG) },
                                 onConnectPersonalWorker = { workerId ->
                                     viewModel.setActivePersonalWorkerId(workerId)
                                     viewModel.setSelectedEngine(VpnEngineType.PERSONAL_WORKER)
@@ -651,7 +669,7 @@ private fun CyberMuxAppShell(
                             )
                         }
 
-                        // 2. PROFILES (Bottom Nav Tab 2 — Unified sing-box, WireGuard & Public Proxies Manager)
+                        // 2. PROFILES (Unified sing-box, WireGuard, OpenVPN & Public Proxies Manager)
                         composable(CyberRoutes.PROFILES) {
                             SingBoxScreen(
                                 profiles = profiles,
@@ -691,12 +709,16 @@ private fun CyberMuxAppShell(
                                     )
                                     navigateTop(CyberRoutes.HOME)
                                 },
-                                onBack = null,
+                                onImportSubscriptionUrl = { viewModel.importSubscriptionUrl(it) },
+                                onSaveBatchProfiles = { viewModel.saveBatchProfiles(it) },
+                                onSelectFastestProfile = { viewModel.selectFastestProfile() },
+                                isBusyImportingSub = isImportingSub,
+                                onBack = { navigateTop(CyberRoutes.HOME) },
                                 onOpenDrawer = { openDrawer() }
                             )
                         }
 
-                        // 3. SETTINGS (Bottom Nav Tab 3)
+                        // 3. SETTINGS
                         composable(CyberRoutes.SETTINGS) {
                             SettingsScreen(
                                 preferences = preferences,
@@ -841,6 +863,10 @@ private fun CyberMuxAppShell(
                                     )
                                     navigateTop(CyberRoutes.HOME)
                                 },
+                                onImportSubscriptionUrl = { viewModel.importSubscriptionUrl(it) },
+                                onSaveBatchProfiles = { viewModel.saveBatchProfiles(it) },
+                                onSelectFastestProfile = { viewModel.selectFastestProfile() },
+                                isBusyImportingSub = isImportingSub,
                                 onBack = { navController.popBackStack() },
                                 onOpenDrawer = null
                             )
@@ -901,7 +927,14 @@ private fun CyberMuxAppShell(
                                 },
                                 onTestProfile = { viewModel.testProfileLatency(it) },
                                 onDeleteProfile = { viewModel.deleteProfile(it) },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                warpTransportMode = preferences.warpTransportMode,
+                                amneziaJc = preferences.warpAmneziaJc,
+                                amneziaJmin = preferences.warpAmneziaJmin,
+                                amneziaJmax = preferences.warpAmneziaJmax,
+                                onSelectWarpTransportMode = { viewModel.setWarpTransportMode(it) },
+                                onUpdateAmneziaParams = { jc, jmin, jmax -> viewModel.setWarpAmneziaParams(jc, jmin, jmax) },
+                                onExportWarpConf = { onReady -> viewModel.exportWarpConf(onReady) }
                             )
                         }
 
@@ -929,11 +962,15 @@ private fun CyberMuxAppShell(
                                 onNewIdentity = { viewModel.requestTorNewIdentity() },
                                 onVerifyExitIp = { viewModel.verifyTorExitIp() },
                                 onTestAiViaTor = { viewModel.testAiServicesViaTor() },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                upstreamProxyUrl = preferences.torUpstreamProxy,
+                                upstreamProxyFeedback = torUpstreamFeedback,
+                                onSaveUpstreamProxy = { viewModel.setTorUpstreamProxy(it) },
+                                onTestUpstreamProxy = { viewModel.testTorUpstreamProxy(it) }
                             )
                         }
 
-                        // SUBPAGE: PSIPHON NETWORK (psiphon-tunnel-core v2.0.44, local SOCKS5 engine)
+                        // SUBPAGE: PSIPHON NETWORK (psiphon-tunnel-core v2.0.44)
                         composable(CyberRoutes.PSIPHON) {
                             PsiphonScreen(
                                 psiphonStatus = psiphonStatus,
@@ -947,11 +984,19 @@ private fun CyberMuxAppShell(
                                     onRequestVpnConnect(viewModel.buildStartRequest(engineOverride = VpnEngineType.PSIPHON))
                                 },
                                 onDisconnect = { viewModel.disconnectVpn() },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                propagationChannelId = preferences.psiphonPropagationChannelId,
+                                transportStrategy = preferences.psiphonTransportStrategy,
+                                upstreamProxyUrl = preferences.psiphonUpstreamProxy,
+                                recentLogs = engineLogs,
+                                onPropagationChannelIdChange = { viewModel.setPsiphonPropagationChannelId(it) },
+                                onSelectTransportStrategy = { viewModel.setPsiphonTransportStrategy(it) },
+                                onUpstreamProxyChange = { viewModel.setPsiphonUpstreamProxy(it) },
+                                onImportOfficialConfigJson = { viewModel.importPsiphonConfigJson(it) }
                             )
                         }
 
-                        // SUBPAGE: TELEGRAM PROXY CENTER (MTProto & Web proxy manager)
+                        // SUBPAGE: TELEGRAM PROXY CENTER (MTProto, SOCKS5, HTTP & Telegram Web)
                         composable(CyberRoutes.TELEGRAM) {
                             TelegramProxyCenterScreen(
                                 proxies = telegramProxies,
@@ -965,7 +1010,8 @@ private fun CyberMuxAppShell(
                                 onPruneDead = { viewModel.pruneDeadTelegramProxies() },
                                 onOpenInTelegram = { link -> onOpenUrl(link) },
                                 onShareLink = { link -> onShareText(link) },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onAutoScanPublicSources = { viewModel.autoScanTelegramProxies() }
                             )
                         }
 
@@ -1010,7 +1056,19 @@ private fun CyberMuxAppShell(
                                     viewModel.setPersonalWorkerCleanEdgeIp(id, ip)
                                 },
                                 onAnalyzeErrorCode = { viewModel.analyzeCloudflareErrorCode(it) },
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onTogglePersonalWorkerTrojan = { id, useTrojan ->
+                                    viewModel.togglePersonalWorkerTrojan(id, useTrojan)
+                                },
+                                onUpdatePersonalWorkerCustomDomain = { id, domain ->
+                                    viewModel.updatePersonalWorkerCustomDomain(id, domain)
+                                },
+                                onCopyPersonalWorkerUri = { pw, useTrojan ->
+                                    viewModel.copyPersonalWorkerUri(pw, useTrojan)
+                                },
+                                onExportPersonalWorkerJson = { pw ->
+                                    viewModel.exportPersonalWorkerJson(pw)
+                                }
                             )
                         }
 
@@ -1040,7 +1098,7 @@ private fun CyberMuxAppShell(
                             )
                         }
 
-                        // SUBPAGE: ABOUT CYBERMUX (includes About > Updates)
+                        // SUBPAGE: ABOUT MUXVPN (includes About > Updates)
                         composable(CyberRoutes.ABOUT) {
                             AboutScreen(
                                 appVersionName = BuildConfig.VERSION_NAME,
@@ -1075,7 +1133,8 @@ private fun CyberMuxAppShell(
                         }
                     }
 
-                    if (!useRail && showMainNavigation) {
+                    // Show compact bottom bar only on secondary main tabs; Home uses the single horizontal top nav row
+                    if (!useRail && showMainNavigation && currentRoute != CyberRoutes.HOME) {
                         WaterDropNavigationBar(
                             items = mainDestinations,
                             selectedIndex = selectedTabIndex,

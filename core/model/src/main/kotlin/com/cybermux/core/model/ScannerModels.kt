@@ -13,6 +13,7 @@ enum class EndpointStatus {
 @Serializable
 enum class EndpointScanMode(val displayName: String) {
     WARP_UDP("WARP / WG UDP"),
+    IPV6_WARP("WARP IPv6"),
     CLOUDFLARE_EDGE_TLS("CF Edge HTTPS / Worker"),
     COMBINED("Full Multi-Factor")
 }
@@ -39,6 +40,9 @@ enum class ReputationGrade {
 @Serializable
 data class IpIntelligence(
     val ip: String = "",
+    val ipv4: String = "",
+    val ipv6: String = "",
+    val previousIp: String = "",
     val asn: String = "",
     val isp: String = "",
     val organization: String = "",

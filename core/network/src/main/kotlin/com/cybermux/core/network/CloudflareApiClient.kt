@@ -179,7 +179,7 @@ object CloudflareErrorDiagnostics {
                 remediationSteps = listOf(
                     "Wrap fetch() in top-level try/catch returning JSON 500 with requestId",
                     "Check all env.<BINDING> references before use",
-                    "Re-deploy using a CyberMux hardened ES Module template",
+                    "Re-deploy using a MuxVpn hardened ES Module template",
                     "Inspect Worker real-time logs via Wrangler tail or Cloudflare Dashboard"
                 ),
                 isPlatformLimitation = false
@@ -949,10 +949,77 @@ class CloudflareApiClient(
         CloudflareApiResult.Success(workers)
     }
 
-    fun generateUniqueWorkerName(prefix: String = "cybermux-edge"): String {
-        val cleanPrefix = prefix.trim().lowercase().replace(Regex("[^a-z0-9-]"), "").trim('-').ifBlank { "cybermux-edge" }.take(24)
+    fun generateUniqueWorkerName(prefix: String = "muxvpn-edge"): String {
+        val cleanPrefix = prefix.trim().lowercase().replace(Regex("[^a-z0-9-]"), "").trim('-').ifBlank { "muxvpn-edge" }.take(24)
         val suffix = java.util.UUID.randomUUID().toString().replace("-", "").take(6)
         return "$cleanPrefix-$suffix"
+    }
+
+    /**
+     * Queries Cloudflare's official GraphQL Analytics API (`workersInvocationsAdaptive`) for the
+     * account's 24-hour Worker request/error usage so users can monitor the 100,000 req/day Free
+     * tier quota. Gracefully returns an honest `permissionAvailable = false` snapshot when the
+     * scoped token does not include Account Analytics:Read.
+     */
+    suspend fun fetchWorkerUsage24h(
+        token: String,
+        accountId: String
+    ): com.cybermux.core.model.CloudflareUsageSnapshot = withContext(ioDispatcher) {
+        val nowMs = System.currentTimeMillis()
+        val sinceIso = java.time.Instant.ofEpochMilli(nowMs - 86_400_000L).toString()
+        val query = """
+            {"query":"query(${'$'}acct: String!, ${'$'}since: Time!) { viewer { accounts(filter: { accountTag: ${'$'}acct }) { workersInvocationsAdaptive(limit: 100, filter: { datetime_geq: ${'$'}since }) { sum { requests errors subrequests } } } } }","variables":{"acct":"$accountId","since":"$sinceIso"}}
+        """.trimIndent()
+        val req = Request.Builder()
+            .url("$apiBaseUrl/graphql")
+            .header("Authorization", "Bearer ${token.trim()}")
+            .header("Accept", "application/json")
+            .post(query.toRequestBody(jsonMediaType))
+            .build()
+        val resp = runCatching {
+            httpClient.newCall(req).execute().use { it.code to (it.body?.string().orEmpty()) }
+        }.getOrNull() ?: return@withContext com.cybermux.core.model.CloudflareUsageSnapshot(
+            permissionAvailable = false,
+            fetchedAtEpochMs = nowMs,
+            note = "Unable to reach Cloudflare GraphQL Analytics API."
+        )
+        if (resp.first !in 200..299) {
+            return@withContext com.cybermux.core.model.CloudflareUsageSnapshot(
+                permissionAvailable = false,
+                fetchedAtEpochMs = nowMs,
+                note = "Account Analytics:Read permission not granted on this token (HTTP ${resp.first})."
+            )
+        }
+        val root = parseJsonObject(resp.second)
+        val errors = root?.get("errors")?.let { runCatching { it.jsonArray }.getOrNull() }
+        if (errors != null && errors.isNotEmpty()) {
+            val msg = errors.firstOrNull()?.let { runCatching { it.jsonObject["message"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
+            return@withContext com.cybermux.core.model.CloudflareUsageSnapshot(
+                permissionAvailable = false,
+                fetchedAtEpochMs = nowMs,
+                note = msg ?: "Analytics scope not enabled on this API token."
+            )
+        }
+        val accounts = root?.get("data")?.let { runCatching { it.jsonObject["viewer"]?.jsonObject?.get("accounts")?.jsonArray }.getOrNull() }
+        val rows = accounts?.firstOrNull()?.let { runCatching { it.jsonObject["workersInvocationsAdaptive"]?.jsonArray }.getOrNull() }
+        var totalReq = 0L
+        var totalErr = 0L
+        var totalSub = 0L
+        rows?.forEach { el ->
+            val sum = runCatching { el.jsonObject["sum"]?.jsonObject }.getOrNull() ?: return@forEach
+            totalReq += sum["requests"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+            totalErr += sum["errors"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+            totalSub += sum["subrequests"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+        }
+        com.cybermux.core.model.CloudflareUsageSnapshot(
+            requestsLast24h = totalReq,
+            errorsLast24h = totalErr,
+            subrequestsLast24h = totalSub,
+            freeDailyLimit = 100_000L,
+            permissionAvailable = true,
+            fetchedAtEpochMs = nowMs,
+            note = if (totalReq >= 80_000L) "Approaching Cloudflare Free tier daily 100,000 request quota." else ""
+        )
     }
 
     suspend fun deployWorker(
@@ -1098,7 +1165,7 @@ class CloudflareApiClient(
             try {
                 val req = Request.Builder()
                     .url(target)
-                    .header("User-Agent", "CyberMux-HealthCheck/2.1")
+                    .header("User-Agent", "MuxVpn-HealthCheck/2.5")
                     .get()
                     .build()
                 httpClient.newCall(req).execute().use { resp ->

@@ -72,6 +72,8 @@ data class PersonalWorkerConfig(
     val enableTlsFragment: Boolean = true,
     // BPB-inspired template (PERSONAL_BPB_FULL) extras:
     val enableTrojan: Boolean = true,
+    val useTrojanClient: Boolean = false,
+    val customDomain: String = "",
     val blockAdsRouting: Boolean = false,
     val nat64Prefix: String = "",
     val createdAtEpochMs: Long = 0L,
@@ -85,12 +87,29 @@ data class PersonalWorkerConfig(
     val isTunnelCapable: Boolean
         get() = templateKind.supportsVpnTunnel && workerHost.isNotBlank()
 
+    val effectiveServerName: String
+        get() = customDomain.trim().ifBlank { workerHost.trim() }
+
     /** Authenticated subscription URL for the BPB-inspired template (UUID acts as the secret). */
     val subscriptionUrl: String
         get() = if (templateKind == WorkerTemplateKind.PERSONAL_BPB_FULL && workerUrl.isNotBlank()) {
             val uuidPart = "" // UUID is intentionally NOT embedded here; it lives in Keystore.
             workerUrl.trimEnd('/') + "/sub/" + uuidPart
         } else ""
+}
+
+@Serializable
+data class CloudflareUsageSnapshot(
+    val requestsLast24h: Long = 0L,
+    val errorsLast24h: Long = 0L,
+    val subrequestsLast24h: Long = 0L,
+    val freeDailyLimit: Long = 100_000L,
+    val permissionAvailable: Boolean = true,
+    val fetchedAtEpochMs: Long = 0L,
+    val note: String = ""
+) {
+    val usageFraction: Float
+        get() = if (freeDailyLimit <= 0L) 0f else (requestsLast24h.toFloat() / freeDailyLimit.toFloat()).coerceIn(0f, 1f)
 }
 
 @Serializable

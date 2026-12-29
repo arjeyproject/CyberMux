@@ -92,7 +92,7 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/cybermux-release.jks"
 
-      - name: Verify APK package integrity, ABI splits, zipalign & signing
+      - name: Verify APK package integrity, MuxVpn label, ABI splits, zipalign & signing
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           AAPT2="$SDK_ROOT/build-tools/35.0.0/aapt2"
@@ -100,7 +100,12 @@ jobs:
           APKSIGNER="$SDK_ROOT/build-tools/35.0.0/apksigner"
           for apk in app/build/outputs/apk/release/*.apk; do
             echo "=== Inspecting $(basename "$apk") ==="
-            "$AAPT2" dump badging "$apk" | grep -E "^package:|^targetSdkVersion:|^native-code:|^locales:"
+            BADGING="$("$AAPT2" dump badging "$apk")"
+            echo "$BADGING" | grep -E "^package:|^application-label:|^targetSdkVersion:|^native-code:|^locales:"
+            if ! echo "$BADGING" | grep -q "application-label:'MuxVpn'"; then
+              echo "::error::Expected application-label:'MuxVpn' in $(basename "$apk")"
+              exit 1
+            fi
           done
           "$ZIPALIGN" -c 4 app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
           "$APKSIGNER" verify --verbose app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
@@ -111,7 +116,7 @@ jobs:
       - name: Upload Debug & Release APK Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: cybermux-apks-${{ github.run_number }}
+          name: muxvpn-apks-${{ github.run_number }}
           path: |
             app/build/outputs/apk/debug/*.apk
             app/build/outputs/apk/release/*.apk
@@ -121,7 +126,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cybermux-reports-${{ github.run_number }}
+          name: muxvpn-reports-${{ github.run_number }}
           path: |
             **/build/reports/tests/
             app/build/reports/lint-results-debug.html

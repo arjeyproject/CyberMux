@@ -2,15 +2,22 @@ package com.cybermux.core.model
 
 import kotlinx.serialization.Serializable
 
-/** Kind of Telegram proxy entry managed by the Telegram Proxy Center. */
+/**
+ * Distinct Telegram proxy technologies managed by MuxVpn's Telegram Proxy Center.
+ * Never mixes Telegram Android app proxies (MTProto / SOCKS5) with browser/HTTP proxies.
+ */
 @Serializable
-enum class TelegramProxyKind { MTPROTO, WEB }
+enum class TelegramProxyKind {
+    MTPROTO,
+    SOCKS5,
+    HTTP_HTTPS,
+    WEB
+}
 
 /**
- * A single Telegram proxy entry (MTProto proxy link or Telegram Web proxy URL).
- * Secrets are stored only inside this local Room row on-device; nothing is ever
- * uploaded by CyberMux. Reachability is measured with a real TCP/TLS probe and
- * never fabricated.
+ * A single Telegram proxy entry persisted locally on-device.
+ * Reachability is measured with real protocol-matched probes (TCP/TLS, SOCKS5 greeting,
+ * HTTP CONNECT/HEAD) and never fabricated.
  */
 @Serializable
 data class TelegramProxyEndpoint(
@@ -18,9 +25,17 @@ data class TelegramProxyEndpoint(
     val kind: TelegramProxyKind,
     val server: String,
     val port: Int,
-    /** MTProto secret as lowercase hex (16/17/32/33-byte forms incl. dd/ee prefixes). Empty for WEB. */
+    /** MTProto secret as lowercase hex (16/17/32/33+ byte forms incl. dd/ee Fake-TLS). Empty for non-MTProto. */
     val secret: String = "",
-    /** Original tg://proxy or https://t.me/proxy link the entry was imported from. */
+    /** Optional username for authenticated SOCKS5 / HTTP proxies (stored locally only). */
+    val username: String = "",
+    /** Optional password for authenticated SOCKS5 / HTTP proxies (never logged). */
+    val password: String = "",
+    /** Extracted Fake-TLS SNI hostname when an `ee` MTProto secret is parsed. */
+    val fakeTlsSni: String = "",
+    /** Human-readable secret variant (Standard / Padded dd / Fake-TLS ee). */
+    val secretVariant: String = "",
+    /** Original share/proxy URI the entry was imported from. */
     val rawLink: String = "",
     val sourceLabel: String = "",
     val displayName: String = "",
@@ -32,14 +47,43 @@ data class TelegramProxyEndpoint(
     val isFavorite: Boolean = false,
     val addedAtEpochMs: Long = 0L
 ) {
-    /** Rebuilds a canonical https://t.me/proxy?... share link (never includes credentials beyond the secret). */
+    /** Official Telegram native deep link (`tg://proxy` or `tg://socks`) where supported by Telegram Android. */
+    fun telegramAppDeepLink(): String? = when (kind) {
+        TelegramProxyKind.MTPROTO ->
+            "tg://proxy?server=$server&port=$port&secret=$secret"
+        TelegramProxyKind.SOCKS5 -> buildString {
+            append("tg://socks?server=$server&port=$port")
+            if (username.isNotBlank()) append("&user=$username")
+            if (password.isNotBlank()) append("&pass=$password")
+        }
+        TelegramProxyKind.HTTP_HTTPS, TelegramProxyKind.WEB -> null
+    }
+
+    /** Rebuilds a canonical shareable HTTPS link or proxy URL. */
     fun shareLink(): String = when (kind) {
         TelegramProxyKind.MTPROTO ->
             "https://t.me/proxy?server=$server&port=$port&secret=$secret"
+        TelegramProxyKind.SOCKS5 -> buildString {
+            append("https://t.me/socks?server=$server&port=$port")
+            if (username.isNotBlank()) append("&user=$username")
+            if (password.isNotBlank()) append("&pass=$password")
+        }
+        TelegramProxyKind.HTTP_HTTPS ->
+            if (rawLink.startsWith("http", ignoreCase = true)) rawLink else "http://$server:$port"
         TelegramProxyKind.WEB ->
-            if (rawLink.startsWith("http")) rawLink else "https://$server${if (port == 443) "" else ":$port"}"
+            if (rawLink.startsWith("http", ignoreCase = true)) rawLink else "https://$server${if (port == 443) "" else ":$port"}"
     }
 }
+
+/** Configurable public HTTPS proxy discovery feed for Telegram Proxy Auto Scan. */
+@Serializable
+data class TelegramProxySource(
+    val id: String,
+    val name: String,
+    val url: String,
+    val defaultKind: TelegramProxyKind = TelegramProxyKind.MTPROTO,
+    val enabled: Boolean = true
+)
 
 /** Result of one reachability measurement for a Telegram proxy. */
 @Serializable

@@ -1,7 +1,29 @@
 # Changelog
 
-All notable changes to **CyberMux** are documented in this file.
-CyberMux follows [Semantic Versioning](https://semver.org/).
+All notable changes to **MuxVpn** (formerly CyberMux) are documented in this file.
+MuxVpn follows [Semantic Versioning](https://semver.org/).
+
+---
+
+## [2.5.0] — 2026-12-29
+
+### خلاصه فارسی (نسخه ۲.۵.۰ — MuxVpn)
+نسخه **۲.۵.۰** تغییر نام کاربری به **MuxVpn** (با حفظ کامل شناسه بسته‌های `com.cybermux.vpn` و `com.cybermux.vpn.direct`، کلید امضای انتشار و داده‌های کاربران)، بازطراحی کامل صفحه خانه، تعمیر ریشه‌ای موتورهای WARP/WireGuard، Psiphon، Tor و sing-box، ارتقای ورکر شخصی کلادفلر و بازسازی مرکز پراکسی تلگرام را ارائه می‌دهد:
+- **صفحه خانه تک‌ردیفه و شفاف:** نوار ناوبری افقی تک‌ردیفه در بالا (بدون تکرار نوار پایین روی خانه)، دکمه بزرگ دایره‌ای اتصال با تفکیک بصری حالت VPN و Proxy-only، نمایش زنده و جداگانه آی‌پی **IPv4 و IPv6** (با رفرش خودکار و نمایش تغییر آی‌پی)، کارت ۴ شاخص شبکه (دانلود، آپلود، پینگ لمسی، مدت اتصال)، راهنمای قابل‌بازشدن VPN در برابر Proxy-only، لیست تمیز موتورهای فعال و پنل گزارش اجرای زنده (جمع‌شده به‌صورت پیش‌فرض).
+- **تعمیر WARP/WireGuard + اسکن IPv6:** فعال‌سازی رسمی `warp_enabled: true`، پدینگ ۱۶ بایتی وایرگارد، مسیر اصلی بومی روی `sing-box v1.14.11` (قابل اجرا در هر دو حالت VPN و Proxy-only)، حالت **WARP Pro (AmneziaWG)**، خروجی `.conf` وارپ و اسکن مستقل آی‌پی تمیز **IPv6** پس از بررسی واقعی مسیریابی IPv6.
+- **بازنویسی Psiphon (`v2.0.44`) و تعمیر Tor (`0.4.9.5`):** افزودن `PropagationChannelId` الزامی هسته سایفون، استراتژی‌های `LimitTunnelProtocols` (از جمله CDN Domain Fronting Meek)، وارد کردن `psiphon_config.json`، محافظت حلقه TUN با `bindToDevice(fd)`؛ و در تور افزودن پروکسی بالادستی (SOCKS5/HTTP) با بازگشت خودکار به اتصال مستقیم و تفکیک شفاف «کشور درخواستی» از «کشور و آی‌پی واقعی خروجی».
+- **ارتقای sing-box، ورکر کلادفلر و مرکز پراکسی تلگرام:** وارد کردن لینک اشتراک HTTPS، وارد کردن دسته‌ای چندلینکی/Base64، OpenVPN `.ovpn`، انتخاب خودکار سریع‌ترین پروفایل؛ نمایش سهمیه ۲۴ ساعته کلادفلر، کلید Trojan-WS و دامنه اختصاصی؛ و مرکز پراکسی تلگرام در ۴ دسته (**MTProto / SOCKS5 / HTTP / Web**) با اسکن خودکار از فیدهای عمومی HTTPS و پروب واقعی هر پروتکل.
+
+### Added & Repaired
+- **Global User-Facing Brand Rename (`CyberMux` → `MuxVpn`):** Updated launcher labels, EN/FA strings, wordmark (`Mux` + accented `Vpn`), notifications, dialogs, Help/About, release assets, and Play Store kit while preserving `com.cybermux.vpn`, `com.cybermux.vpn.direct`, Room DB (`cybermux_local.db`), DataStore (`cybermux_prefs`), Keystore aliases, and production signing key.
+- **Redesigned Home Screen (`feature:home`):** Single horizontal scrollable top navigation row (`Home`, `Profiles`, `Clean IP`, `Worker`, `Telegram`, `Settings`, `About`), large circular Connect button visually distinguishing VPN Mode vs Proxy-only Mode, automatic dual-stack IPv4/IPv6 Public IP display with `Prev → New` tracking, single 4-metric stats card (Download, Upload, tappable Ping, Duration), expandable VPN vs Proxy-only beginner explainer, clean Active Engine Selection list with Configure buttons, and collapsed-by-default Live Execution Logs with Copy & Clear.
+- **WireGuard & Cloudflare WARP Repair + IPv6 Scanning:** Fixed official WARP registration activation (`warp_enabled: true` + `PATCH /reg/{id}`) and 16-byte WireGuard payload padding; added primary native `sing-box v1.14.11` WireGuard tunnel path (supporting BOTH VPN Mode & Proxy-only Mode) with multi-candidate IPv4/IPv6 failover, **WARP Pro (AmneziaWG)** junk-packet tuning (`Jc`/`Jmin`/`Jmax`), WARP `.conf` export, independent `EndpointScanMode.IPV6_WARP` gated by real `[2606:4700:4700::1111]:443` reachability probe, and clear UI separation of Cloudflare WARP vs Custom WireGuard `.conf`.
+- **Psiphon Tunnel Core (`v2.0.44`) Reimplementation:** Fixed upstream `config.go:1760` requirement by sending `PropagationChannelId` + `SponsorId`, clean `embeddedServerEntries`, `bindToDevice(fd)` VPN socket protection, awaiting both SOCKS5 readiness and `onConnected()`, collapsible Advanced Settings with official `LimitTunnelProtocols` (Auto / Direct OSSH / CDN Domain Fronting Meek / Unfronted Meek / TapDance-Conjure), optional `UpstreamProxyURL`, and `psiphon_config.json` import.
+- **Tor (`0.4.9.5`) Repair:** Hardened DNS leak protection (`AutomapHostsOnResolve 1`), added optional upstream `Socks5Proxy`/`HTTPSProxy` with reachability probe and automatic direct fallback, and clearly separated Requested Exit Country from Verified Actual Exit Country & IP.
+- **sing-box Importer Upgrade:** Added SSRF-safe HTTPS `SubscriptionFetcher` (512 KB cap), multi-link/Base64 batch import, inline OpenVPN (`.ovpn`) parser (rejecting unsafe directives) & `OpenVpnSingBoxBuilder`, AmneziaWG parameter parsing, and concurrent **Auto Fastest** profile selector.
+- **Cloudflare Worker Manager & License Audit:** Added 24-hour Cloudflare Usage Quota (`workersInvocationsAdaptive` GraphQL), Trojan-WS toggle, Custom Domain SNI, shareable VLESS/Trojan URI copy, non-secret JSON export, fixed deploy options visibility for `PERSONAL_BPB_FULL`, and documented clean-room license audit (`BPB` GPL-3.0 vs `Z-E-U-S` `NOASSERTION` vs `NovaWorker` GPL-2.0).
+- **Telegram Proxy Center Rebuild:** Separated 4 protocol categories (`MTProto` standard/`dd`/`ee` Fake-TLS + Base64url + `host:port:secret`, `SOCKS5`, `HTTP/HTTPS`, `Telegram Web`) with protocol-matched real probes, Auto Scan from public HTTPS feeds, `tg://` handoff with `https://t.me/` fallback, and Cloudflare Clean IP distinction notice.
+- **Dual-Channel Release & Google Play Readiness Kit:** Bumped version to `2.5.0` (`versionCode` `20500`–`20503`), added `ENABLE_DIRECT_GITHUB_UPDATER` / `ENABLE_PLAY_IN_APP_UPDATES` BuildConfig flags, updated `android-release.yml` to build & upload signed `MuxVpn-2.5.0-play-release.aab` as a workflow artifact alongside Direct APKs on GitHub Releases, and added `docs/PRIVACY_POLICY.md` + `docs/play-store/` listing, audit, 512×512 icon, and 1024×500 feature graphic.
 
 ---
 

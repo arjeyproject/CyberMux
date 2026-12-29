@@ -106,7 +106,7 @@ fun AboutScreen(
             title = { Text(strings.settingsLicenses) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("CyberMux — GNU AGPLv3", style = MaterialTheme.typography.titleSmall, color = cyber.accentPrimary)
+                    Text("MuxVpn — GNU AGPLv3", style = MaterialTheme.typography.titleSmall, color = cyber.accentPrimary)
                     Text("• Internal WireGuard Noise_IKpsk2 Scanner Core (MIT — full notices in THIRD_PARTY_NOTICES.md)", style = MaterialTheme.typography.bodySmall)
                     Text("• CluvexStudio Aether Core v2.5.0 (GNU AGPLv3) — MASQUE H3/H2, WARP, Gool, MiM", style = MaterialTheme.typography.bodySmall)
                     Text("• SagerNet sing-box v1.14.11 (GPLv3) — Universal proxy engine (independent, non-affiliated)", style = MaterialTheme.typography.bodySmall)

@@ -40,6 +40,9 @@ class DirectWarpDataPlane(
     private val keepaliveSec: Int = 25,
     private val presharedKeyBase64: String? = null,
     private val reservedBytes: ByteArray? = null,
+    private val amneziaJc: Int = 0,
+    private val amneziaJmin: Int = 20,
+    private val amneziaJmax: Int = 80,
     private val handshakeTimeoutMs: Long = 7_500L,
     private val onLog: (String) -> Unit = {},
     private val onFatalError: (String) -> Unit = {}
@@ -77,8 +80,9 @@ class DirectWarpDataPlane(
     fun isAlive(): Boolean = !stopped.get() && readerThread?.isAlive == true
 
     /**
-     * Connects the protected UDP socket, negotiates the Noise_IKpsk2 handshake, starts RX/TX/Timer
-     * worker threads, and returns the verified handshake latency in ms (or -1 on failure).
+     * Connects the protected UDP socket, negotiates the Noise_IKpsk2 handshake (with optional
+     * AmneziaWG WARP Pro junk packets), starts RX/TX/Timer worker threads, and returns the
+     * verified handshake latency in ms (or -1 on failure).
      */
     fun startAndAwaitHandshake(): Int {
         val localPriv = runCatching { WgCrypto.unBase64(localPrivateKeyBase64) }.getOrNull()
@@ -94,6 +98,8 @@ class DirectWarpDataPlane(
 
         try {
             socket.soTimeout = 1500
+            runCatching { socket.sendBufferSize = 512 * 1024 }
+            runCatching { socket.receiveBufferSize = 512 * 1024 }
             socket.connect(InetSocketAddress(resolvedEndpoint, endpointPort))
         } catch (e: Exception) {
             return failInt("Unable to connect UDP socket to $endpointHost:$endpointPort (${e.message})")
@@ -142,7 +148,24 @@ class DirectWarpDataPlane(
         var sent = 0
         var nextSendAt = startedAt
 
+        fun sendJunkBurstIfConfigured() {
+            val count = amneziaJc.coerceIn(0, 12)
+            if (count <= 0) return
+            val minSize = amneziaJmin.coerceIn(8, 200)
+            val maxSize = amneziaJmax.coerceIn(minSize, 400)
+            for (i in 0 until count) {
+                val len = if (maxSize > minSize) minSize + WgCrypto.random.nextInt(maxSize - minSize + 1) else minSize
+                val junk = ByteArray(len).also { WgCrypto.random.nextBytes(it) }
+                // Avoid colliding with valid WireGuard message types 1..4
+                if ((junk[0].toInt() and 0xFF) in 1..4) junk[0] = (junk[0].toInt() xor 0x5A).toByte()
+                runCatching { socket.send(DatagramPacket(junk, junk.size)) }
+            }
+        }
+
         fun sendOne(cookie: ByteArray? = null) {
+            if (cookie == null && amneziaJc > 0) {
+                sendJunkBurstIfConfigured()
+            }
             val idx = WgCrypto.random.nextInt()
             val init = NoiseWireGuard.buildInitiation(
                 localStaticPrivate = localPriv,

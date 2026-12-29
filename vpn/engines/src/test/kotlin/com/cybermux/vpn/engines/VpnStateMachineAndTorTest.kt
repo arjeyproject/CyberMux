@@ -166,5 +166,45 @@ class VpnStateMachineAndTorTest {
         assertTrue("Expected [HH:mm:ss] prefix, got: $entry", Regex("^\\[\\d{2}:\\d{2}:\\d{2}\\] ").containsMatchIn(entry))
         assertTrue("Secret token must be redacted, got: $entry", !entry.contains("super_secret_token_1234567890"))
     }
+
+    @Test
+    fun torOutputParser_supportsSocks5AndHttpUpstreamProxiesAndDnsLeakHardening() {
+        val socks = TorOutputParser.parseUpstreamProxy("socks5://user1:pass1@198.51.100.5:1080")
+        assertNotNull(socks)
+        assertEquals("socks5", socks!!.scheme)
+        assertEquals("198.51.100.5", socks.host)
+        assertEquals(1080, socks.port)
+        assertEquals("user1", socks.username)
+
+        val http = TorOutputParser.parseUpstreamProxy("http://proxy.example.com:8080")
+        assertNotNull(http)
+        assertEquals("http", http!!.scheme)
+
+        assertTrue(TorOutputParser.parseUpstreamProxy("ftp://bad:21") == null)
+        assertTrue(TorOutputParser.parseUpstreamProxy("socks5://host:99999") == null)
+
+        val torrcSocks = TorOutputParser.buildTorrc(
+            dataDirPath = "/tmp/tor",
+            socksPort = 9050,
+            dnsPort = 5400,
+            controlPort = 9051,
+            cookieFilePath = "/tmp/tor/cookie",
+            upstreamProxyUrl = "socks5://u:p@198.51.100.5:1080"
+        )
+        assertTrue(torrcSocks.contains("AutomapHostsOnResolve 1"))
+        assertTrue(torrcSocks.contains("Socks5Proxy 198.51.100.5:1080"))
+        assertTrue(torrcSocks.contains("Socks5ProxyUsername u"))
+        assertTrue(torrcSocks.contains("Socks5ProxyPassword p"))
+
+        val torrcHttp = TorOutputParser.buildTorrc(
+            dataDirPath = "/tmp/tor",
+            socksPort = 9050,
+            dnsPort = 5400,
+            controlPort = 9051,
+            cookieFilePath = "/tmp/tor/cookie",
+            upstreamProxyUrl = "http://proxy.example.com:8080"
+        )
+        assertTrue(torrcHttp.contains("HTTPSProxy proxy.example.com:8080"))
+    }
 }
 

@@ -108,4 +108,56 @@ class TelegramProxyProberTest {
         assertFalse(result.reachable)
         assertTrue(result.error!!.contains("HTTP"))
     }
+
+    @Test
+    fun `socks5 probe validates RFC 1928 greeting response`() {
+        val server = ServerSocket(0)
+        try {
+            val prober = TelegramProxyProber(connectTimeoutMs = 2_000, allowLoopbackForTests = true)
+            val t = Thread {
+                runCatching {
+                    server.accept().use { sock ->
+                        val buf = ByteArray(4)
+                        sock.getInputStream().read(buf)
+                        // Reply valid SOCKS5 no-auth: 0x05 0x00
+                        sock.getOutputStream().write(byteArrayOf(0x05, 0x00))
+                        sock.getOutputStream().flush()
+                    }
+                }
+            }
+            t.isDaemon = true
+            t.start()
+
+            val ok = prober.probeSocks5("127.0.0.1", server.localPort)
+            assertTrue("Expected valid SOCKS5 greeting to succeed, got error: ${ok.error}", ok.reachable)
+            assertTrue((ok.latencyMs ?: 0) >= 1)
+        } finally {
+            runCatching { server.close() }
+        }
+    }
+
+    @Test
+    fun `http proxy probe validates HTTP CONNECT 200 and rejects 407`() {
+        val server = ServerSocket(0)
+        try {
+            val prober = TelegramProxyProber(connectTimeoutMs = 2_000, allowLoopbackForTests = true)
+            val t = Thread {
+                runCatching {
+                    server.accept().use { sock ->
+                        sock.getInputStream().bufferedReader().readLine()
+                        sock.getOutputStream().write("HTTP/1.1 200 Connection Established\r\n\r\n".toByteArray())
+                        sock.getOutputStream().flush()
+                    }
+                }
+            }
+            t.isDaemon = true
+            t.start()
+
+            val ok = prober.probeHttpProxy("127.0.0.1", server.localPort)
+            assertTrue("Expected HTTP 200 CONNECT to succeed, got: ${ok.error}", ok.reachable)
+            assertTrue((ok.latencyMs ?: 0) >= 1)
+        } finally {
+            runCatching { server.close() }
+        }
+    }
 }

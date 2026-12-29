@@ -218,7 +218,7 @@ object SingBoxConfigValidator {
         }
 
         if (root.containsKey("inbounds")) {
-            warnings += "CyberMux bridges Android VPN via local SOCKS5 inbound at runtime; your original JSON is saved verbatim without modification."
+            warnings += "MuxVpn bridges Android VPN via local SOCKS5 inbound at runtime; your original JSON is saved verbatim without modification."
         }
 
         if (errors.isNotEmpty()) {

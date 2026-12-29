@@ -19,7 +19,10 @@ class LocalizationAndThemeTest {
         assertFalse(en.language.isRtl)
         assertTrue(fa.language.isRtl)
 
-        // Ensure every critical screen string is populated in both English and Persian
+        assertEquals("MuxVpn", en.appName)
+        assertEquals("MuxVpn", fa.appName)
+
+        // Ensure every critical screen string (including v2.5.0 additions) is populated in both English and Persian
         val enSamples = listOf(
             en.appName, en.navHome, en.navProfiles, en.navSettings, en.navAbout, en.navHelp, en.navCleanIp, en.navCloudflare,
             en.navAether, en.navTor, en.drawerSectionMain, en.drawerSectionEngines, en.drawerSectionTools,
@@ -34,7 +37,10 @@ class LocalizationAndThemeTest {
             en.statusDisconnecting, en.enginePersonalWorker, en.homeWorkerShortcutTitle, en.homeSmartMemoryBadge,
             en.aetherDiscoverBtn, en.aetherOpenerLabel, en.torExitCountryTitle, en.torTestAiBtn,
             en.cfConnectWorkerBtn, en.cfPersonalWorkersTitle, en.publicProxiesTab, en.publicProxiesWarning,
-            en.settingsRememberWinners, en.settingsClearConnectionMemory
+            en.settingsRememberWinners, en.settingsClearConnectionMemory,
+            en.homeModeInfoTitle, en.homeLiveLogsTitle, en.homePreviousIpLabel, en.scanModeIpv6Warp,
+            en.psiphonAdvancedTitle, en.torUpstreamProxyTitle, en.warpTransportModeTitle,
+            en.singboxSubUrlBtn, en.singboxAutoFastestBtn, en.cfQuota24hTitle, en.telegramAutoScanBtn
         )
         val faSamples = listOf(
             fa.appName, fa.navHome, fa.navProfiles, fa.navSettings, fa.navAbout, fa.navHelp, fa.navCleanIp, fa.navCloudflare,
@@ -50,7 +56,10 @@ class LocalizationAndThemeTest {
             fa.statusDisconnecting, fa.enginePersonalWorker, fa.homeWorkerShortcutTitle, fa.homeSmartMemoryBadge,
             fa.aetherDiscoverBtn, fa.aetherOpenerLabel, fa.torExitCountryTitle, fa.torTestAiBtn,
             fa.cfConnectWorkerBtn, fa.cfPersonalWorkersTitle, fa.publicProxiesTab, fa.publicProxiesWarning,
-            fa.settingsRememberWinners, fa.settingsClearConnectionMemory
+            fa.settingsRememberWinners, fa.settingsClearConnectionMemory,
+            fa.homeModeInfoTitle, fa.homeLiveLogsTitle, fa.homePreviousIpLabel, fa.scanModeIpv6Warp,
+            fa.psiphonAdvancedTitle, fa.torUpstreamProxyTitle, fa.warpTransportModeTitle,
+            fa.singboxSubUrlBtn, fa.singboxAutoFastestBtn, fa.cfQuota24hTitle, fa.telegramAutoScanBtn
         )
         assertTrue(enSamples.all { it.isNotBlank() })
         assertTrue(faSamples.all { it.isNotBlank() })

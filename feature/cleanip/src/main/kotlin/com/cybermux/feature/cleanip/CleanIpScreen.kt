@@ -188,13 +188,14 @@ fun CleanIpScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Scan Mode Selector (WARP UDP / CF Edge TLS / Combined)
+                // Scan Mode Selector (WARP UDP / WARP IPv6 / CF Edge TLS / Combined)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     listOf(
                         EndpointScanMode.WARP_UDP to strings.scanModeWarp,
+                        EndpointScanMode.IPV6_WARP to strings.scanModeIpv6Warp,
                         EndpointScanMode.CLOUDFLARE_EDGE_TLS to strings.scanModeCfEdge,
                         EndpointScanMode.COMBINED to strings.scanModeCombined
                     ).forEach { (mode, label) ->

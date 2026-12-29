@@ -78,6 +78,7 @@ data class CloudflareUiState(
     val bestScannedEdgeIp: String = "",
     val activeWorkerName: String = "",
     val activeWorkerUrl: String = "",
+    val usageSnapshot: com.cybermux.core.model.CloudflareUsageSnapshot? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
     val analyzedDiagnostic: CloudflareDiagnosticReport? = null
@@ -111,6 +112,10 @@ fun CloudflareScreen(
     onUpdatePersonalWorkerCleanEdgeIp: (String, String) -> Unit,
     onAnalyzeErrorCode: (String) -> Unit,
     onBack: () -> Unit,
+    onTogglePersonalWorkerTrojan: (String, Boolean) -> Unit = { _, _ -> },
+    onUpdatePersonalWorkerCustomDomain: (String, String) -> Unit = { _, _ -> },
+    onCopyPersonalWorkerUri: (PersonalWorkerConfig, Boolean) -> String? = { _, _ -> null },
+    onExportPersonalWorkerJson: (PersonalWorkerConfig) -> String = { "" },
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -119,7 +124,7 @@ fun CloudflareScreen(
 
     var tokenInput by remember { mutableStateOf("") }
     var workerNameInput by rememberSaveable { mutableStateOf("") }
-    var selectedTemplate by rememberSaveable { mutableStateOf(WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL) }
+    var selectedTemplate by rememberSaveable { mutableStateOf(WorkerTemplateKind.PERSONAL_BPB_FULL) }
     var wsPathInput by rememberSaveable { mutableStateOf("/ws") }
     var cleanEdgeIpInput by rememberSaveable { mutableStateOf("") }
     var proxyFallbackInput by rememberSaveable { mutableStateOf("") }
@@ -436,11 +441,50 @@ fun CloudflareScreen(
                             }
                         }
                         OutlinedButton(
-                            onClick = { clipboard.setText(AnnotatedString(pw.workerUrl)) },
+                            onClick = {
+                                val uri = onCopyPersonalWorkerUri(pw, pw.useTrojanClient) ?: pw.workerUrl
+                                clipboard.setText(AnnotatedString(uri))
+                            },
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Icon(CyberIcons.Copy, contentDescription = strings.copyAction, modifier = Modifier.size(15.dp))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val exported = onExportPersonalWorkerJson(pw)
+                                if (exported.isNotBlank()) clipboard.setText(AnnotatedString(exported))
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text("JSON", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    if (pw.templateKind == WorkerTemplateKind.PERSONAL_BPB_FULL) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.cfProtocolToggleLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(
+                                    selected = !pw.useTrojanClient,
+                                    onClick = { onTogglePersonalWorkerTrojan(pw.id, false) },
+                                    label = { Text("VLESS-WS", style = MaterialTheme.typography.labelSmall) }
+                                )
+                                FilterChip(
+                                    selected = pw.useTrojanClient,
+                                    onClick = { onTogglePersonalWorkerTrojan(pw.id, true) },
+                                    label = { Text("Trojan-WS", style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
                         }
                     }
                 }
@@ -559,6 +603,35 @@ fun CloudflareScreen(
                         }
                         StatusPill(text = state.account.tokenStatus.uppercase(), color = cyber.connected)
                     }
+                    state.usageSnapshot?.let { usage ->
+                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = cyber.cardBorder)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(strings.cfQuota24hTitle, style = MaterialTheme.typography.labelLarge)
+                        if (usage.permissionAvailable) {
+                            val ratio = usage.usageFraction
+                            Spacer(modifier = Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = if (ratio > 0.8f) cyber.error else cyber.accentPrimary
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = AppLocaleManager.ltrIsolate(
+                                    "${usage.requestsLast24h} / ${usage.freeDailyLimit} req (24h) • ${usage.errorsLast24h} errors"
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (usage.note.isNotBlank()) {
+                            Text(
+                                text = usage.note,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
@@ -614,10 +687,10 @@ fun CloudflareScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = { Text(strings.cfWorkerNameLabel) },
-                        placeholder = { Text("cybermux-edge-auto") }
+                        placeholder = { Text("muxvpn-edge-auto") }
                     )
 
-                    if (selectedTemplate == WorkerTemplateKind.PERSONAL_VLESS_WS_TUNNEL) {
+                    if (selectedTemplate.supportsVpnTunnel) {
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
                             value = wsPathInput,

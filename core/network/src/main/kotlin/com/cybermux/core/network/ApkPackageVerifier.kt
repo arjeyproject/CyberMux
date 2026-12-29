@@ -104,7 +104,7 @@ object ApkPackageVerifier {
         if (!isValidSha256Hex(pinned)) {
             return VerificationResult.Rejected(
                 reason = RejectionReason.TRUST_ANCHOR_UNCONFIGURED,
-                message = "No trusted CyberMux Direct signing certificate fingerprint is pinned in this build."
+                message = "No trusted MuxVpn Direct signing certificate fingerprint is pinned in this build."
             )
         }
         val normalizedSigners = archiveCertSha256List
@@ -122,7 +122,7 @@ object ApkPackageVerifier {
         if (!matched) {
             return VerificationResult.Rejected(
                 reason = RejectionReason.SIGNING_CERT_MISMATCH,
-                message = "APK signing certificate does not match the trusted CyberMux Direct release key."
+                message = "APK signing certificate does not match the trusted MuxVpn Direct release key."
             )
         }
         return null

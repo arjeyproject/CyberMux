@@ -1,9 +1,9 @@
 # Third-Party Open-Source Notices
 
-CyberMux is distributed under the GNU Affero General Public License v3.0 (see `LICENSE`)
-and incorporates or bundles the following open-source projects. CyberMux is an independent
+**MuxVpn** (formerly CyberMux, repository `arjeyproject/CyberMux`) is distributed under the GNU Affero General Public License v3.0 (see `LICENSE`)
+and incorporates or bundles the following open-source projects. MuxVpn is an independent
 project and is not affiliated with Cloudflare, WireGuard, The Tor Project, SagerNet,
-Guardian Project, CluvexStudio, or BPB-Worker-Panel.
+Guardian Project, CluvexStudio, Psiphon Inc., or BPB-Worker-Panel.
 
 ---
 

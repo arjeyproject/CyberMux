@@ -66,68 +66,70 @@ fun HelpGuideScreen(
         HelpGuideTopic(
             title = strings.helpTroubleshootTitle,
             bullets = if (isFa) listOf(
-                "برای ساده‌ترین شروع، حالت «اتصال هوشمند» (Smart Auto) را روی صفحه خانه انتخاب کنید تا سایبرماکس به‌ترتیب وارپ، MASQUE H3 و MASQUE H2 (با تکه‌تکه‌سازی TLS) را تست و تأیید کند.",
-                "اگر UDP روی اپراتور شما مسدود است، از منو به هسته اتر (Aether Core) بروید، حالت MASQUE HTTP/2 را انتخاب کرده و گزینه «تکه‌تکه‌سازی TLS ClientHello» را فعال کنید.",
-                "قبل از اتصال، یک‌بار در «اسکنر آی‌پی تمیز» اسکن را روی همان شبکه (وای‌فای یا داده همراه) اجرا کنید تا آی‌پی‌های سازگار با اپراتور شما پیدا شوند.",
-                "برای جلوگیری از قطع شدن تونل در پس‌زمینه، در تنظیمات اندروید بهینه‌سازی باتری (Battery Optimization) را برای CyberMux روی Unrestricted بگذارید."
+                "برای ساده‌ترین شروع، حالت «اتصال هوشمند» (Smart Auto) را روی صفحه خانه انتخاب کنید تا MuxVpn به‌ترتیب وارپ، MASQUE H3 و MASQUE H2 (با تکه‌تکه‌سازی TLS) را تست و تأیید کند.",
+                "اگر UDP روی اپراتور شما مسدود است، از بخش موتورها وارد هسته اتر (Aether Core) شوید، حالت MASQUE HTTP/2 را انتخاب کرده و گزینه «تکه‌تکه‌سازی TLS ClientHello» را فعال کنید.",
+                "قبل از اتصال، یک‌بار در «اسکنر آی‌پی تمیز» اسکن IPv4 یا IPv6 را روی همان شبکه (وای‌فای یا داده همراه) اجرا کنید تا آی‌پی‌های سازگار با اپراتور شما پیدا شوند.",
+                "برای جلوگیری از قطع شدن تونل در پس‌زمینه، در تنظیمات اندروید بهینه‌سازی باتری (Battery Optimization) را برای MuxVpn روی Unrestricted بگذارید."
             ) else listOf(
-                "For one-tap setup, keep 'Smart Auto' selected on Home — CyberMux tries Clean WARP UDP, then Aether MASQUE HTTP/3, then MASQUE HTTP/2 + TLS Fragmentation, verifying real traffic before showing Connected.",
-                "If your ISP blocks UDP or QUIC, open Aether Core from the menu, choose MASQUE HTTP/2 (TCP/443), and enable 'TLS ClientHello Fragmentation'.",
+                "For one-tap setup, keep 'Smart Auto' selected on Home — MuxVpn tries Clean WARP UDP, then Aether MASQUE HTTP/3, then MASQUE HTTP/2 + TLS Fragmentation, verifying real traffic before showing Connected.",
+                "If your ISP blocks UDP or QUIC, open Aether Core, choose MASQUE HTTP/2 (TCP/443), and enable 'TLS ClientHello Fragmentation'.",
                 "Run the Clean IP Scanner separately on Wi-Fi and Mobile Data; an endpoint that works on Wi-Fi may be throttled on cellular.",
-                "Disable Android battery restrictions for CyberMux (Settings → Apps → CyberMux → Battery → Unrestricted) so the VPN service stays alive in the background."
+                "Disable Android battery restrictions for MuxVpn (Settings → Apps → MuxVpn → Battery → Unrestricted) so the VPN service stays alive in the background."
             )
         ),
         HelpGuideTopic(
             title = strings.helpEnginesTitle,
             bullets = if (isFa) listOf(
                 "اتصال هوشمند (Smart Auto): بهترین موتور قابل‌دسترس را با تست واقعی عبور ترافیک انتخاب می‌کند.",
-                "وارپ / وایرگارد (WARP / WG): تونل مستقیم Noise_IKpsk2 با کلیدهای اختصاصی تولیدشده روی دستگاه شما و پشتیبانی از آی‌پی تمیز.",
+                "وارپ / وایرگارد (WARP / WG): تونل مستقیم بومی (Native sing-box WireGuard) و WARP Pro (AmneziaWG) با کلیدهای اختصاصی تولیدشده روی دستگاه و پشتیبانی از آی‌پی تمیز IPv4/IPv6.",
                 "هسته اتر (Aether Core v2.5.0): تونل کلادفلر وارپ از طریق MASQUE HTTP/3، HTTP/2 (مناسب شبکه‌های محدود)، Gool NAT64 و MiM.",
-                "سینگ‌باکس (sing-box v1.14.11): موتور حرفه‌ای برای کانفیگ‌های VLESS Reality، VMess، Trojan، Shadowsocks، Hysteria2 و TUIC با مسیریابی DNS بدون نشت.",
-                "شبکه تور (Tor 0.4.9.5): ناشناس‌سازی ۳ گره‌ای با مسیریابی MapDNS (سرعت کمتر، آی‌پی خروجی متغیر، مناسب حریم خصوصی)."
+                "سینگ‌باکس (sing-box v1.14.11): موتور حرفه‌ای برای VLESS Reality، VMess، Trojan، Shadowsocks، Hysteria2، TUIC، WireGuard و OpenVPN (.ovpn) همراه با لینک اشتراک (Subscription URL).",
+                "سایفون (Psiphon Tunnel Core 2.0.44): هسته رسمی سایفون با انتخاب کشور، استراتژی CDN Fronting و وارد کردن فایل psiphon_config.json.",
+                "شبکه تور (Tor 0.4.9.5): ناشناس‌سازی ۳ گره‌ای با مسیریابی بدون نشت DNS، پروکسی بالادستی اختیاری و نمایش مجزای کشور درخواستی در برابر کشور واقعی خروجی."
             ) else listOf(
                 "Smart Auto: Automatically cascades through verified engines (WARP Clean IP → Aether MASQUE H3 → MASQUE H2 + Fragmentation → Saved sing-box profile).",
-                "WARP / WireGuard: Direct Noise_IKpsk2 UDP data plane using keys enrolled locally on your device, plus custom WireGuard .conf support.",
+                "WARP / WireGuard: Native sing-box WireGuard + WARP Pro AmneziaWG with locally enrolled keys, IPv4/IPv6 failover, and custom WireGuard .conf support.",
                 "Aether Core v2.5.0: Tunnels Cloudflare WARP over MASQUE HTTP/3 (QUIC), HTTP/2 (TCP/443 + TLS fragmentation), Gool NAT64, or MiM.",
-                "sing-box v1.14.11: Full proxy engine for VLESS Reality, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, and custom JSON with DoH DNS routed strictly through the proxy.",
-                "Tor 0.4.9.5: Official Guardian Project Tor binary with MapDNS zero-leak routing for privacy. Slower than WARP, rotating exit IPs, TCP-only."
+                "sing-box v1.14.11: Universal proxy engine for VLESS Reality, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, WireGuard, OpenVPN (.ovpn), and HTTPS subscription URLs.",
+                "Psiphon Tunnel Core 2.0.44: Embedded official Psiphon engine with CDN fronting/transport strategy selection, country selector, and psiphon_config.json import.",
+                "Tor 0.4.9.5: Official Guardian Project Tor binary with DNS leak protection, optional upstream proxy (with direct fallback), and verified exit IP/country display."
             )
         ),
         HelpGuideTopic(
             title = strings.helpProfilesTitle,
             bullets = if (isFa) listOf(
-                "به تب «پروفایل‌ها» (Profiles) بروید و از دکمه‌های کلیپ‌بورد، فایل (.json یا .conf)، تصویر QR (بدون نیاز به مجوز دوربین) یا چسباندن متن استفاده کنید.",
-                "سایبرماکس قبل از ذخیره، ساختار JSON/URI را برای sing-box v1.14.11 بررسی کرده، پروفایل‌های تکراری را هشدار می‌دهد و پیش‌نمایش بدون رمز نمایش می‌دهد.",
-                "از دکمه‌های «پشتیبان‌گیری» (Backup) و «بازیابی» (Restore) برای ذخیره یا انتقال کل پروفایل‌های خود استفاده کنید."
+                "به بخش «پروفایل‌ها» (Profiles) بروید و از دکمه‌های کلیپ‌بورد، فایل (.json / .conf / .ovpn)، لینک اشتراک HTTPS، تصویر QR یا چسباندن چندلینکی استفاده کنید.",
+                "MuxVpn قبل از ذخیره، ساختار JSON/URI را برای sing-box v1.14.11 بررسی کرده، پروفایل‌های تکراری را هشدار می‌دهد و پیش‌نمایش بدون رمز نمایش می‌دهد.",
+                "از دکمه «سریع‌ترین پروفایل» برای تست هم‌زمان پروفایل‌ها و انتخاب کم‌تأخیرترین سرور استفاده کنید."
             ) else listOf(
-                "Open the Profiles tab and tap Clipboard, Import File (.json / .conf / .txt), QR Image (no camera permission needed), or Paste Text.",
-                "CyberMux validates sing-box v1.14.11 schemas and WireGuard INI syntax, detects duplicates, and shows a secret-free preview before saving.",
-                "Use Backup & Restore in the Profiles bar to export or import all your saved profiles as a single JSON bundle, or Share individual profiles safely."
+                "Open Profiles and use Clipboard, Import File (.json / .conf / .ovpn / .txt), Subscription URL (HTTPS), QR Image (no camera permission needed), or multi-link Paste.",
+                "MuxVpn validates sing-box v1.14.11 schemas, WireGuard INI, and OpenVPN syntax, detects duplicates, and shows a secret-free preview before saving.",
+                "Use Auto Fastest to probe saved profiles concurrently and select the lowest-latency reachable server, or Backup/Restore all profiles as JSON."
             )
         ),
         HelpGuideTopic(
             title = strings.helpCloudflareTitle,
             bullets = if (isFa) listOf(
-                "از منوی همبرگری وارد «کلادفلر ← ورکر کلادفلر من» شوید و دکمه «دریافت توکن کلادفلر» را بزنید.",
+                "از نوار بالا وارد «ورکر» (Worker) شوید و دکمه «دریافت توکن کلادفلر» را بزنید.",
                 "در سایت کلادفلر، توکن محدود (Scoped API Token) با قالب Edit Cloudflare Workers بسازید. هرگز Global API Key وارد نکنید.",
-                "پس از چسباندن و تأیید توکن، دکمه «ساخت ورکر من» به‌صورت خودکار ورکر شما را ساخته، منتشر کرده و سلامت آن را بررسی می‌کند.",
-                "یادآوری شفاف: ورکر کلادفلر یک سرویس HTTP/HTTPS/WebSocket است و جایگزین تونل کامل UDP VPN نیست."
+                "پس از چسباندن و تأیید توکن، قالب BPB-inspired را انتخاب و «ساخت ورکر من» را بزنید تا ورکر (VLESS + Trojan + DoH) منتشر و سلامت آن بررسی شود.",
+                "یادآوری شفاف: ورکر کلادفلر از تونل TCP روی WebSocket و DoH پشتیبانی می‌کند و جایگزین تونل کامل UDP VPN نیست."
             ) else listOf(
-                "Open the drawer menu → Cloudflare → My Cloudflare Worker and tap 'GET CLOUDFLARE TOKEN'.",
+                "Open Worker from the top navigation bar and tap 'GET CLOUDFLARE TOKEN'.",
                 "Create a Scoped API Token using the 'Edit Cloudflare Workers' template (Account Settings:Read + Workers Scripts:Edit). Never enter a Global API Key.",
-                "Return to CyberMux, tap Paste Token → Verify & Connect, then tap 'CREATE MY WORKER' to deploy and auto-verify /health.",
-                "Transparency note: Standard Cloudflare Workers handle HTTP/HTTPS/WebSocket requests — not arbitrary UDP/IP VPN tunnels."
+                "Return to MuxVpn, paste your token → Verify & Connect, then tap 'CREATE MY WORKER' to deploy VLESS/Trojan-WS + DoH and auto-verify /health.",
+                "Transparency note: Cloudflare Workers tunnel TCP over WebSocket + DoH (with a 100k free daily request quota) — not unrestricted raw UDP tunnels."
             )
         ),
         HelpGuideTopic(
             title = strings.helpFaqTitle,
             bullets = if (isFa) listOf(
-                "آیا آی‌پی که فقط پینگ می‌دهد لزوماً «آی‌پی تمیز» است؟ خیر — سایبرماکس هر آی‌پی را با هندشیک واقعی WireGuard Noise و اندازه‌گیری پکت‌لاس می‌سنجد و اعتبار آی‌پی را جدا گزارش می‌کند.",
-                "آیا سایبرماکس وضعیت اشتراک یوتیوب یا اتصال جعلی نشان می‌دهد؟ هرگز. تأیید یوتیوب داوطلبانه است و وضعیت «متصل شد» تنها پس از عبور واقعی ترافیک HTTPS نمایش داده می‌شود.",
+                "آیا آی‌پی که فقط پینگ می‌دهد لزوماً «آی‌پی تمیز» است؟ خیر — MuxVpn هر آی‌پی را با هندشیک واقعی WireGuard Noise و TLS SNI می‌سنجد و اعتبار آی‌پی را جدا گزارش می‌کند.",
+                "تفاوت حالت VPN و حالت Proxy-only چیست؟ حالت VPN ترافیک کل دستگاه را از طریق Android VpnService هدایت می‌کند؛ حالت Proxy-only فقط یک SOCKS5 محلی می‌سازد و کل دستگاه را محافظت نمی‌کند.",
                 "توکن‌ها و کلیدهای من کجا ذخیره می‌شوند؟ به‌صورت رمزنگاری‌شده در Android Keystore روی خود دستگاه و هرگز از گوشی خارج نمی‌شوند."
             ) else listOf(
-                "Does ping alone mean an IP is clean? No — CyberMux tests genuine WireGuard Noise handshakes, measures packet loss, and reports IP reputation separately.",
-                "Why does Connecting say 'Verifying tunnel traffic'? CyberMux confirms real end-to-end HTTPS traffic actually flows through the tunnel before showing Connected.",
+                "Does ping alone mean an IP is clean? No — MuxVpn tests genuine WireGuard Noise handshakes or TLS SNI reachability, measures packet loss, and reports IP reputation separately.",
+                "What is the difference between VPN Mode and Proxy-only Mode? VPN Mode routes device traffic through Android VpnService; Proxy-only Mode exposes a local SOCKS5 proxy only for apps you explicitly point to it.",
                 "Where are my tokens and keys stored? Encrypted locally in Android Keystore on your device — never logged, never uploaded, and redacted in diagnostics."
             )
         )

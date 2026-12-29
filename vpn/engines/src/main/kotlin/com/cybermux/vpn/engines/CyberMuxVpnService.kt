@@ -28,11 +28,13 @@ import com.cybermux.core.model.PersonalWorkerConfig
 import com.cybermux.core.model.ProtocolDiscoveryResult
 import com.cybermux.core.model.ProtocolDiscoveryState
 import com.cybermux.core.model.ProxyProfile
+import com.cybermux.core.model.PsiphonTransportStrategy
 import com.cybermux.core.model.SplitTunnelMode
 import com.cybermux.core.model.TunnelHealth
 import com.cybermux.core.model.TunnelMetrics
 import com.cybermux.core.model.TunnelState
 import com.cybermux.core.model.VpnEngineType
+import com.cybermux.core.model.WarpTransportMode
 import com.cybermux.core.network.CyberHttpFactory
 import com.cybermux.core.network.EndpointPingTester
 import com.cybermux.core.network.PublicIpDetector
@@ -45,6 +47,7 @@ import com.cybermux.vpn.config.ConfigParseResult
 import com.cybermux.vpn.config.HevTunnelConfigGenerator
 import com.cybermux.vpn.config.WireGuardConfigParser
 import com.cybermux.vpn.scanner.CleanEndpointScanner
+import com.cybermux.vpn.scanner.EndpointCandidate
 import com.cybermux.vpn.scanner.WarpEndpointPool
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +71,10 @@ import java.util.concurrent.atomic.AtomicInteger
 data class VpnStartRequest(
     val engine: VpnEngineType,
     val endpointAddress: String = "",
+    val warpTransportMode: WarpTransportMode = WarpTransportMode.NATIVE_SINGBOX,
+    val warpAmneziaJc: Int = 4,
+    val warpAmneziaJmin: Int = 20,
+    val warpAmneziaJmax: Int = 80,
     val aetherMode: AetherProtocolMode = AetherProtocolMode.MASQUE_H3,
     val aetherScanMode: AetherScanMode = AetherScanMode.TURBO,
     val aetherOpener: AetherOpenerMode = AetherOpenerMode.AUTO,
@@ -77,8 +84,13 @@ data class VpnStartRequest(
     val profileJson: String = "",
     val personalWorkerId: String = "",
     val torExitCountryCode: String = "",
+    val torUpstreamProxy: String = "",
     val psiphonSponsorId: String = "",
+    val psiphonPropagationChannelId: String = "",
     val psiphonEgressRegion: String = "",
+    val psiphonTransportStrategy: PsiphonTransportStrategy = PsiphonTransportStrategy.AUTO,
+    val psiphonUpstreamProxy: String = "",
+    val psiphonEmbeddedServers: String = "",
     val networkKey: String = "DEFAULT::UNKNOWN",
     val networkTransport: String = "UNKNOWN",
     val ispDisplay: String = "Active Network",
@@ -417,13 +429,13 @@ class CyberMuxVpnService : VpnService() {
 
         val candidates = mutableListOf<DiscoveryCandidate>()
 
-        // 1. Clean WARP WireGuard when a Clean IP endpoint was scanned/selected (VPN mode only)
-        if (!request.proxyOnly && request.endpointAddress.isNotBlank()) {
+        // 1. Clean WARP WireGuard when a Clean IP endpoint was scanned/selected (VPN mode or native Proxy-only)
+        if ((!request.proxyOnly || singBoxRunner.isAvailable()) && request.endpointAddress.isNotBlank()) {
             candidates += DiscoveryCandidate(
                 id = "warp_clean_ip",
                 engine = VpnEngineType.WARP_WIREGUARD,
                 label = "WARP WireGuard (${request.endpointAddress})",
-                transport = "UDP / Noise_IKpsk2",
+                transport = if (request.proxyOnly) "SOCKS5 / Native WireGuard" else "UDP / WireGuard",
                 endpointAddress = request.endpointAddress,
                 run = { startWarpWireGuard(request, failToStateMachine = false) }
             )
@@ -645,7 +657,7 @@ class CyberMuxVpnService : VpnService() {
     ): Boolean {
         lastVerification = null
         return when (winner.engine) {
-            VpnEngineType.WARP_WIREGUARD -> if (request.proxyOnly) {
+            VpnEngineType.WARP_WIREGUARD -> if (request.proxyOnly && !singBoxRunner.isAvailable()) {
                 false
             } else {
                 startWarpWireGuard(
@@ -755,13 +767,15 @@ class CyberMuxVpnService : VpnService() {
         }
 
         activeUnderlyingEngine = VpnEngineType.PERSONAL_WORKER
-        val dialTarget = effectiveWorker.cleanEdgeIp.ifBlank { effectiveWorker.workerHost }
+        val dialTarget = effectiveWorker.cleanEdgeIp.ifBlank { effectiveWorker.effectiveServerName }
+        val isTrojan = effectiveWorker.useTrojanClient && effectiveWorker.templateKind == com.cybermux.core.model.WorkerTemplateKind.PERSONAL_BPB_FULL
+        val protoLabel = if (isTrojan) "Personal Worker • Trojan-WS (TCP+DoH)" else "Personal Worker • VLESS-WS (TCP+DoH)"
         val ok = attachHevTunAndVerify(
             request = request,
             actualEngine = VpnEngineType.PERSONAL_WORKER,
             socksPort = socksPort,
             endpointLabel = "$dialTarget:443",
-            protocolLabel = "Personal Worker • VLESS-WS (TCP+DoH)",
+            protocolLabel = protoLabel,
             activeProfileName = effectiveWorker.displayName,
             udpOverUdp = true,
             useMapDns = false,
@@ -778,20 +792,6 @@ class CyberMuxVpnService : VpnService() {
         failToStateMachine: Boolean
     ): Boolean {
         val sm = CyberMuxVpnRuntime.stateMachine
-        if (request.proxyOnly) {
-            if (failToStateMachine) {
-                logSafe("Connection failed: WireGuard/WARP requires VPN mode (TUN interface).", always = true)
-                sm.markError(
-                    engine = VpnEngineType.WARP_WIREGUARD,
-                    code = "PROXY_ONLY_UNSUPPORTED",
-                    title = "VPN Mode Required",
-                    message = "WireGuard / Cloudflare WARP is a Layer-3 TUN tunnel and does not expose a local SOCKS5 proxy.",
-                    remediation = "Switch Connection Mode to VPN, or use Aether, Psiphon, Tor, or Personal Worker for Proxy Only mode."
-                )
-            }
-            return false
-        }
-
         val importedProfile = request.profileJson.takeIf { it.isNotBlank() }?.let { raw ->
             runCatching { CyberHttpFactory.json.decodeFromString(ProxyProfile.serializer(), raw) }.getOrNull()
         }
@@ -803,26 +803,36 @@ class CyberMuxVpnService : VpnService() {
         val peerPub: String
         val psk: String?
         val reserved: ByteArray?
+        val reservedList: List<Int>
         val keepaliveSec: Int
         val effectiveMtu: Int
         val ipv4Addr: String
         val ipv6Addr: String
-        val host: String
-        val port: Int
+        val allowedIps: List<String>
+        val candidateEndpoints = mutableListOf<Pair<String, Int>>()
+        var effectiveAmneziaJc = 0
+        var effectiveAmneziaJmin = 20
+        var effectiveAmneziaJmax = 80
 
         if (importedWg != null) {
             privKey = importedWg.privateKey
             peerPub = importedWg.peerPublicKey
             psk = importedWg.presharedKey
-            reserved = null
+            reservedList = importedWg.reservedBytes
+            reserved = reservedList.takeIf { it.size == 3 }?.let { byteArrayOf(it[0].toByte(), it[1].toByte(), it[2].toByte()) }
             keepaliveSec = importedWg.persistentKeepalive.takeIf { it > 0 } ?: 25
             effectiveMtu = importedWg.mtu
             ipv4Addr = importedWg.addresses.firstOrNull { !it.contains(':') }?.substringBefore('/') ?: "172.16.0.2"
             ipv6Addr = importedWg.addresses.firstOrNull { it.contains(':') }?.substringBefore('/') ?: ""
-            host = importedWg.endpointHost
-            port = importedWg.endpointPort
+            allowedIps = importedWg.allowedIps.ifEmpty { listOf("0.0.0.0/0", "::/0") }
+            candidateEndpoints += (importedWg.endpointHost to importedWg.endpointPort)
+            if (importedWg.hasAmneziaObfuscation) {
+                effectiveAmneziaJc = importedWg.amneziaJc.coerceIn(1, 12)
+                effectiveAmneziaJmin = importedWg.amneziaJmin.coerceIn(10, 256)
+                effectiveAmneziaJmax = importedWg.amneziaJmax.coerceIn(effectiveAmneziaJmin + 4, 512)
+            }
         } else {
-            sm.updateStage(request.engine, ConnectionStage.ENROLLING, 22, "Enrolling Cloudflare WARP identity…")
+            sm.updateStage(request.engine, ConnectionStage.ENROLLING, 18, "Enrolling & activating Cloudflare WARP identity…")
             val creds = warpEnrollment.getOrEnroll().getOrElse { err ->
                 if (failToStateMachine) {
                     sm.markError(
@@ -839,168 +849,291 @@ class CyberMuxVpnService : VpnService() {
             peerPub = creds.peerPublicKeyBase64
             psk = null
             reserved = creds.reservedBytesOrNull()
+            reservedList = reserved?.map { it.toInt() and 0xff }.orEmpty()
             keepaliveSec = 25
             effectiveMtu = request.mtu
             ipv4Addr = creds.clientIpv4
             ipv6Addr = creds.clientIpv6
+            allowedIps = listOf("0.0.0.0/0", "::/0")
+            if (request.warpTransportMode == WarpTransportMode.WARP_PRO_AMNEZIA) {
+                effectiveAmneziaJc = request.warpAmneziaJc.coerceIn(1, 10)
+                effectiveAmneziaJmin = request.warpAmneziaJmin.coerceIn(10, 256)
+                effectiveAmneziaJmax = request.warpAmneziaJmax.coerceIn(effectiveAmneziaJmin + 4, 512)
+            }
 
+            // 1. Always try user-selected / remembered endpoint first if provided
             val overridePair = WireGuardConfigParser.splitHostPort(request.endpointAddress)
             if (overridePair != null) {
-                host = overridePair.first
-                port = overridePair.second
-            } else {
-                sm.updateStage(request.engine, ConnectionStage.PROBING, 38, "Probing reachable WARP endpoint…")
-                val scanner = CleanEndpointScanner(concurrency = 16)
-                val quickPool = WarpEndpointPool.generateStratified(count = 24)
-                val completed = scanner.scan(
-                    candidates = quickPool,
-                    ispFingerprint = "auto",
-                    localPrivateKeyBase64 = privKey,
-                    peerPublicKeyBase64 = peerPub
-                ).filterIsInstance<com.cybermux.vpn.scanner.ScanEvent.Completed>().firstOrNull()
-                val best = completed?.results?.firstOrNull { it.qualityScore > 0.0 }
-                host = best?.ip ?: "162.159.192.1"
-                port = best?.port ?: 2408
+                candidateEndpoints += overridePair
             }
-        }
 
-        val resolvedAddr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: run {
-            if (failToStateMachine) {
-                sm.markError(
-                    engine = request.engine,
-                    code = "ENDPOINT_DNS_FAILED",
-                    title = "Endpoint Unresolvable",
-                    message = "Could not resolve WireGuard endpoint host '$host'.",
-                    remediation = "Check your DNS or use an IP address endpoint."
-                )
-            }
-            return false
-        }
-
-        sm.updateStage(request.engine, ConnectionStage.ESTABLISHING_TUN, 64, "Opening Android TUN interface…")
-        val tun = establishTunInterface(
-            ipv4 = ipv4Addr,
-            ipv6 = if (request.enableIpv6) ipv6Addr else "",
-            dnsPrimary = request.dnsPrimary,
-            dnsSecondary = request.dnsSecondary,
-            mtu = effectiveMtu,
-            disallowSelf = false,
-            splitMode = request.splitTunnelMode,
-            splitPackages = request.splitTunnelPackages
-        ) ?: run {
-            if (failToStateMachine) {
-                sm.markError(
-                    request.engine,
-                    "TUN_DENIED",
-                    "VPN Interface Unavailable",
-                    "Android VpnService.Builder.establish() returned null.",
-                    "Confirm VPN permission and disable conflicting Always-On VPN profiles."
-                )
-            }
-            return false
-        }
-        tunInterface = tun
-
-        val udpSocket = DatagramSocket()
-        if (!protect(udpSocket)) {
-            udpSocket.close()
-            teardownEnginesOnly()
-            if (failToStateMachine) {
-                sm.markError(request.engine, "PROTECT_FAILED", "Socket Protection Failed", "Failed to protect UDP tunnel socket.")
-            }
-            return false
-        }
-
-        sm.updateStage(request.engine, ConnectionStage.HANDSHAKING, 76, "Noise_IKpsk2 handshake with $host:$port…")
-        val dp = DirectWarpDataPlane(
-            socket = udpSocket,
-            endpointHost = host,
-            resolvedEndpoint = resolvedAddr,
-            endpointPort = port,
-            localPrivateKeyBase64 = privKey,
-            peerPublicKeyBase64 = peerPub,
-            tunInput = FileInputStream(tun.fileDescriptor),
-            tunOutput = FileOutputStream(tun.fileDescriptor),
-            mtu = effectiveMtu,
-            keepaliveSec = keepaliveSec,
-            presharedKeyBase64 = psk,
-            reservedBytes = reserved,
-            onLog = { logSafe("[WARP] $it") },
-            onFatalError = { reason ->
-                logSafe("[WARP][FATAL] $reason", always = true)
-                if (request.autoReconnect) {
-                    scheduleReconnect(request, reason)
-                } else {
-                    sm.markError(request.engine, "WARP_STALL", "Tunnel Interrupted", reason)
-                    teardownEnginesOnly()
+            // 2. Smart background endpoint discovery (IPv4 + verified IPv6 routing when enabled)
+            sm.updateStage(request.engine, ConnectionStage.PROBING, 34, "Scanning reachable WARP endpoints (IPv4/IPv6)…")
+            val scanner = CleanEndpointScanner(concurrency = 16)
+            val ipv6Routable = request.enableIpv6 && CleanEndpointScanner.probeIpv6RoutingAvailable()
+            val quickPool = mutableListOf<EndpointCandidate>().apply {
+                addAll(WarpEndpointPool.generateStratified(count = 20))
+                if (ipv6Routable) {
+                    logSafe("[WARP] Verified IPv6 routing — adding Cloudflare WARP IPv6 endpoints to probe.", always = true)
+                    addAll(WarpEndpointPool.generateIpv6WarpCandidates(count = 6))
                 }
             }
-        )
-        warpDataPlane = dp
-        activeUnderlyingEngine = VpnEngineType.WARP_WIREGUARD
+            val completed = scanner.scan(
+                candidates = quickPool,
+                ispFingerprint = request.networkKey,
+                localPrivateKeyBase64 = privKey,
+                peerPublicKeyBase64 = peerPub
+            ).filterIsInstance<com.cybermux.vpn.scanner.ScanEvent.Completed>().firstOrNull()
 
-        val handshakeLatency = dp.startAndAwaitHandshake()
-        if (handshakeLatency < 0) {
-            val reason = dp.lastFailureReason ?: "Endpoint $host:$port did not complete WireGuard handshake."
-            teardownEnginesOnly()
+            completed?.results
+                ?.filter { it.qualityScore > 0.0 }
+                ?.take(3)
+                ?.forEach { ep ->
+                    val pair = ep.ip to ep.port
+                    if (pair !in candidateEndpoints) candidateEndpoints += pair
+                }
+
+            // Fallback to official Cloudflare WARP registration endpoint if quick scan yielded zero hits
+            val fallbackPair = WireGuardConfigParser.splitHostPort(creds.defaultEndpointV4) ?: ("162.159.192.1" to 2408)
+            if (candidateEndpoints.isEmpty()) candidateEndpoints += fallbackPair
+        }
+
+        val useDirectDataPlane = !request.proxyOnly && (
+            effectiveAmneziaJc > 0 ||
+                request.warpTransportMode == WarpTransportMode.WARP_PRO_AMNEZIA ||
+                request.warpTransportMode == WarpTransportMode.DIRECT_TUN ||
+                !singBoxRunner.isAvailable()
+            )
+
+        // Primary Path (v2.5.0): Native sing-box v1.14.11 WireGuard (supports BOTH VPN Mode & Proxy-only Mode!)
+        if (!useDirectDataPlane) {
+            if (!singBoxRunner.isAvailable()) {
+                if (failToStateMachine) {
+                    sm.markError(
+                        engine = VpnEngineType.WARP_WIREGUARD,
+                        code = "WG_NATIVE_MISSING",
+                        title = "Native WireGuard Core Missing",
+                        message = "sing-box native binary is required for WireGuard Proxy-only / Native mode.",
+                        remediation = "Switch WARP Transport Mode to Direct TUN in Settings -> VPN Engines."
+                    )
+                }
+                return false
+            }
+
+            var lastErr = "WireGuard native connection failed."
+            for ((idx, target) in candidateEndpoints.take(3).withIndex()) {
+                val (host, port) = target
+                val hostLabel = WarpEndpointPool.formatHostPort(host, port)
+                sm.updateStage(
+                    request.engine,
+                    ConnectionStage.HANDSHAKING,
+                    (52 + idx * 10).coerceAtMost(76),
+                    "Connecting WireGuard (${idx + 1}/${candidateEndpoints.take(3).size}): $hostLabel…"
+                )
+                logSafe("[WARP/WG] Trying native WireGuard endpoint $hostLabel…", always = true)
+
+                val socksPort = singBoxRunner.startWireGuard(
+                    privateKeyBase64 = privKey,
+                    peerPublicKeyBase64 = peerPub,
+                    endpointHost = host,
+                    endpointPort = port,
+                    clientIpv4 = "$ipv4Addr/32",
+                    clientIpv6 = ipv6Addr.takeIf { it.isNotBlank() }?.let { "$it/128" }.orEmpty(),
+                    presharedKeyBase64 = psk,
+                    reservedBytes = reservedList,
+                    allowedIps = allowedIps,
+                    mtu = effectiveMtu,
+                    keepaliveSec = keepaliveSec,
+                    dnsPrimary = request.dnsPrimary,
+                    enableIpv6 = request.enableIpv6,
+                    startupTimeoutMs = (request.connectionTimeoutSec.coerceIn(10, 40) * 1_000L),
+                    onLog = { logSafe(it) }
+                ).getOrElse { err ->
+                    lastErr = err.message ?: "Native WireGuard start failed"
+                    logSafe("[WARP/WG] Endpoint $hostLabel failed to launch: $lastErr", always = true)
+                    continue
+                }
+
+                activeUnderlyingEngine = VpnEngineType.WARP_WIREGUARD
+                val protoLabel = if (importedWg != null) {
+                    "WireGuard (${importedProfile?.name ?: "Custom"})"
+                } else {
+                    "Cloudflare WARP (Native WG)"
+                }
+                val verified = attachHevTunAndVerify(
+                    request = request,
+                    actualEngine = VpnEngineType.WARP_WIREGUARD,
+                    socksPort = socksPort,
+                    endpointLabel = hostLabel,
+                    protocolLabel = protoLabel,
+                    activeProfileName = importedProfile?.name ?: "Cloudflare WARP",
+                    udpOverUdp = true,
+                    useMapDns = false,
+                    failToStateMachine = false
+                )
+                if (verified) return true
+
+                lastErr = lastVerification?.error ?: "Endpoint $hostLabel did not carry verified traffic."
+                logSafe("[WARP/WG] Endpoint $hostLabel failed verification ($lastErr) — trying next candidate…", always = true)
+                teardownEnginesOnly()
+            }
+
             if (failToStateMachine) {
                 sm.markError(
-                    engine = request.engine,
-                    code = "HANDSHAKE_FAILED",
-                    title = "WireGuard Handshake Failed",
-                    message = reason,
-                    remediation = "Run Clean IP Scan or switch to Aether MASQUE (HTTP/2) if your ISP drops UDP."
+                    engine = VpnEngineType.WARP_WIREGUARD,
+                    code = "WARP_ALL_CANDIDATES_FAILED",
+                    title = "WARP / WireGuard Failed",
+                    message = lastErr,
+                    remediation = "Try WARP Pro (AmneziaWG Junk) in WARP Settings, run Clean IP Scan, or switch to Aether MASQUE (HTTP/2)."
                 )
             }
             return false
         }
 
-        sm.updateStage(request.engine, ConnectionStage.VERIFYING, 90, "Verifying live traffic & DNS through WireGuard…")
-        delay(300L)
-        val verify = qualityVerifier.verifyTunnel(
-            localSocksPort = null,
-            connectTimeMs = handshakeLatency,
-            measureThroughput = true,
-            isTor = false
-        )
-        lastVerification = verify
-        if (!verify.ok) {
-            logSafe("[WARP] Handshake succeeded (${handshakeLatency}ms) but end-to-end tunnel probe failed: ${verify.error}", always = true)
-            teardownEnginesOnly()
-            if (failToStateMachine) {
-                sm.markError(
-                    engine = request.engine,
-                    code = "TUNNEL_NO_TRAFFIC",
-                    title = "Tunnel Did Not Carry Traffic",
-                    message = "WireGuard handshake succeeded, but HTTPS connectivity check through the tunnel failed (${verify.error ?: "timeout"}).",
-                    remediation = "Your ISP may drop WireGuard data packets after handshake. Try Aether MASQUE (HTTP/2)."
-                )
+        // Direct Userspace Noise_IKpsk2 + AmneziaWG WARP Pro Data Plane Path (VPN Mode only)
+        var lastDirectErr = "WireGuard handshake failed."
+        for ((idx, target) in candidateEndpoints.take(3).withIndex()) {
+            val (host, port) = target
+            val hostLabel = WarpEndpointPool.formatHostPort(host, port)
+            val resolvedAddr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: run {
+                lastDirectErr = "Could not resolve WireGuard endpoint '$host'."
+                continue
             }
-            return false
+
+            sm.updateStage(request.engine, ConnectionStage.ESTABLISHING_TUN, 58, "Opening Android TUN interface…")
+            val tun = establishTunInterface(
+                ipv4 = ipv4Addr,
+                ipv6 = if (request.enableIpv6) ipv6Addr else "",
+                dnsPrimary = request.dnsPrimary,
+                dnsSecondary = request.dnsSecondary,
+                mtu = effectiveMtu,
+                disallowSelf = false,
+                splitMode = request.splitTunnelMode,
+                splitPackages = request.splitTunnelPackages
+            ) ?: run {
+                if (failToStateMachine) {
+                    sm.markError(
+                        request.engine,
+                        "TUN_DENIED",
+                        "VPN Interface Unavailable",
+                        "Android VpnService.Builder.establish() returned null.",
+                        "Confirm VPN permission and disable conflicting Always-On VPN profiles."
+                    )
+                }
+                return false
+            }
+            tunInterface = tun
+
+            val udpSocket = DatagramSocket()
+            if (!protect(udpSocket)) {
+                udpSocket.close()
+                teardownEnginesOnly()
+                if (failToStateMachine) {
+                    sm.markError(request.engine, "PROTECT_FAILED", "Socket Protection Failed", "Failed to protect UDP tunnel socket.")
+                }
+                return false
+            }
+
+            val awgNote = if (effectiveAmneziaJc > 0) " (AmneziaWG Jc=$effectiveAmneziaJc)" else ""
+            sm.updateStage(
+                request.engine,
+                ConnectionStage.HANDSHAKING,
+                (70 + idx * 5).coerceAtMost(84),
+                "Noise_IKpsk2 handshake$awgNote with $hostLabel…"
+            )
+            val dp = DirectWarpDataPlane(
+                socket = udpSocket,
+                endpointHost = host,
+                resolvedEndpoint = resolvedAddr,
+                endpointPort = port,
+                localPrivateKeyBase64 = privKey,
+                peerPublicKeyBase64 = peerPub,
+                tunInput = FileInputStream(tun.fileDescriptor),
+                tunOutput = FileOutputStream(tun.fileDescriptor),
+                mtu = effectiveMtu,
+                keepaliveSec = keepaliveSec,
+                presharedKeyBase64 = psk,
+                reservedBytes = reserved,
+                amneziaJc = effectiveAmneziaJc,
+                amneziaJmin = effectiveAmneziaJmin,
+                amneziaJmax = effectiveAmneziaJmax,
+                onLog = { logSafe("[WARP] $it") },
+                onFatalError = { reason ->
+                    logSafe("[WARP][FATAL] $reason", always = true)
+                    if (request.autoReconnect) {
+                        scheduleReconnect(request, reason)
+                    } else {
+                        sm.markError(request.engine, "WARP_STALL", "Tunnel Interrupted", reason)
+                        teardownEnginesOnly()
+                    }
+                }
+            )
+            warpDataPlane = dp
+            activeUnderlyingEngine = VpnEngineType.WARP_WIREGUARD
+
+            val handshakeLatency = dp.startAndAwaitHandshake()
+            if (handshakeLatency < 0) {
+                lastDirectErr = dp.lastFailureReason ?: "Endpoint $hostLabel did not complete WireGuard handshake."
+                logSafe("[WARP] Handshake failed on $hostLabel: $lastDirectErr", always = true)
+                teardownEnginesOnly()
+                continue
+            }
+
+            sm.updateStage(request.engine, ConnectionStage.VERIFYING, 90, "Verifying live traffic & DNS through WireGuard…")
+            delay(350L)
+            val verify = qualityVerifier.verifyTunnel(
+                localSocksPort = null,
+                connectTimeMs = handshakeLatency,
+                measureThroughput = true,
+                isTor = false
+            )
+            lastVerification = verify
+            if (!verify.ok) {
+                lastDirectErr = "WireGuard handshake succeeded on $hostLabel, but HTTPS connectivity check failed (${verify.error ?: "timeout"})."
+                logSafe("[WARP] $lastDirectErr", always = true)
+                teardownEnginesOnly()
+                continue
+            }
+
+            val protocolLabel = when {
+                importedWg != null && effectiveAmneziaJc > 0 -> "AmneziaWG (${importedProfile?.name ?: "Custom"})"
+                importedWg != null -> "WireGuard (${importedProfile?.name ?: "Custom"})"
+                effectiveAmneziaJc > 0 -> "WARP Pro (AmneziaWG)"
+                else -> "Cloudflare WARP (Direct TUN)"
+            }
+            val verifiedLatency = verify.latencyMs ?: handshakeLatency
+            logSafe("VPN interface established ($protocolLabel)", always = true)
+            logSafe("Traffic verified (${verifiedLatency}ms)", always = true)
+            logSafe("Connected successfully", always = true)
+            sm.markConnected(
+                engine = VpnEngineType.WARP_WIREGUARD,
+                endpointLabel = hostLabel,
+                protocolLabel = protocolLabel,
+                latencyMs = verifiedLatency,
+                measuredDownloadKbps = verify.downloadKbps,
+                measuredUploadKbps = verify.uploadKbps,
+                exitIp = verify.exitIp,
+                colo = verify.colo,
+                activeProfileName = importedProfile?.name ?: protocolLabel,
+                verifiedTraffic = true,
+                isDeviceWideVpn = true
+            )
+            updateNotification("Connected • $protocolLabel (${verifiedLatency}ms)")
+            startDirectWarpMetricsLoop(request = request, dpRef = { warpDataPlane }, initialLatencyMs = verifiedLatency)
+            refreshExitIpAsync(localSocksPort = null)
+            return true
         }
 
-        val protocolLabel = if (importedWg != null) "WireGuard (${importedProfile?.name ?: "Custom"})" else "WARP WireGuard"
-        val verifiedLatency = verify.latencyMs ?: handshakeLatency
-        logSafe("VPN interface established ($protocolLabel)", always = true)
-        logSafe("Traffic verified (${verifiedLatency}ms)", always = true)
-        logSafe("Connected successfully", always = true)
-        sm.markConnected(
-            engine = VpnEngineType.WARP_WIREGUARD,
-            endpointLabel = "$host:$port",
-            protocolLabel = protocolLabel,
-            latencyMs = verifiedLatency,
-            measuredDownloadKbps = verify.downloadKbps,
-            measuredUploadKbps = verify.uploadKbps,
-            exitIp = verify.exitIp,
-            colo = verify.colo,
-            activeProfileName = importedProfile?.name,
-            verifiedTraffic = true,
-            isDeviceWideVpn = true
-        )
-        updateNotification("Connected • $protocolLabel (${verifiedLatency}ms)")
-        startDirectWarpMetricsLoop(request = request, dpRef = { warpDataPlane }, initialLatencyMs = verifiedLatency)
-        refreshExitIpAsync(localSocksPort = null)
-        return true
+        if (failToStateMachine) {
+            sm.markError(
+                engine = request.engine,
+                code = "HANDSHAKE_FAILED",
+                title = "WireGuard / WARP Failed",
+                message = lastDirectErr,
+                remediation = "Run Clean IP Scan, switch WARP mode to Native WireGuard, or try Aether MASQUE (HTTP/2)."
+            )
+        }
+        return false
     }
 
     private suspend fun startAether(
@@ -1069,7 +1202,7 @@ class CyberMuxVpnService : VpnService() {
                     engine = request.engine,
                     code = "NO_PROFILE",
                     title = "No sing-box Profile Selected",
-                    message = "Import or select a VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, or JSON profile first.",
+                    message = "Import or select a VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, OpenVPN, WireGuard, or JSON profile first.",
                     remediation = "Open Profiles to import a configuration."
                 )
             }
@@ -1129,10 +1262,11 @@ class CyberMuxVpnService : VpnService() {
         }
 
         val socksPort = torRunner.start(
-            vpnMode = true,
+            vpnMode = !request.proxyOnly,
             autoRetry = request.torAutoRetry,
             bootstrapTimeoutSec = request.connectionTimeoutSec.coerceAtLeast(45),
             exitCountryCode = request.torExitCountryCode,
+            upstreamProxyUrl = request.torUpstreamProxy,
             onLog = { logSafe(it) }
         ).getOrElse { err ->
             monitorJob.cancel()
@@ -1141,7 +1275,7 @@ class CyberMuxVpnService : VpnService() {
                 code = "TOR_BOOTSTRAP_FAILED",
                 title = "Tor Bootstrap Failed",
                 message = err.message ?: "Tor could not complete circuit bootstrap.",
-                remediation = "Your ISP may block public Tor directory guards. Try Aether MASQUE (HTTP/2) or your Personal Worker."
+                remediation = "Configure an upstream SOCKS5/HTTP proxy in Tor settings or try Aether MASQUE (HTTP/2)."
             )
             return false
         }
@@ -1193,17 +1327,27 @@ class CyberMuxVpnService : VpnService() {
                     engine = VpnEngineType.PSIPHON,
                     code = "PSIPHON_NO_SPONSOR",
                     title = "Psiphon Not Configured",
-                    message = "psiphon-tunnel-core requires a Sponsor ID. CyberMux never ships a fake sponsor identity.",
-                    remediation = "Open the Psiphon screen, enter your Sponsor ID, then connect."
+                    message = "psiphon-tunnel-core requires an authorized Sponsor ID. MuxVpn never fabricates sponsor credentials.",
+                    remediation = "Open the Psiphon configuration screen, enter your Sponsor ID (or import psiphon_config.json), then connect."
                 )
             }
             return false
         }
 
-        sm.updateStage(request.engine, ConnectionStage.HANDSHAKING, 35, "Starting psiphon-tunnel-core…")
+        psiphonRunner.setSocketProtector { fd -> protect(fd) }
+        sm.updateStage(
+            request.engine,
+            ConnectionStage.HANDSHAKING,
+            32,
+            "Starting Psiphon (${request.psiphonTransportStrategy.displayName})…"
+        )
         val socksPort = psiphonRunner.start(
             sponsorId = request.psiphonSponsorId,
+            propagationChannelId = request.psiphonPropagationChannelId,
             egressRegion = request.psiphonEgressRegion,
+            transportStrategy = request.psiphonTransportStrategy,
+            upstreamProxyUrl = request.psiphonUpstreamProxy,
+            embeddedServerEntries = request.psiphonEmbeddedServers,
             timeoutSec = request.connectionTimeoutSec.coerceAtLeast(60),
             onLog = { logSafe(it) }
         ).getOrElse { err ->
@@ -1213,20 +1357,21 @@ class CyberMuxVpnService : VpnService() {
                     engine = VpnEngineType.PSIPHON,
                     code = "PSIPHON_START_FAILED",
                     title = "Psiphon Start Failed",
-                    message = err.message ?: "psiphon-tunnel-core could not start.",
-                    remediation = "Check your Sponsor ID and internet connectivity, or try another engine."
+                    message = err.message ?: "psiphon-tunnel-core could not establish a tunnel.",
+                    remediation = "Verify your Sponsor ID / Propagation Channel ID, try another transport strategy (CDN Fronting / Auto), or switch engine."
                 )
             }
             return false
         }
 
         activeUnderlyingEngine = VpnEngineType.PSIPHON
+        val regionTag = psiphonRunner.status.value.connectedRegion.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
         val ok = attachHevTunAndVerify(
             request = request,
             actualEngine = VpnEngineType.PSIPHON,
             socksPort = socksPort,
-            endpointLabel = "Psiphon Network",
-            protocolLabel = "Psiphon (SOCKS5)",
+            endpointLabel = "Psiphon Network$regionTag",
+            protocolLabel = "Psiphon • ${request.psiphonTransportStrategy.displayName}",
             activeProfileName = "Psiphon",
             udpOverUdp = true,
             useMapDns = false,
@@ -1399,7 +1544,7 @@ class CyberMuxVpnService : VpnService() {
                 ticks++
                 val alive = when (underlyingEngine) {
                     VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
-                    VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER -> singBoxRunner.isAlive()
+                    VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER, VpnEngineType.WARP_WIREGUARD -> singBoxRunner.isAlive()
                     VpnEngineType.TOR -> torRunner.isAlive()
                     VpnEngineType.PSIPHON -> psiphonRunner.isAlive()
                     else -> true
@@ -1456,7 +1601,7 @@ class CyberMuxVpnService : VpnService() {
         splitPackages: List<String>
     ): ParcelFileDescriptor? {
         val builder = Builder()
-            .setSession("CyberMux")
+            .setSession("MuxVpn")
             .setMtu(mtu.coerceIn(1200, 1480))
             .addAddress(ipv4, 30)
             .addRoute("0.0.0.0", 0)
@@ -1510,7 +1655,7 @@ class CyberMuxVpnService : VpnService() {
                 ticks++
                 val alive = when (underlyingEngine) {
                     VpnEngineType.AETHER_MASQUE -> aetherRunner.isAlive()
-                    VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER -> singBoxRunner.isAlive()
+                    VpnEngineType.SING_BOX, VpnEngineType.PERSONAL_WORKER, VpnEngineType.WARP_WIREGUARD -> singBoxRunner.isAlive()
                     VpnEngineType.TOR -> torRunner.isAlive()
                     VpnEngineType.PSIPHON -> psiphonRunner.isAlive()
                     else -> true
@@ -1751,10 +1896,10 @@ class CyberMuxVpnService : VpnService() {
             val nm = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "CyberMux VPN Status",
+                "MuxVpn VPN Status",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Active CyberMux VPN tunnel status"
+                description = "Active MuxVpn VPN tunnel status"
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -1779,7 +1924,7 @@ class CyberMuxVpnService : VpnService() {
             )
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("CyberMux")
+            .setContentTitle("MuxVpn")
             .setContentText(statusText)
             .setSmallIcon(R.drawable.ic_vpn_notification)
             .setContentIntent(contentPending)

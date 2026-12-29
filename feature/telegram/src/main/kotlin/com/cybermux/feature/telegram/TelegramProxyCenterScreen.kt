@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,12 +57,13 @@ import com.cybermux.core.model.TelegramProxyKind
 import java.text.DateFormat
 import java.util.Date
 
-private enum class TelegramFilterTab { ALL, MTPROTO, WEB }
+private enum class TelegramFilterTab { ALL, MTPROTO, SOCKS5, HTTP_HTTPS, WEB }
 
 /**
- * Telegram Proxy Center — full management UI over the on-device `telegram_proxies` Room table.
- * Supports MTProto (`tg://proxy`, `https://t.me/proxy`) and Telegram Web proxy URLs, live probing,
- * Best Available ranking, favorites, pruning, and safe coexistence guidance alongside device VPNs.
+ * MuxVpn v2.5.0 Telegram Proxy Center:
+ * Cleanly separates MTProto (standard/dd/ee Fake-TLS), SOCKS5, HTTP/HTTPS Proxy, and Telegram Web
+ * with real protocol-matched probes, Auto Scan from public HTTPS feeds, Best Available ranking,
+ * and direct `tg://proxy` / `tg://socks` Telegram handoff.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,6 +80,7 @@ fun TelegramProxyCenterScreen(
     onOpenInTelegram: (String) -> Unit,
     onShareLink: (String) -> Unit,
     onBack: () -> Unit,
+    onAutoScanPublicSources: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalCyberStrings.current
@@ -92,6 +93,8 @@ fun TelegramProxyCenterScreen(
         val base = when (selectedTab) {
             TelegramFilterTab.ALL -> proxies
             TelegramFilterTab.MTPROTO -> proxies.filter { it.kind == TelegramProxyKind.MTPROTO }
+            TelegramFilterTab.SOCKS5 -> proxies.filter { it.kind == TelegramProxyKind.SOCKS5 }
+            TelegramFilterTab.HTTP_HTTPS -> proxies.filter { it.kind == TelegramProxyKind.HTTP_HTTPS }
             TelegramFilterTab.WEB -> proxies.filter { it.kind == TelegramProxyKind.WEB }
         }
         base.sortedWith(
@@ -150,6 +153,11 @@ fun TelegramProxyCenterScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = cyber.accentPrimary
                         )
+                        Text(
+                            text = strings.telegramCloudflareHonestNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -178,23 +186,41 @@ fun TelegramProxyCenterScreen(
                     shape = RoundedCornerShape(12.dp)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        if (importText.isNotBlank()) {
-                            onImportLinks(importText)
-                            importText = ""
-                        }
-                    },
-                    enabled = importText.isNotBlank(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("telegram_import_btn"),
-                    shape = RoundedCornerShape(12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(CyberIcons.TelegramPlane, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(strings.telegramImportBtn)
+                    Button(
+                        onClick = {
+                            if (importText.isNotBlank()) {
+                                onImportLinks(importText)
+                                importText = ""
+                            }
+                        },
+                        enabled = importText.isNotBlank(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("telegram_import_btn"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(CyberIcons.TelegramPlane, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.telegramImportBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onAutoScanPublicSources,
+                        enabled = !isProbing,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("telegram_auto_scan_btn"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(CyberIcons.Radar, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(strings.telegramAutoScanBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
                 feedback?.let { fb ->
                     Spacer(modifier = Modifier.height(8.dp))
@@ -228,10 +254,12 @@ fun TelegramProxyCenterScreen(
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val mtprotoCount = proxies.count { it.kind == TelegramProxyKind.MTPROTO }
+                    val mtCount = proxies.count { it.kind == TelegramProxyKind.MTPROTO }
+                    val socksCount = proxies.count { it.kind == TelegramProxyKind.SOCKS5 }
+                    val httpCount = proxies.count { it.kind == TelegramProxyKind.HTTP_HTTPS }
                     val webCount = proxies.count { it.kind == TelegramProxyKind.WEB }
                     FilterChip(
                         selected = selectedTab == TelegramFilterTab.ALL,
@@ -241,7 +269,17 @@ fun TelegramProxyCenterScreen(
                     FilterChip(
                         selected = selectedTab == TelegramFilterTab.MTPROTO,
                         onClick = { selectedTab = TelegramFilterTab.MTPROTO },
-                        label = { Text("${strings.telegramKindMtproto} ($mtprotoCount)") }
+                        label = { Text("${strings.telegramKindMtproto} ($mtCount)") }
+                    )
+                    FilterChip(
+                        selected = selectedTab == TelegramFilterTab.SOCKS5,
+                        onClick = { selectedTab = TelegramFilterTab.SOCKS5 },
+                        label = { Text("${strings.telegramKindSocks5} ($socksCount)") }
+                    )
+                    FilterChip(
+                        selected = selectedTab == TelegramFilterTab.HTTP_HTTPS,
+                        onClick = { selectedTab = TelegramFilterTab.HTTP_HTTPS },
+                        label = { Text("${strings.telegramKindHttp} ($httpCount)") }
                     )
                     FilterChip(
                         selected = selectedTab == TelegramFilterTab.WEB,
@@ -330,6 +368,8 @@ private fun ProxyCard(
     val title = proxy.displayName.ifBlank { "${proxy.server}:${proxy.port}" }
     val kindLabel = when (proxy.kind) {
         TelegramProxyKind.MTPROTO -> strings.telegramKindMtproto
+        TelegramProxyKind.SOCKS5 -> strings.telegramKindSocks5
+        TelegramProxyKind.HTTP_HTTPS -> strings.telegramKindHttp
         TelegramProxyKind.WEB -> strings.telegramKindWeb
     }
     val accent = when {
@@ -359,10 +399,17 @@ private fun ProxyCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val subtitleLine = buildString {
+                    append(proxy.sourceLabel.take(24).ifBlank { kindLabel })
+                    if (proxy.secretVariant.isNotBlank()) append(" • ${proxy.secretVariant}")
+                    if (proxy.fakeTlsSni.isNotBlank()) append(" (${proxy.fakeTlsSni})")
+                }
                 Text(
-                    text = proxy.sourceLabel.take(24).ifBlank { kindLabel },
+                    text = subtitleLine,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -420,10 +467,19 @@ private fun ProxyCard(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            TextButton(onClick = { onOpenInTelegram(proxy.shareLink()) }) {
-                Icon(CyberIcons.TelegramPlane, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(strings.telegramOpenInTelegramBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            val deepLink = proxy.telegramAppDeepLink()
+            if (deepLink != null) {
+                TextButton(onClick = { onOpenInTelegram(deepLink) }) {
+                    Icon(CyberIcons.TelegramPlane, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(strings.telegramOpenInTelegramBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+            } else if (proxy.kind == TelegramProxyKind.WEB) {
+                TextButton(onClick = { onOpenInTelegram(proxy.shareLink()) }) {
+                    Icon(CyberIcons.OpenExternal, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(strings.aiOpenServiceBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
             }
             TextButton(onClick = { clipboard.setText(AnnotatedString(proxy.shareLink())) }) {
                 Icon(CyberIcons.Copy, contentDescription = null, modifier = Modifier.size(15.dp))

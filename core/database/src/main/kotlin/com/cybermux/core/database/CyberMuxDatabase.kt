@@ -142,8 +142,10 @@ data class PersonalWorkerEntity(
     val proxyIpFallback: String,
     val dohUpstream: String,
     val enableTlsFragment: Boolean,
-    // BPB-inspired template extras (schema v3):
+    // BPB-inspired template extras (schema v3 & v4):
     val enableTrojan: Boolean,
+    val useTrojanClient: Boolean = false,
+    val customDomain: String = "",
     val blockAdsRouting: Boolean,
     val nat64Prefix: String,
     val createdAtEpochMs: Long,
@@ -362,6 +364,10 @@ data class TelegramProxyEntity(
     val server: String,
     val port: Int,
     val secret: String,
+    val username: String = "",
+    val password: String = "",
+    val fakeTlsSni: String = "",
+    val secretVariant: String = "",
     val rawLink: String,
     val sourceLabel: String,
     val displayName: String,
@@ -388,6 +394,8 @@ fun PersonalWorkerEntity.toDomain(): PersonalWorkerConfig = PersonalWorkerConfig
     dohUpstream = dohUpstream,
     enableTlsFragment = enableTlsFragment,
     enableTrojan = enableTrojan,
+    useTrojanClient = useTrojanClient,
+    customDomain = customDomain,
     blockAdsRouting = blockAdsRouting,
     nat64Prefix = nat64Prefix,
     createdAtEpochMs = createdAtEpochMs,
@@ -413,6 +421,8 @@ fun PersonalWorkerConfig.toEntity(): PersonalWorkerEntity = PersonalWorkerEntity
     dohUpstream = dohUpstream,
     enableTlsFragment = enableTlsFragment,
     enableTrojan = enableTrojan,
+    useTrojanClient = useTrojanClient,
+    customDomain = customDomain,
     blockAdsRouting = blockAdsRouting,
     nat64Prefix = nat64Prefix,
     createdAtEpochMs = createdAtEpochMs,
@@ -466,6 +476,10 @@ fun TelegramProxyEntity.toDomain(): TelegramProxyEndpoint = TelegramProxyEndpoin
     server = server,
     port = port,
     secret = secret,
+    username = username,
+    password = password,
+    fakeTlsSni = fakeTlsSni,
+    secretVariant = secretVariant,
     rawLink = rawLink,
     sourceLabel = sourceLabel,
     displayName = displayName,
@@ -484,6 +498,10 @@ fun TelegramProxyEndpoint.toEntity(): TelegramProxyEntity = TelegramProxyEntity(
     server = server,
     port = port,
     secret = secret,
+    username = username,
+    password = password,
+    fakeTlsSni = fakeTlsSni,
+    secretVariant = secretVariant,
     rawLink = rawLink,
     sourceLabel = sourceLabel,
     displayName = displayName,
@@ -674,7 +692,7 @@ interface TelegramProxyDao {
         PublicProxyEntity::class,
         TelegramProxyEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class CyberMuxDatabase : RoomDatabase() {
@@ -805,6 +823,17 @@ abstract class CyberMuxDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE personal_workers ADD COLUMN useTrojanClient INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE personal_workers ADD COLUMN customDomain TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE telegram_proxies ADD COLUMN username TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE telegram_proxies ADD COLUMN password TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE telegram_proxies ADD COLUMN fakeTlsSni TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE telegram_proxies ADD COLUMN secretVariant TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: CyberMuxDatabase? = null
 
@@ -815,7 +844,7 @@ abstract class CyberMuxDatabase : RoomDatabase() {
                     CyberMuxDatabase::class.java,
                     "cybermux_local.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }

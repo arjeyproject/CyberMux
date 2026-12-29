@@ -61,12 +61,52 @@ class TelegramProxyLinkParserTest {
     }
 
     @Test
-    fun `rejects socks links honestly`() {
-        val result = TelegramProxyLinkParser.parse(
-            "tg://socks?server=1.2.3.4&port=1080&user=u&pass=p"
-        )
-        assertEquals(0, result.entries.size)
-        assertTrue(result.firstError!!.contains("SOCKS5"))
+    fun `parses tg socks, tme socks, and socks5 links into SOCKS5 category`() {
+        val tgSocks = TelegramProxyLinkParser.parse("tg://socks?server=1.2.3.4&port=1080&user=alice&pass=bob")
+        assertEquals(1, tgSocks.entries.size)
+        val ep = tgSocks.entries.first()
+        assertEquals(TelegramProxyKind.SOCKS5, ep.kind)
+        assertEquals("1.2.3.4", ep.server)
+        assertEquals(1080, ep.port)
+        assertEquals("alice", ep.username)
+        assertEquals("bob", ep.password)
+
+        val tmeSocks = TelegramProxyLinkParser.parse("https://t.me/socks?server=socks.example.net&port=1081")
+        assertEquals(1, tmeSocks.entries.size)
+        assertEquals(TelegramProxyKind.SOCKS5, tmeSocks.entries.first().kind)
+
+        val uriSocks = TelegramProxyLinkParser.parse("socks5://u:p@5.6.7.8:1080")
+        assertEquals(1, uriSocks.entries.size)
+        assertEquals(TelegramProxyKind.SOCKS5, uriSocks.entries.first().kind)
+        assertEquals("u", uriSocks.entries.first().username)
+    }
+
+    @Test
+    fun `parses MTProto ee Fake-TLS secret with SNI domain, Base64url secret, and host port secret`() {
+        // ee + 16-byte key (32 hex) + hex("cloudflare.com")
+        val domainHex = "cloudflare.com".toByteArray().joinToString("") { "%02x".format(it) }
+        val eeSecret = "ee" + "a".repeat(32) + domainHex
+        val fakeTls = TelegramProxyLinkParser.parse("tg://proxy?server=198.51.100.10&port=443&secret=$eeSecret")
+        assertEquals(1, fakeTls.entries.size)
+        val ep = fakeTls.entries.first()
+        assertEquals(TelegramProxyKind.MTPROTO, ep.kind)
+        assertEquals("ee-faketls", ep.secretVariant)
+        assertEquals("cloudflare.com", ep.fakeTlsSni)
+
+        val compact = TelegramProxyLinkParser.parse("198.51.100.11:8443:${"b".repeat(32)}")
+        assertEquals(1, compact.entries.size)
+        assertEquals(TelegramProxyKind.MTPROTO, compact.entries.first().kind)
+        assertEquals("198.51.100.11", compact.entries.first().server)
+    }
+
+    @Test
+    fun `parses http-proxy entries into HTTP_HTTPS category`() {
+        val res = TelegramProxyLinkParser.parse("http-proxy://proxy.example.org:8080")
+        assertEquals(1, res.entries.size)
+        val ep = res.entries.first()
+        assertEquals(TelegramProxyKind.HTTP_HTTPS, ep.kind)
+        assertEquals("proxy.example.org", ep.server)
+        assertEquals(8080, ep.port)
     }
 
     @Test

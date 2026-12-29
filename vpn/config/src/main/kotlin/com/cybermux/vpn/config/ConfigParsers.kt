@@ -23,10 +23,24 @@ data class WireGuardConfig(
     val endpointPort: Int,
     val allowedIps: List<String> = listOf("0.0.0.0/0", "::/0"),
     val persistentKeepalive: Int = 25,
-    val presharedKey: String? = null
+    val presharedKey: String? = null,
+    val reservedBytes: List<Int> = emptyList(),
+    val amneziaJc: Int = 0,
+    val amneziaJmin: Int = 0,
+    val amneziaJmax: Int = 0,
+    val amneziaS1: Int = 0,
+    val amneziaS2: Int = 0,
+    val amneziaH1: Long = 1L,
+    val amneziaH2: Long = 2L,
+    val amneziaH3: Long = 3L,
+    val amneziaH4: Long = 4L
 ) {
     val endpointAddress: String
         get() = if (endpointHost.contains(':')) "[$endpointHost]:$endpointPort" else "$endpointHost:$endpointPort"
+
+    val hasAmneziaObfuscation: Boolean
+        get() = amneziaJc > 0 || amneziaS1 > 0 || amneziaS2 > 0 ||
+            amneziaH1 != 1L || amneziaH2 != 2L || amneziaH3 != 3L || amneziaH4 != 4L
 
     fun toWgQuickString(): String = buildString {
         appendLine("[Interface]")
@@ -34,6 +48,17 @@ data class WireGuardConfig(
         appendLine("Address = ${addresses.joinToString(", ")}")
         if (dnsServers.isNotEmpty()) appendLine("DNS = ${dnsServers.joinToString(", ")}")
         appendLine("MTU = $mtu")
+        if (amneziaJc > 0) {
+            appendLine("Jc = $amneziaJc")
+            appendLine("Jmin = $amneziaJmin")
+            appendLine("Jmax = $amneziaJmax")
+            appendLine("S1 = $amneziaS1")
+            appendLine("S2 = $amneziaS2")
+            appendLine("H1 = $amneziaH1")
+            appendLine("H2 = $amneziaH2")
+            appendLine("H3 = $amneziaH3")
+            appendLine("H4 = $amneziaH4")
+        }
         appendLine()
         appendLine("[Peer]")
         appendLine("PublicKey = $peerPublicKey")
@@ -43,6 +68,23 @@ data class WireGuardConfig(
         if (persistentKeepalive > 0) appendLine("PersistentKeepalive = $persistentKeepalive")
     }
 }
+
+data class OpenVpnConfig(
+    val remoteHost: String,
+    val remotePort: Int = 1194,
+    val proto: String = "udp",
+    val cipher: String = "AES-256-GCM",
+    val auth: String = "SHA256",
+    val caPem: String = "",
+    val certPem: String = "",
+    val keyPem: String = "",
+    val tlsAuthPem: String = "",
+    val tlsCryptPem: String = "",
+    val keyDirection: Int? = null,
+    val username: String = "",
+    val password: String = "",
+    val mssFix: Int? = null
+)
 
 sealed interface ConfigParseResult<out T> {
     data class Ok<T>(val value: T) : ConfigParseResult<T>
@@ -96,6 +138,10 @@ object WireGuardConfigParser {
         val mtu = iface["mtu"]?.toIntOrNull()?.coerceIn(1200, 1480) ?: 1280
         val keepalive = peer["persistentkeepalive"]?.toIntOrNull()?.coerceIn(0, 600) ?: 25
         val psk = peer["presharedkey"]?.takeIf { isValidWgBase64Key(it) }
+        val reserved = (iface["reserved"] ?: peer["reserved"])?.split(',')
+            ?.mapNotNull { it.trim().toIntOrNull()?.takeIf { b -> b in 0..255 } }
+            ?.takeIf { it.size == 3 }
+            .orEmpty()
 
         return ConfigParseResult.Ok(
             WireGuardConfig(
@@ -108,7 +154,17 @@ object WireGuardConfigParser {
                 endpointPort = port,
                 allowedIps = allowed,
                 persistentKeepalive = keepalive,
-                presharedKey = psk
+                presharedKey = psk,
+                reservedBytes = reserved,
+                amneziaJc = iface["jc"]?.toIntOrNull()?.coerceIn(0, 128) ?: 0,
+                amneziaJmin = iface["jmin"]?.toIntOrNull()?.coerceIn(0, 1280) ?: 0,
+                amneziaJmax = iface["jmax"]?.toIntOrNull()?.coerceIn(0, 1280) ?: 0,
+                amneziaS1 = iface["s1"]?.toIntOrNull()?.coerceIn(0, 1132) ?: 0,
+                amneziaS2 = iface["s2"]?.toIntOrNull()?.coerceIn(0, 1188) ?: 0,
+                amneziaH1 = iface["h1"]?.toLongOrNull() ?: 1L,
+                amneziaH2 = iface["h2"]?.toLongOrNull() ?: 2L,
+                amneziaH3 = iface["h3"]?.toLongOrNull() ?: 3L,
+                amneziaH4 = iface["h4"]?.toLongOrNull() ?: 4L
             )
         )
     }
@@ -136,9 +192,164 @@ object WireGuardConfigParser {
     }
 }
 
+/**
+ * Security-hardened inline OpenVPN (.ovpn) parser for native sing-box v1.14.11 (`openvpn-client`).
+ * Explicitly rejects shell-execution directives (`up`, `down`, `plugin`, `script-security`, `route-up`).
+ */
+object OpenVpnConfigParser {
+    private const val MAX_BYTES = 262_144
+    private val dangerousDirectives = setOf("up", "down", "plugin", "script-security", "route-up", "ipchange", "learn-address")
+
+    fun looksLikeOpenVpn(raw: String): Boolean {
+        val lower = raw.lowercase()
+        return (lower.contains("\nremote ") || lower.startsWith("remote ")) &&
+            (lower.contains("<ca>") || lower.contains("dev tun") || lower.contains("proto udp") || lower.contains("proto tcp"))
+    }
+
+    fun parse(raw: String): ConfigParseResult<OpenVpnConfig> {
+        if (raw.isBlank() || raw.toByteArray(Charsets.UTF_8).size > MAX_BYTES || raw.contains('\u0000')) {
+            return ConfigParseResult.Error("OpenVPN .ovpn file is empty, oversized (>256 KB), or invalid.")
+        }
+        var remoteHost = ""
+        var remotePort = 1194
+        var proto = "udp"
+        var cipher = "AES-256-GCM"
+        var auth = "SHA256"
+        var keyDirection: Int? = null
+        var mssFix: Int? = null
+        var activeBlock: String? = null
+        val blocks = mutableMapOf<String, StringBuilder>()
+
+        for (rawLine in raw.lineSequence()) {
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith(";")) continue
+            if (activeBlock != null) {
+                if (line.equals("</$activeBlock>", ignoreCase = true)) {
+                    activeBlock = null
+                } else {
+                    blocks.getOrPut(activeBlock) { StringBuilder() }.appendLine(line)
+                }
+                continue
+            }
+            if (line.startsWith("<") && line.endsWith(">") && !line.startsWith("</")) {
+                activeBlock = line.substring(1, line.length - 1).lowercase()
+                blocks[activeBlock] = StringBuilder()
+                continue
+            }
+            val tokens = line.split(Regex("\\s+"))
+            val directive = tokens.first().lowercase()
+            if (directive in dangerousDirectives) {
+                return ConfigParseResult.Error("Rejected unsafe OpenVPN script directive '$directive'.")
+            }
+            when (directive) {
+                "remote" -> {
+                    if (tokens.size >= 2 && remoteHost.isBlank()) {
+                        remoteHost = tokens[1]
+                        tokens.getOrNull(2)?.toIntOrNull()?.takeIf { it in 1..65535 }?.let { remotePort = it }
+                        tokens.getOrNull(3)?.lowercase()?.let { p ->
+                            if (p.startsWith("tcp")) proto = "tcp" else if (p.startsWith("udp")) proto = "udp"
+                        }
+                    }
+                }
+                "proto" -> {
+                    val p = tokens.getOrNull(1)?.lowercase().orEmpty()
+                    if (p.startsWith("tcp")) proto = "tcp" else if (p.startsWith("udp")) proto = "udp"
+                }
+                "cipher", "data-ciphers-fallback" -> tokens.getOrNull(1)?.let { cipher = it }
+                "data-ciphers" -> tokens.getOrNull(1)?.substringBefore(':')?.takeIf { it.isNotBlank() }?.let { cipher = it }
+                "auth" -> tokens.getOrNull(1)?.let { auth = it }
+                "key-direction" -> keyDirection = tokens.getOrNull(1)?.toIntOrNull()
+                "mssfix" -> mssFix = tokens.getOrNull(1)?.toIntOrNull()
+            }
+        }
+
+        if (remoteHost.isBlank() || remoteHost.contains("..")) {
+            return ConfigParseResult.Error("OpenVPN .ovpn missing valid 'remote <host> <port>' directive.")
+        }
+        val caPem = blocks["ca"]?.toString()?.trim().orEmpty()
+        if (caPem.isBlank()) {
+            return ConfigParseResult.Error("OpenVPN .ovpn must include an inline <ca>...</ca> certificate block.")
+        }
+        val authLines = blocks["auth-user-pass"]?.toString()?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+
+        return ConfigParseResult.Ok(
+            OpenVpnConfig(
+                remoteHost = remoteHost,
+                remotePort = remotePort,
+                proto = proto,
+                cipher = cipher,
+                auth = auth,
+                caPem = caPem,
+                certPem = blocks["cert"]?.toString()?.trim().orEmpty(),
+                keyPem = blocks["key"]?.toString()?.trim().orEmpty(),
+                tlsAuthPem = blocks["tls-auth"]?.toString()?.trim().orEmpty(),
+                tlsCryptPem = blocks["tls-crypt"]?.toString()?.trim().orEmpty(),
+                keyDirection = keyDirection,
+                username = authLines.getOrNull(0).orEmpty(),
+                password = authLines.getOrNull(1).orEmpty(),
+                mssFix = mssFix
+            )
+        )
+    }
+}
+
+data class BatchProfileParseResult(
+    val profiles: List<ProxyProfile>,
+    val errorCount: Int,
+    val firstError: String?
+)
+
 object ProxyUriParser {
     private const val MAX_BYTES = 262_144
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    /**
+     * Parses a multi-line or Base64-encoded subscription payload containing multiple proxy links
+     * (`vless://`, `vmess://`, `trojan://`, `ss://`, `hy2://`, `tuic://`, `socks5://`, `http://`).
+     * Never silently drops malformed entries; returns exact error count and first diagnostic message.
+     */
+    fun parseMultipleProfiles(rawInput: String, maxProfiles: Int = 200): BatchProfileParseResult {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) {
+            return BatchProfileParseResult(emptyList(), 1, "Subscription or batch input is empty.")
+        }
+
+        // Single JSON, WireGuard .conf, or OpenVPN .ovpn document
+        if ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+            (trimmed.contains("[Interface]", true) && trimmed.contains("[Peer]", true)) ||
+            OpenVpnConfigParser.looksLikeOpenVpn(trimmed)
+        ) {
+            return when (val single = parseProfile(trimmed)) {
+                is ConfigParseResult.Ok -> BatchProfileParseResult(listOf(single.value), 0, null)
+                is ConfigParseResult.Error -> BatchProfileParseResult(emptyList(), 1, single.message)
+            }
+        }
+
+        val expanded = if (!trimmed.contains("://") && !trimmed.contains('\n')) {
+            decodeBase64Flexible(trimmed)?.takeIf { it.contains("://") } ?: trimmed
+        } else {
+            trimmed
+        }
+
+        val profiles = mutableListOf<ProxyProfile>()
+        val errors = mutableListOf<String>()
+        expanded.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .distinct()
+            .take(maxProfiles)
+            .forEach { line ->
+                when (val res = parseProfile(line)) {
+                    is ConfigParseResult.Ok -> profiles += res.value
+                    is ConfigParseResult.Error -> errors += res.message
+                }
+            }
+        return BatchProfileParseResult(
+            profiles = profiles,
+            errorCount = errors.size,
+            firstError = errors.firstOrNull()
+        )
+    }
 
     fun parseProfile(rawInput: String, fallbackName: String = ""): ConfigParseResult<ProxyProfile> {
         val raw = rawInput.trim()
@@ -146,7 +357,7 @@ object ProxyUriParser {
             return ConfigParseResult.Error("Profile input is empty, oversized (>256 KB), or invalid.")
         }
 
-        // Check WireGuard INI config
+        // Check WireGuard / AmneziaWG INI config
         if (raw.contains("[Interface]", ignoreCase = true) && raw.contains("[Peer]", ignoreCase = true)) {
             return when (val wg = WireGuardConfigParser.parse(raw)) {
                 is ConfigParseResult.Error -> wg
@@ -165,6 +376,25 @@ object ProxyUriParser {
             }
         }
 
+        // Check inline OpenVPN (.ovpn) config
+        if (OpenVpnConfigParser.looksLikeOpenVpn(raw)) {
+            return when (val ovpn = OpenVpnConfigParser.parse(raw)) {
+                is ConfigParseResult.Error -> ovpn
+                is ConfigParseResult.Ok -> ConfigParseResult.Ok(
+                    ProxyProfile(
+                        id = UUID.randomUUID().toString(),
+                        name = fallbackName.ifBlank { "OpenVPN ${ovpn.value.remoteHost}" },
+                        protocol = ProxyProtocol.OPENVPN,
+                        engineType = VpnEngineType.SING_BOX,
+                        host = ovpn.value.remoteHost,
+                        port = ovpn.value.remotePort,
+                        rawConfig = raw,
+                        createdAtEpochMs = System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+
         // Check raw sing-box JSON config
         if (raw.startsWith("{") && raw.endsWith("}")) {
             if (raw.contains("file://", ignoreCase = true) || raw.contains("../")) {
@@ -172,8 +402,8 @@ object ProxyUriParser {
             }
             val parsed = runCatching { json.parseToJsonElement(raw).jsonObject }.getOrNull()
                 ?: return ConfigParseResult.Error("Malformed JSON configuration.")
-            if (!parsed.containsKey("outbounds")) {
-                return ConfigParseResult.Error("JSON config must contain an 'outbounds' array.")
+            if (!parsed.containsKey("outbounds") && !parsed.containsKey("endpoints")) {
+                return ConfigParseResult.Error("JSON config must contain an 'outbounds' or 'endpoints' array.")
             }
             return ConfigParseResult.Ok(
                 ProxyProfile(
@@ -200,7 +430,7 @@ object ProxyUriParser {
             "vmess" -> parseVmess(raw, fallbackName)
             "ss" -> parseShadowsocks(raw, fallbackName)
             else -> ConfigParseResult.Error(
-                "Unsupported configuration format. Supported: vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, socks5://, http://, WireGuard .conf, or sing-box JSON."
+                "Unsupported configuration format. Supported: vless://, vmess://, trojan://, ss://, hysteria2://, tuic://, socks5://, http://, WireGuard .conf, OpenVPN .ovpn, or sing-box JSON."
             )
         }
     }
@@ -354,7 +584,7 @@ object ProfileBundleManager {
         }
         val bundle = runCatching {
             json.decodeFromString(ProfileBackupBundle.serializer(), trimmed)
-        }.getOrNull() ?: return ConfigParseResult.Error("Invalid CyberMux profile backup JSON format.")
+        }.getOrNull() ?: return ConfigParseResult.Error("Invalid MuxVpn profile backup JSON format.")
 
         val existingFps = existing.map { duplicateFingerprint(it) }.toMutableSet()
         val imported = mutableListOf<ProxyProfile>()

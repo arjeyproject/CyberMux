@@ -47,26 +47,40 @@ class ScannerAndCryptoTest {
         val senderSession = NoiseWireGuard.Session(receiveKey = recvKey, sendKey = sendKey)
         val receiverSession = NoiseWireGuard.Session(receiveKey = sendKey, sendKey = recvKey)
 
-        val payload = "CyberMux-WG-Payload".toByteArray()
-        val (wirePkt, nextSender) = NoiseWireGuard.buildTransport(42, senderSession, payload)
+        // Build realistic 20-byte IPv4 header packet so RFC 5.4.6 16-byte padding (32B on wire) trims cleanly to 20B
+        val ipv4Payload = ByteArray(20).also {
+            it[0] = 0x45.toByte()
+            it[2] = 0x00
+            it[3] = 20
+            it[12] = 10; it[15] = 1
+        }
+        val (wirePkt, nextSender) = NoiseWireGuard.buildTransport(42, senderSession, ipv4Payload)
         assertEquals(1L, nextSender.sendCounter)
+        // 32B WireGuard header+MAC + 32B (20B padded to 16B multiple) = 64B
+        assertEquals(64, wirePkt.size)
 
         val opened = NoiseWireGuard.openTransport(wirePkt, 42, receiverSession)
         assertNotNull(opened)
-        assertArrayEquals(payload, opened!!.first)
+        assertArrayEquals(ipv4Payload, opened!!.first)
         assertEquals(0L, opened.second.receiveCounter)
+
+        // Keepalive 0-byte transport packet stays 32B
+        val (keepalivePkt, senderAfterKa) = NoiseWireGuard.buildTransport(42, nextSender, ByteArray(0))
+        assertEquals(32, keepalivePkt.size)
 
         // Replay of same counter must be rejected
         assertNull(NoiseWireGuard.openTransport(wirePkt, 42, opened.second))
 
         // Out-of-order UDP delivery (packet #2 arrives before packet #1) MUST succeed within 2048-bit window
-        val (pkt1, senderAfter1) = NoiseWireGuard.buildTransport(42, nextSender, "pkt-1".toByteArray())
-        val (pkt2, _) = NoiseWireGuard.buildTransport(42, senderAfter1, "pkt-2".toByteArray())
+        val pkt1Payload = ByteArray(20).also { it[0] = 0x45.toByte(); it[3] = 20; it[19] = 1 }
+        val pkt2Payload = ByteArray(20).also { it[0] = 0x45.toByte(); it[3] = 20; it[19] = 2 }
+        val (pkt1, senderAfter1) = NoiseWireGuard.buildTransport(42, senderAfterKa, pkt1Payload)
+        val (pkt2, _) = NoiseWireGuard.buildTransport(42, senderAfter1, pkt2Payload)
         val opened2 = NoiseWireGuard.openTransport(pkt2, 42, opened.second)
         assertNotNull("Expected packet #2 to be accepted", opened2)
         val opened1 = NoiseWireGuard.openTransport(pkt1, 42, opened2!!.second)
         assertNotNull("Expected delayed out-of-order packet #1 to be accepted", opened1)
-        assertArrayEquals("pkt-1".toByteArray(), opened1!!.first)
+        assertArrayEquals(pkt1Payload, opened1!!.first)
         // Replaying packet #1 again MUST now be rejected
         assertNull(NoiseWireGuard.openTransport(pkt1, 42, opened1.second))
     }
@@ -133,6 +147,19 @@ class ScannerAndCryptoTest {
         assertTrue("Expected stratified pool to cover >= 10 ports", distinctPorts.size >= 10)
         assertTrue("Expected pool to sample beyond octet 1..10 (found max $maxOctet)", maxOctet > 32)
         assertTrue("Expected preferred prefix to appear early", pool.take(15).any { it.ip.startsWith("188.114.99.") })
+    }
+
+    @Test
+    fun warpEndpointPool_generatesValidIpv6CandidatesAndFormatsBracketedAddresses() {
+        val v6Pool = WarpEndpointPool.generateForMode(
+            mode = com.cybermux.core.model.EndpointScanMode.IPV6_WARP,
+            count = 16,
+            seed = 7L
+        )
+        assertEquals(16, v6Pool.size)
+        assertTrue(v6Pool.all { it.ip.startsWith("2606:4700:d") && it.protocol == "WARP-WG-v6" })
+        assertEquals("[2606:4700:d0::a29f:c001]:2408", WarpEndpointPool.formatHostPort("2606:4700:d0::a29f:c001", 2408))
+        assertEquals("162.159.192.1:2408", WarpEndpointPool.formatHostPort("162.159.192.1", 2408))
     }
 
     @Test

@@ -143,7 +143,7 @@ fun CyberMuxLogoMark(
 }
 
 /**
- * Matching CyberMux geometric wordmark.
+ * Matching MuxVpn geometric wordmark (`Mux` + accented `Vpn`).
  */
 @Composable
 fun CyberMuxWordmark(
@@ -151,33 +151,22 @@ fun CyberMuxWordmark(
     forceDarkPalette: Boolean = false
 ) {
     val cyber = LocalCyberColors.current
-    val strings = LocalCyberStrings.current
     val primary = if (forceDarkPalette) CyberPalette.CyberOrange else cyber.accentPrimary
     val mainText = if (forceDarkPalette) Color.White else MaterialTheme.colorScheme.onBackground
 
-    if (strings.language == AppLanguage.PERSIAN) {
-        Text(
-            text = strings.appName,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.ExtraBold,
-            color = mainText,
-            modifier = modifier
-        )
-    } else {
-        Text(
-            text = buildAnnotatedString {
-                withStyle(SpanStyle(color = mainText, fontWeight = FontWeight.Bold)) {
-                    append("Cyber")
-                }
-                withStyle(SpanStyle(color = primary, fontWeight = FontWeight.ExtraBold)) {
-                    append("Mux")
-                }
-            },
-            style = MaterialTheme.typography.titleLarge,
-            letterSpacing = (-0.4).sp,
-            modifier = modifier
-        )
-    }
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = mainText, fontWeight = FontWeight.Bold)) {
+                append("Mux")
+            }
+            withStyle(SpanStyle(color = primary, fontWeight = FontWeight.ExtraBold)) {
+                append("Vpn")
+            }
+        },
+        style = MaterialTheme.typography.titleLarge,
+        letterSpacing = (-0.4).sp,
+        modifier = modifier
+    )
 }
 
 /**
@@ -447,14 +436,16 @@ fun GlassCard(
 }
 
 /**
- * Compact, tactile Connect button with purposeful motion: subtle glow at rest, orbital ring while connecting,
- * emerald pulse when connected.
+ * Large circular Connect button with purposeful motion: subtle glow at rest, orbital ring while
+ * connecting, emerald pulse when connected, and clear visual distinction between VPN Mode and
+ * Proxy-only Mode. Debounces repeated taps while connecting/disconnecting.
  */
 @Composable
 fun AnimatedConnectOrb(
     tunnelState: TunnelState,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    connectionMode: com.cybermux.core.model.ConnectionMode = com.cybermux.core.model.ConnectionMode.VPN
 ) {
     val cyber = LocalCyberColors.current
     val strings = LocalCyberStrings.current
@@ -462,15 +453,23 @@ fun AnimatedConnectOrb(
     val pressed by interactionSource.collectIsPressedAsState()
 
     val isConnected = tunnelState is TunnelState.Connected
+    val isDisconnecting = tunnelState is TunnelState.Disconnecting
     val isConnecting = tunnelState is TunnelState.Connecting ||
         tunnelState is TunnelState.Reconnecting ||
-        tunnelState is TunnelState.Disconnecting
+        isDisconnecting
     val isError = tunnelState is TunnelState.Error
+    val isProxyOnly = if (tunnelState is TunnelState.Connected) {
+        !tunnelState.isDeviceWideVpn
+    } else {
+        connectionMode == com.cybermux.core.model.ConnectionMode.PROXY_ONLY
+    }
 
     val targetColor = when {
+        isConnected && isProxyOnly -> cyber.connecting
         isConnected -> cyber.connected
         isConnecting -> cyber.connecting
         isError -> cyber.error
+        isProxyOnly -> cyber.accentSecondary
         else -> cyber.accentPrimary
     }
     val accentColor by animateColorAsState(
@@ -505,23 +504,24 @@ fun AnimatedConnectOrb(
     )
 
     val actionLabel = when {
-        tunnelState is TunnelState.Disconnecting -> strings.statusDisconnecting
+        isDisconnecting -> strings.statusDisconnecting
         isConnected -> strings.tapToDisconnect
         isConnecting -> strings.statusConnecting
         else -> strings.tapToConnect
     }
+    val modeBadgeText = if (isProxyOnly) "PROXY" else "VPN"
     val stateDesc = when (tunnelState) {
-        is TunnelState.Connected -> strings.statusConnected
+        is TunnelState.Connected -> "${strings.statusConnected} ($modeBadgeText)"
         is TunnelState.Connecting -> strings.statusConnecting
         is TunnelState.Reconnecting -> strings.statusReconnecting
         TunnelState.Disconnecting -> strings.statusDisconnecting
         is TunnelState.Error -> strings.statusError
-        TunnelState.Disconnected -> strings.statusDisconnected
+        TunnelState.Disconnected -> "${strings.statusDisconnected} ($modeBadgeText)"
     }
 
     Box(
         modifier = modifier
-            .size(168.dp)
+            .size(180.dp)
             .scale(pressScale)
             .semantics {
                 role = Role.Button
@@ -529,6 +529,7 @@ fun AnimatedConnectOrb(
                 stateDescription = stateDesc
             }
             .clickable(
+                enabled = !isDisconnecting,
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick
@@ -542,7 +543,7 @@ fun AnimatedConnectOrb(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        accentColor.copy(alpha = if (cyber.isDark) 0.24f else 0.16f),
+                        accentColor.copy(alpha = if (cyber.isDark) 0.25f else 0.16f),
                         Color.Transparent
                     ),
                     center = center,
@@ -563,32 +564,47 @@ fun AnimatedConnectOrb(
                 )
             }
 
-            drawCircle(
-                color = accentColor.copy(alpha = 0.28f),
-                radius = baseRadius + 8.dp.toPx(),
-                center = center,
-                style = Stroke(width = 1.25.dp.toPx())
-            )
+            // Outer mode ring: continuous for VPN Mode, segmented arcs for Proxy-only Mode
+            val ringRadius = baseRadius + 9.dp.toPx()
+            if (isProxyOnly) {
+                for (deg in 0 until 360 step 30) {
+                    drawArc(
+                        color = accentColor.copy(alpha = 0.42f),
+                        startAngle = deg.toFloat(),
+                        sweepAngle = 16f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
+                        size = Size(ringRadius * 2f, ringRadius * 2f),
+                        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+            } else {
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.30f),
+                    radius = ringRadius,
+                    center = center,
+                    style = Stroke(width = 1.4.dp.toPx())
+                )
+            }
 
             if (isConnecting) {
-                val arcRadius = baseRadius + 8.dp.toPx()
                 drawArc(
                     color = accentColor,
                     startAngle = sweepAngle,
                     sweepAngle = 96f,
                     useCenter = false,
-                    topLeft = Offset(center.x - arcRadius, center.y - arcRadius),
-                    size = Size(arcRadius * 2f, arcRadius * 2f),
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                    topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
+                    size = Size(ringRadius * 2f, ringRadius * 2f),
+                    style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
         }
 
         Surface(
-            modifier = Modifier.size(116.dp),
+            modifier = Modifier.size(124.dp),
             shape = CircleShape,
             color = if (cyber.isDark) CyberPalette.CharcoalSurface else Color.White,
-            border = BorderStroke(2.2.dp, accentColor),
+            border = BorderStroke(2.4.dp, accentColor),
             shadowElevation = if (cyber.isDark) 10.dp else 6.dp
         ) {
             Column(
@@ -606,12 +622,12 @@ fun AnimatedConnectOrb(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
-                    imageVector = CyberIcons.Power,
+                    imageVector = if (isProxyOnly) CyberIcons.Hub else CyberIcons.Power,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = actionLabel,
                     style = MaterialTheme.typography.labelMedium,
@@ -621,6 +637,19 @@ fun AnimatedConnectOrb(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
+                Spacer(modifier = Modifier.height(3.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = accentColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = modeBadgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                    )
+                }
             }
         }
     }
